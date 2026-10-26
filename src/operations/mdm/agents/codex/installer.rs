@@ -62,9 +62,7 @@ impl CodexInstaller {
         old_content: &str,
         dry_run: bool,
     ) -> Result<String, GitAiError> {
-        let new_content = toml::to_string_pretty(config).map_err(|e| {
-            GitAiError::Generic(format!("Failed to serialize Codex config.toml: {e}"))
-        })?;
+        let new_content = super::config_edit::update_config(old_content, config)?;
         Self::write_with_diff(&Self::config_path(), old_content, &new_content, dry_run)
     }
 

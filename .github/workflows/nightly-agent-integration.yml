@@ -36,6 +36,8 @@ jobs:
       (github.event_name == 'pull_request' && github.event.label.name == 'integration')
     outputs:
       matrix: ${{ steps.build-matrix.outputs.matrix }}
+      tier2_matrix: ${{ steps.build-matrix.outputs.tier2_matrix }}
+      tier2_count: ${{ steps.build-matrix.outputs.tier2_count }}
     steps:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
         with:
@@ -45,6 +47,11 @@ jobs:
         name: Build dynamic test matrix
         env:
           AGENTS_FILTER: ${{ github.event.inputs.agents }}
+          # Only whether each key is set, never its value.
+          HAS_ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+          HAS_OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY != '' }}
+          HAS_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY != '' }}
+          HAS_FACTORY_API_KEY: ${{ secrets.FACTORY_API_KEY != '' }}
         run: |
           python3 - <<'PY'
           import json, subprocess, os
@@ -134,10 +141,26 @@ jobs:
                   "binary_name": "droid",
               })
 
+          # Live tests call the agent's API, so they can only pass with its key.
+          # Skip agents whose key isn't configured (forks have none) instead of
+          # failing them.
+          tier2 = {"include": []}
+          for entry in matrix["include"]:
+              if os.environ.get(f"HAS_{entry['api_key_var']}") == "true":
+                  tier2["include"].append(entry)
+              else:
+                  print(
+                      f"::notice::Tier 2 skips {entry['agent']} {entry['channel']}: "
+                      f"{entry['api_key_var']} is not set",
+                      flush=True,
+                  )
+
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write(f"matrix={json.dumps(matrix)}\n")
+              f.write(f"tier2_matrix={json.dumps(tier2)}\n")
+              f.write(f"tier2_count={len(tier2['include'])}\n")
 
-          print(f"Matrix built: {len(matrix['include'])} entries", flush=True)
+          print(f"Matrix built: {len(matrix['include'])} entries, {len(tier2['include'])} live", flush=True)
           PY
 
   # ── Tier 1: Hook Wiring Verification ──────────────────────────────────────
@@ -266,12 +289,13 @@ jobs:
   tier2-live-integration:
     name: 'Tier 2 (live): ${{ matrix.agent }} ${{ matrix.channel }}'
     needs: [resolve-versions, tier1-hook-wiring]
-    if: ${{ github.event.inputs.tier != 'tier1' }}
+    # An empty matrix is an error, so skip the job when no agent has a key.
+    if: ${{ github.event.inputs.tier != 'tier1' && needs.resolve-versions.outputs.tier2_count != '0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      matrix: ${{ fromJson(needs.resolve-versions.outputs.matrix) }}
+      matrix: ${{ fromJson(needs.resolve-versions.outputs.tier2_matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

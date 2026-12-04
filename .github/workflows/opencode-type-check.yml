@@ -8,9 +8,11 @@ on:
     branches: [main, master]
     paths:
       - 'agent-support/opencode/**'
+      - '.github/workflows/opencode-type-check.yml'
   pull_request:
     paths:
       - 'agent-support/opencode/**'
+      - '.github/workflows/opencode-type-check.yml'
 
 jobs:
   type-check:

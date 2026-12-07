@@ -238,33 +238,8 @@ pub(super) fn parse_hunk_line(
     let old_part = parts[1]; // e.g., "-10,3" or "-10"
     let new_part = parts[2]; // e.g., "+15,5" or "+15"
 
-    // Parse old part
-    let (old_start, old_count) = if let Some(old_str) = old_part.strip_prefix('-') {
-        if let Some((start_str, count_str)) = old_str.split_once(',') {
-            let start: u32 = start_str.parse().unwrap_or(0);
-            let count: u32 = count_str.parse().unwrap_or(0);
-            (start, count)
-        } else {
-            let start: u32 = old_str.parse().unwrap_or(0);
-            (start, 1)
-        }
-    } else {
-        (0, 0)
-    };
-
-    // Parse new part
-    let (new_start, new_count) = if let Some(new_str) = new_part.strip_prefix('+') {
-        if let Some((start_str, count_str)) = new_str.split_once(',') {
-            let start: u32 = start_str.parse().unwrap_or(0);
-            let count: u32 = count_str.parse().unwrap_or(0);
-            (start, count)
-        } else {
-            let start: u32 = new_str.parse().unwrap_or(0);
-            (start, 1)
-        }
-    } else {
-        (0, 0)
-    };
+    let (old_start, old_count) = parse_hunk_side(old_part, '-');
+    let (new_start, new_count) = parse_hunk_side(new_part, '+');
 
     // Build line number lists
     let deleted_lines: Vec<u32> = if old_count > 0 {
@@ -293,6 +268,19 @@ pub(super) fn parse_hunk_line(
     })
 }
 
+/// Parses one side of a hunk header (`-10,3`, `+15`) into its start line and
+/// line count; a missing count means one line. Unparsable numbers read as 0,
+/// and a missing `prefix` as an empty range at 0.
+fn parse_hunk_side(part: &str, prefix: char) -> (u32, u32) {
+    let Some(range) = part.strip_prefix(prefix) else {
+        return (0, 0);
+    };
+    match range.split_once(',') {
+        Some((start, count)) => (start.parse().unwrap_or(0), count.parse().unwrap_or(0)),
+        None => (range.parse().unwrap_or(0), 1),
+    }
+}
+
 /// Build a map from [`DiffLineKey`] to the line's text content.
 pub(super) fn build_line_content_map(
     hunks: &[DiffHunk],
@@ -300,26 +288,20 @@ pub(super) fn build_line_content_map(
     let mut content_map = std::collections::HashMap::new();
 
     for hunk in hunks {
-        for (line, content) in hunk.deleted_lines.iter().zip(hunk.deleted_contents.iter()) {
-            content_map.insert(
-                DiffLineKey {
-                    file: hunk.file_path.clone(),
-                    line: *line,
-                    side: LineSide::Old,
-                },
-                content.clone(),
-            );
-        }
-        for (line, content) in hunk.added_lines.iter().zip(hunk.added_contents.iter()) {
-            content_map.insert(
-                DiffLineKey {
-                    file: hunk.file_path.clone(),
-                    line: *line,
-                    side: LineSide::New,
-                },
-                content.clone(),
-            );
-        }
+        let mut insert_side = |lines: &[u32], contents: &[String], side: LineSide| {
+            for (line, content) in lines.iter().zip(contents) {
+                content_map.insert(
+                    DiffLineKey {
+                        file: hunk.file_path.clone(),
+                        line: *line,
+                        side: side.clone(),
+                    },
+                    content.clone(),
+                );
+            }
+        };
+        insert_side(&hunk.deleted_lines, &hunk.deleted_contents, LineSide::Old);
+        insert_side(&hunk.added_lines, &hunk.added_contents, LineSide::New);
     }
 
     content_map
@@ -398,6 +380,18 @@ mod tests {
         assert_eq!(result.new_count, 0);
         assert_eq!(result.deleted_lines, vec![5, 6, 7]);
         assert_eq!(result.added_lines.len(), 0);
+    }
+
+    #[test]
+    fn test_parse_hunk_line_lenient_fallbacks() {
+        // Unparsable numbers read as 0; a side without its `-`/`+` prefix is empty.
+        let result = parse_hunk_line("@@ -x,3 15,5 @@", "test.rs", None).unwrap();
+        assert_eq!((result.old_start, result.old_count), (0, 3));
+        assert_eq!((result.new_start, result.new_count), (0, 0));
+
+        let result = parse_hunk_line("@@ -4,y +z @@", "test.rs", None).unwrap();
+        assert_eq!((result.old_start, result.old_count), (4, 0));
+        assert_eq!((result.new_start, result.new_count), (0, 1));
     }
 
     #[test]

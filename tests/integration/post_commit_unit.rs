@@ -116,3 +116,46 @@ fn test_post_commit_utf8_filename_with_ai_attribution() {
         "File path should be the UTF-8 filename"
     );
 }
+
+/// Git for Windows can briefly deny reading `.git/config` while another Git
+/// process rewrites it (e.g. `git remote add`). The daemon's post-commit diff
+/// must retry that denial instead of failing the commit's authorship.
+#[test]
+fn test_post_commit_retries_transient_config_denial_in_commit_diff() {
+    use crate::repos::test_file::ExpectedLineExt;
+    use crate::repos::test_repo::real_git_executable;
+
+    let mut repo = TestRepo::new_dedicated_daemon();
+
+    // Deny the daemon's first zero-context `git diff` once.
+    let shim_binary = env!("CARGO_BIN_EXE_git-ai-test-git-shim");
+    let shim_path = repo.test_home_path().join(if cfg!(windows) {
+        "config-denial-git-shim.exe"
+    } else {
+        "config-denial-git-shim"
+    });
+    std::fs::copy(shim_binary, &shim_path).expect("config denial Git shim should be copied");
+    let shim_path = shim_path.to_str().expect("shim path should be utf-8");
+    let marker_path = repo.test_home_path().join("config-denial.marker");
+    let marker = marker_path.to_str().expect("marker path should be utf-8");
+    let real_git = real_git_executable();
+    repo.patch_git_ai_config(|patch| patch.git_path = Some(shim_path.to_string()));
+    repo.restart_dedicated_daemon_with_env_for_test(&[
+        ("GIT_AI_TEST_GIT_SHIM_TARGET", real_git),
+        ("GIT_AI_TEST_GIT_SHIM_FALLBACK_TARGET", real_git),
+        ("GIT_AI_TEST_GIT_SHIM_CONFIG_DENIAL_ARG", "-U0"),
+        ("GIT_AI_TEST_GIT_SHIM_CONFIG_DENIAL_MARKER", marker),
+    ]);
+
+    repo.filename("example.txt")
+        .set_contents(crate::lines!["AI Line 1".ai(), "AI Line 2".ai()]);
+    repo.stage_all_and_commit("initial commit").unwrap();
+
+    repo.patch_git_ai_config(|patch| patch.git_path = Some(real_git.to_string()));
+    repo.filename("example.txt")
+        .assert_lines_and_blame(crate::lines!["AI Line 1".ai(), "AI Line 2".ai()]);
+    assert!(
+        marker_path.is_file(),
+        "shim should have injected the config denial into the commit diff"
+    );
+}

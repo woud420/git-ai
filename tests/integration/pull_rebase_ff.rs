@@ -388,6 +388,10 @@ fn test_fast_forward_update_ref_bounds_recovery_to_new_tip_parent() {
     local
         .git_ai(&["checkpoint", "mock_ai", "local_draft.txt"])
         .expect("local checkpoint should succeed");
+    // The push queues a daemon notes push into the same bare upstream. A local
+    // clone copies upstream's objects directory, including the quarantine dir
+    // that push creates and then removes, so let it finish before cloning.
+    local.sync_daemon();
 
     let contributor_dir = tempfile::tempdir().expect("contributor temp dir");
     let contributor_path = contributor_dir.path().join("contributor");

@@ -1,6 +1,6 @@
-//! Commit-oriented git-object wrappers: a peelable [`Object`], a [`CommitRange`]
-//! with its iterator, [`Commit`], and the [`Parents`] iterator. Sibling
-//! wrappers for trees, blobs, and references live in `git_objects`.
+//! Commit-oriented git-object wrappers: a peelable [`Object`], a [`CommitRange`],
+//! [`Commit`], and the [`Commits`] iterator over a range or a commit's parents.
+//! Sibling wrappers for trees, blobs, and references live in `git_objects`.
 
 use super::core::Repository;
 use super::git_objects::Tree;
@@ -20,15 +20,13 @@ impl<'a> Object<'a> {
 
     // Recursively peel an object until a commit is found.
     pub fn peel_to_commit(&self) -> Result<Commit<'a>, GitAiError> {
-        let mut args = self.repo.global_args_for_exec();
-        args.push("rev-parse".to_string());
-        // args.push("-q".to_string());
-        args.push("--verify".to_string());
-        args.push(format!("{}^{}", self.oid, "{commit}"));
-        let output = exec_git(&args)?;
+        let oid = self
+            .repo
+            .revparse_single(&format!("{}^{{commit}}", self.oid))?
+            .oid;
         Ok(Commit {
             repo: self.repo,
-            oid: String::from_utf8(output.stdout)?.trim().to_string(),
+            oid,
         })
     }
 }
@@ -168,25 +166,17 @@ impl<'a> CommitRange<'a> {
 
 impl<'a> IntoIterator for CommitRange<'a> {
     type Item = Commit<'a>;
-    type IntoIter = CommitRangeIterator<'a>;
+    type IntoIter = Commits<'a>;
 
     fn into_iter(self) -> Self::IntoIter {
         // Empty range - return empty iterator
         if self.start_oid.is_empty() && self.end_oid.is_empty() {
-            return CommitRangeIterator {
-                repo: self.repo,
-                commit_oids: Vec::new(),
-                index: 0,
-            };
+            return Commits::new(self.repo, Vec::new());
         }
 
         // ie for single commit branches
         if self.start_oid == self.end_oid {
-            return CommitRangeIterator {
-                repo: self.repo,
-                commit_oids: vec![self.end_oid.clone()],
-                index: 0,
-            };
+            return Commits::new(self.repo, vec![self.end_oid.clone()]);
         }
 
         // Use git rev-list to get all commits between start and end
@@ -207,29 +197,31 @@ impl<'a> IntoIterator for CommitRange<'a> {
             Err(_) => Vec::new(), // If they don't share lineage or error occurs, return empty
         };
 
-        CommitRangeIterator {
-            repo: self.repo,
-            commit_oids,
-            index: 0,
+        Commits::new(self.repo, commit_oids)
+    }
+}
+
+/// The commits with the given OIDs, in order: a [`CommitRange`]'s commits or a
+/// commit's parents.
+pub struct Commits<'a> {
+    repo: &'a Repository,
+    oids: std::vec::IntoIter<String>,
+}
+
+impl<'a> Commits<'a> {
+    fn new(repo: &'a Repository, oids: Vec<String>) -> Self {
+        Self {
+            repo,
+            oids: oids.into_iter(),
         }
     }
 }
 
-pub struct CommitRangeIterator<'a> {
-    repo: &'a Repository,
-    commit_oids: Vec<String>,
-    index: usize,
-}
-
-impl<'a> Iterator for CommitRangeIterator<'a> {
+impl<'a> Iterator for Commits<'a> {
     type Item = Commit<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.index >= self.commit_oids.len() {
-            return None;
-        }
-        let oid = self.commit_oids[self.index].clone();
-        self.index += 1;
+        let oid = self.oids.next()?;
         Some(Commit {
             repo: self.repo,
             oid,
@@ -254,41 +246,31 @@ impl<'a> Commit<'a> {
             return Ok(super::git_objects::make_tree(self.repo, tree_oid));
         }
 
-        let mut args = self.repo.global_args_for_exec();
-        args.push("rev-parse".to_string());
-        args.push("--verify".to_string());
-        args.push(format!("{}^{}", self.oid, "{tree}"));
-        let output = exec_git(&args)?;
-        Ok(super::git_objects::make_tree(
-            self.repo,
-            String::from_utf8(output.stdout)?.trim().to_string(),
-        ))
+        let tree_oid = self
+            .repo
+            .revparse_single(&format!("{}^{{tree}}", self.oid))?
+            .oid;
+        Ok(super::git_objects::make_tree(self.repo, tree_oid))
     }
 
     pub fn parent(&self, i: usize) -> Result<Commit<'a>, GitAiError> {
-        let mut args = self.repo.global_args_for_exec();
-        args.push("rev-parse".to_string());
-        // args.push("-q".to_string());
-        args.push("--verify".to_string());
         // libgit2 uses 0-based indexing; Git's rev syntax uses 1-based parent selectors.
-        args.push(format!("{}^{}", self.oid, i + 1));
-        let output = exec_git(&args)?;
+        let oid = self
+            .repo
+            .revparse_single(&format!("{}^{}", self.oid, i + 1))?
+            .oid;
         Ok(Commit {
             repo: self.repo,
-            oid: String::from_utf8(output.stdout)?.trim().to_string(),
+            oid,
         })
     }
 
     // Return an iterator over the parents of this commit.
-    pub fn parents(&self) -> Parents<'a> {
+    pub fn parents(&self) -> Commits<'a> {
         let reader =
             crate::operations::git::fast_reader::FastObjectReader::new(&self.repo.git_common_dir);
         if let Some(parent_oids) = reader.try_read_commit_parents(&self.oid) {
-            return Parents {
-                repo: self.repo,
-                parent_oids,
-                index: 0,
-            };
+            return Commits::new(self.repo, parent_oids);
         }
 
         // Use `git show -s --format=%P <oid>` to get whitespace-separated parent OIDs
@@ -306,38 +288,12 @@ impl<'a> Commit<'a> {
             Err(_) => Vec::new(),
         };
 
-        Parents {
-            repo: self.repo,
-            parent_oids,
-            index: 0,
-        }
+        Commits::new(self.repo, parent_oids)
     }
 
     // Get the number of parents of this commit.
     // Use the parents iterator to return an iterator over all parents.
     pub fn parent_count(&self) -> Result<usize, GitAiError> {
         Ok(self.parents().count())
-    }
-}
-
-pub struct Parents<'a> {
-    repo: &'a Repository,
-    parent_oids: Vec<String>,
-    index: usize,
-}
-
-impl<'a> Iterator for Parents<'a> {
-    type Item = Commit<'a>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.index >= self.parent_oids.len() {
-            return None;
-        }
-        let oid = self.parent_oids[self.index].clone();
-        self.index += 1;
-        Some(Commit {
-            repo: self.repo,
-            oid,
-        })
     }
 }

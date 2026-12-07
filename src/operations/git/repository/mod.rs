@@ -25,7 +25,7 @@ mod policy;
 /// in Rust to avoid OS `ARG_MAX` / E2BIG errors.
 pub const MAX_PATHSPEC_ARGS: usize = 1000;
 
-pub use commits::{Commit, CommitRange, CommitRangeIterator, Object, Parents};
+pub use commits::{Commit, CommitRange, Commits, Object};
 pub use core::Repository;
 pub(crate) use diff::{
     added_lines_if_pathspecs_cover, parse_diff_added_lines, parse_numstat_line,

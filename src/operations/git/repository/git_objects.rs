@@ -1,6 +1,6 @@
 //! Typed wrappers around git tree entries, trees, blobs, and references, plus
 //! the [`References`] iterator. Commit-oriented wrappers ([`Object`],
-//! [`CommitRange`], [`Commit`], [`Parents`]) live in the sibling `commits`
+//! [`CommitRange`], [`Commit`], [`Commits`]) live in the sibling `commits`
 //! module.
 
 use super::core::Repository;

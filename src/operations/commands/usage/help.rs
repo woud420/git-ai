@@ -6,7 +6,9 @@ pub(super) fn print_help() {
     eprintln!("Options:");
     eprintln!("  --period <1d|3d|7d|30d>           Time window (default: 30d)");
     eprintln!("  --mcp                             Report MCP calls and skill relationships");
-    eprintln!("  --tool <name>                     Filter MCP tools by exact tool name");
+    eprintln!(
+        "  --tool <name>                     Match an exact tool name or connector action name"
+    );
     eprintln!("  --skill <name>                    Show relationships for this exact skill name");
     eprintln!("  --json                            Output as JSON");
     eprintln!("  --help                            Show this help");

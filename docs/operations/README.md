@@ -79,19 +79,28 @@ calls by agent, server and tool. Each session-scoped call ID counts once.
 A Claude result joins by tool-use ID. Codex completion records carry the
 outcome. Calls without an observed outcome appear as unknown.
 
-Use `--tool get_issue` for an exact tool name or `--skill linear-issue`
-for relationships involving a skill. The skill filter shows relationships
+Use `--tool get_issue` to select Claude's Linear tool and Codex connectors that
+advertise `get_issue` as their action name. An exact native tool name such as
+`linear.get_issue` also works. Use `--skill linear-issue` for relationships
+involving a skill. The skill filter shows relationships
 only. Both filters work together and with `--json`.
 
 | Relationship in JSON | Counting unit |
 | --- | --- |
 | `skill_attributed_call` | Claude MCP calls carrying the named skill in `attributionSkill`. |
 | `mcp_attributed_skill_invocation` | Claude invocations of `Skill` carrying the source MCP server and tool. The source identifies a tool by name. |
-| `same_turn` | Distinct Codex conversation/turn pairs containing the tool and an imported skill of the indicated scope and name. |
+| `same_turn` | Distinct turns containing both the tool and the skill, counted once per session, turn, tool and skill identity for either agent. |
 
-The Codex join requires the local skill import described above. A turn can
-contain several skills. The relationship records co-use and leaves the caller
-unknown. Server and tool names retain the spelling supplied by each client.
+Codex joins a completion's turn ID to the local skill import described above.
+Claude joins each tool use to its result by ID, then groups uses with the same
+`promptId` in that session. An acknowledged skill load or an explicit skill
+attribution on an MCP call supplies skill evidence. Missing or conflicting
+prompt IDs leave that use out of the turn count. Claude's evidence comes from
+the selected reporting window. A turn can include several skills.
+
+The two directional relationships require explicit client attribution. Their
+counts can overlap with same-turn counts. Server and tool names in the output
+retain the spelling supplied by each client.
 
 ## Git transport
 

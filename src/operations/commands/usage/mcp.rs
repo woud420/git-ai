@@ -9,14 +9,7 @@ pub(super) fn print_report(
     tool_filter: Option<&str>,
 ) -> Result<(), GitAiError> {
     let mut report = report(since, period)?;
-    let matches_tool = |name: &str| tool_filter.is_none_or(|filter| filter == name);
-    report
-        .calls
-        .retain(|row| skill_filter.is_none() && matches_tool(&row.tool.tool));
-    report.relationships.retain(|row| {
-        matches_tool(&row.relationship.tool.tool)
-            && skill_filter.is_none_or(|name| name == row.relationship.skill)
-    });
+    report.filter(skill_filter, tool_filter);
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());

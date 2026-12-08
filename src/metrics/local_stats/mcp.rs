@@ -79,13 +79,29 @@ pub(crate) struct Report {
     pub period_label: String,
     pub calls: Vec<ToolUsage>,
     pub relationships: Vec<RelationshipUsage>,
+    #[serde(skip)]
+    actions: BTreeMap<Tool, BTreeSet<String>>,
 }
 
 #[derive(Default)]
 struct Session {
     calls: HashMap<String, Call>,
-    results: HashMap<String, bool>,
+    results: HashMap<String, ClaudeResult>,
+    skill_names: HashMap<String, String>,
     skill_invocations: HashMap<String, Relationship>,
+}
+
+#[derive(Default)]
+struct ClaudeResult {
+    failed: bool,
+    skill_load_failed: bool,
+    prompts: BTreeSet<String>,
+}
+
+impl ClaudeResult {
+    fn prompt(&self) -> Option<&String> {
+        self.prompts.first().filter(|_| self.prompts.len() == 1)
+    }
 }
 
 struct Call {
@@ -121,28 +137,34 @@ impl Session {
                             },
                         );
                     } else if name == "Skill"
-                        && let (Some(server), Some(tool), Some(skill)) = (
+                        && let Some(skill) = text(&block["input"], "skill")
+                    {
+                        self.skill_names.insert(id.into(), skill.into());
+                        if let (Some(server), Some(name)) = (
                             text(event, "attributionMcpServer"),
                             text(event, "attributionMcpTool"),
-                            text(&block["input"], "skill"),
-                        )
-                        && let Some(tool) = Tool::new("claude", server, tool)
-                    {
-                        self.skill_invocations.insert(
-                            id.into(),
-                            Relationship {
-                                kind: Kind::McpAttributedSkillInvocation,
-                                tool,
-                                skill: skill.into(),
-                                scope: None,
-                            },
-                        );
+                        ) && let Some(tool) = Tool::new("claude", server, name)
+                        {
+                            self.skill_invocations.insert(
+                                id.into(),
+                                Relationship {
+                                    kind: Kind::McpAttributedSkillInvocation,
+                                    tool,
+                                    skill: skill.into(),
+                                    scope: None,
+                                },
+                            );
+                        }
                     }
                 }
                 (Some("user"), Some("tool_result")) => {
                     if let Some(id) = text(block, "tool_use_id") {
-                        self.results
-                            .insert(id.into(), !block["is_error"].as_bool().unwrap_or(false));
+                        let result = self.results.entry(id.into()).or_default();
+                        result.failed |= block["is_error"] == true;
+                        result.skill_load_failed |= event["toolUseResult"]["success"] == false;
+                        if let Some(prompt) = text(event, "promptId") {
+                            result.prompts.insert(prompt.into());
+                        }
                     }
                 }
                 _ => {}
@@ -150,7 +172,12 @@ impl Session {
         }
     }
 
-    fn codex(&mut self, session_id: &str, event: &Value) {
+    fn codex(
+        &mut self,
+        session_id: &str,
+        event: &Value,
+        actions: &mut BTreeMap<Tool, BTreeSet<String>>,
+    ) {
         let p = &event["payload"];
         let item = &p["item"];
         if event["type"] == "event_msg"
@@ -161,6 +188,12 @@ impl Session {
                 (text(item, "id"), text(item, "server"), text(item, "tool"))
             && let Some(tool) = Tool::new("codex", server, name)
         {
+            if let Some(action) = text(item, "actionName") {
+                actions
+                    .entry(tool.clone())
+                    .or_default()
+                    .insert(action.into());
+            }
             self.calls.insert(
                 id.into(),
                 Call {
@@ -202,23 +235,35 @@ pub(crate) fn report(since: u32, period_label: String) -> Result<Report, GitAiEr
         .lock()
         .map_err(|_| PersistenceError::LockPoisoned { what: "metrics DB" })?;
     let mut sessions = HashMap::new();
+    let mut actions = BTreeMap::new();
     db.visit_metric_history(
         since,
         None,
         &[MetricEventId::SessionEvent as u16],
         |record| {
-            observe(&mut sessions, &record);
+            observe(&mut sessions, &mut actions, &record);
         },
     )?;
     let mut calls: BTreeMap<Tool, CallCounts> = BTreeMap::new();
     let mut relationships = BTreeMap::new();
-    for ((_, session_id), session) in sessions {
+    for ((agent, session_id), session) in sessions {
+        let mut turn_skills: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (id, skill) in session.skill_names {
+            if let Some(result) = session.results.get(&id)
+                && !result.failed
+                && !result.skill_load_failed
+                && let Some(prompt) = result.prompt()
+            {
+                turn_skills.entry(prompt.clone()).or_default().insert(skill);
+            }
+        }
         let mut used = BTreeSet::new();
         let mut turn_tools: BTreeMap<String, BTreeSet<Tool>> = BTreeMap::new();
         for (id, call) in session.calls {
             let counts = calls.entry(call.tool.clone()).or_default();
             counts.calls += 1;
-            match call.success.or_else(|| session.results.get(&id).copied()) {
+            let result = session.results.get(&id);
+            match call.success.or_else(|| result.map(|r| !r.failed)) {
                 Some(true) => counts.completed += 1,
                 Some(false) => counts.failed += 1,
                 None => counts.unknown += 1,
@@ -226,7 +271,16 @@ pub(crate) fn report(since: u32, period_label: String) -> Result<Report, GitAiEr
             if used.insert(call.tool.clone()) {
                 counts.sessions += 1;
             }
-            if let Some(turn) = call.turn {
+            if let Some(turn) = call
+                .turn
+                .or_else(|| result.and_then(ClaudeResult::prompt).cloned())
+            {
+                if let Some(skill) = &call.attributed_skill {
+                    turn_skills
+                        .entry(turn.clone())
+                        .or_default()
+                        .insert(skill.clone());
+                }
                 turn_tools
                     .entry(turn)
                     .or_default()
@@ -247,14 +301,27 @@ pub(crate) fn report(since: u32, period_label: String) -> Result<Report, GitAiEr
             *relationships.entry(link).or_default() += 1;
         }
         for (turn, tools) in turn_tools {
-            for (scope, skill) in db.codex_skills_for_turn(&session_id, &turn)? {
+            let skills: Vec<_> = if agent == "codex" {
+                db.codex_skills_for_turn(&session_id, &turn)?
+                    .into_iter()
+                    .map(|(scope, name)| (Some(scope), name))
+                    .collect()
+            } else {
+                turn_skills
+                    .remove(&turn)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|name| (None, name))
+                    .collect()
+            };
+            for (scope, skill) in skills {
                 for tool in &tools {
                     *relationships
                         .entry(Relationship {
                             kind: Kind::SameTurn,
                             tool: tool.clone(),
                             skill: skill.clone(),
-                            scope: Some(scope.clone()),
+                            scope: scope.clone(),
                         })
                         .or_default() += 1;
                 }
@@ -263,6 +330,7 @@ pub(crate) fn report(since: u32, period_label: String) -> Result<Report, GitAiEr
     }
     Ok(Report {
         period_label,
+        actions,
         calls: calls
             .into_iter()
             .map(|(tool, counts)| ToolUsage { tool, counts })
@@ -277,7 +345,31 @@ pub(crate) fn report(since: u32, period_label: String) -> Result<Report, GitAiEr
     })
 }
 
-fn observe(sessions: &mut HashMap<(&'static str, String), Session>, record: &MetricHistoryRecord) {
+impl Report {
+    pub(crate) fn filter(&mut self, skill: Option<&str>, tool: Option<&str>) {
+        let matches_tool = |key: &Tool| {
+            tool.is_none_or(|name| {
+                key.tool == name
+                    || self
+                        .actions
+                        .get(key)
+                        .is_some_and(|actions| actions.contains(name))
+            })
+        };
+        self.calls
+            .retain(|row| skill.is_none() && matches_tool(&row.tool));
+        self.relationships.retain(|row| {
+            matches_tool(&row.relationship.tool)
+                && skill.is_none_or(|name| name == row.relationship.skill)
+        });
+    }
+}
+
+fn observe(
+    sessions: &mut HashMap<(&'static str, String), Session>,
+    actions: &mut BTreeMap<Tool, BTreeSet<String>>,
+    record: &MetricHistoryRecord,
+) {
     let attrs = &record.event.attrs;
     let attr = |k: usize| attrs.get(&k.to_string()).and_then(Value::as_str);
     let Some(session_id) = attr(attr_pos::EXTERNAL_SESSION_ID).filter(|s| !s.is_empty()) else {
@@ -290,7 +382,7 @@ fn observe(sessions: &mut HashMap<(&'static str, String), Session>, record: &Met
         Some("codex") => sessions
             .entry(("codex", session_id.into()))
             .or_default()
-            .codex(session_id, raw),
+            .codex(session_id, raw, actions),
         Some("claude") if text(raw, "sessionId").is_none_or(|id| id == session_id) => {
             sessions
                 .entry(("claude", session_id.into()))

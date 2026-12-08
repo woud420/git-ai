@@ -236,3 +236,88 @@ fn usage_mcp_reports_call_outcomes_and_distinguishes_skill_relationships() {
         assert_eq!(link["count"], count);
     }
 }
+
+#[test]
+fn usage_mcp_same_turn_and_tool_filter_work_for_both_agents() {
+    use git_ai::model::repository::metrics_db::MetricsDatabase;
+    use serde_json::json;
+
+    let (_dir, path) = isolated_metrics_db_path();
+    let repo = TestRepo::new_with_daemon_scope(crate::repos::test_repo::DaemonTestScope::NoDaemon);
+    let mut db = MetricsDatabase::open_at_path(std::path::Path::new(&path)).unwrap();
+    let now = git_ai::model::clock::now_secs();
+    let event = |agent, raw: Value| {
+        json!({"t":now,"e":5,"a":{"20":agent,"23":"session"},"v":{"0":raw}}).to_string()
+    };
+    let result = |id, turn, failed| {
+        event(
+            "claude",
+            json!({
+                "type":"user", "promptId":turn, "message":{"content":[{"type":"tool_result","tool_use_id":id,"is_error":failed}]}
+            }),
+        )
+    };
+    let skill = |id, name| {
+        event(
+            "claude",
+            json!({
+                "type":"assistant","message":{"content":[{"type":"tool_use","id":id,"name":"Skill","input":{"skill":name}}]}
+            }),
+        )
+    };
+    let codex_call = event(
+        "codex",
+        json!({"type":"event_msg","payload":{
+            "type":"item_completed","thread_id":"session","turn_id":"turn",
+            "item":{"type":"McpToolCall","id":"c","server":"codex_apps","tool":"linear.get_issue","actionName":"get_issue","status":"completed"}
+        }}),
+    );
+    let claude_call = |id| {
+        event(
+            "claude",
+            json!({"type":"assistant","message":{"content":[
+                {"type":"tool_use","id":id,"name":"mcp__linear__get_issue"}
+            ]}}),
+        )
+    };
+    db.insert_events(&[
+        result("s", "turn", false),
+        skill("s", "triage"),
+        skill("s", "triage"),
+        result("a", "turn", false),
+        claude_call("a"),
+        claude_call("b"),
+        result("b", "turn", false),
+        skill("f", "failed"),
+        result("f", "turn", true),
+        skill("d", "different"),
+        result("d", "another", false),
+        skill("x", "ambiguous"),
+        result("x", "turn", false),
+        result("x", "another", false),
+        codex_call,
+    ])
+    .unwrap();
+    let conn = git_ai::model::repository::sqlite::open_with_memory_limits(&path).unwrap();
+    conn.execute("INSERT INTO skill_turns (agent,conversation_id,turn_id,skill_scope,skill_name,observed_at_ms,workspace,project,explicit,implicit)
+                  VALUES ('codex','session','turn','repo','triage',0,'w','p',1,0)",[]).unwrap();
+    let output = repo
+        .git_ai_with_env(
+            &["usage", "--mcp", "--tool", "get_issue", "--json"],
+            &[("GIT_AI_TEST_METRICS_DB_PATH", &path)],
+        )
+        .unwrap();
+    let report: Value = serde_json::from_str(&extract_json_object(&output)).unwrap();
+    let calls = report["calls"].as_array().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0]["calls"], 2);
+    assert_eq!(calls[1]["tool"], "linear.get_issue");
+    let links = report["relationships"].as_array().unwrap();
+    assert_eq!(links.len(), 2);
+    for (link, agent) in links.iter().zip(["claude", "codex"]) {
+        assert_eq!(link["agent"], agent);
+        assert_eq!(link["kind"], "same_turn");
+        assert_eq!(link["skill"], "triage");
+        assert_eq!(link["count"], 1);
+    }
+}

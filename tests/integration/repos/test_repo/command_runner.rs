@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::mpsc;
 
 /// A test-only real-Git process with explicit command setup.
 ///
@@ -261,25 +262,14 @@ pub(super) fn collect_child_output_with_timeout(
         .take()
         .ok_or_else(|| format!("{label} child stderr was not piped"))?;
 
-    let stdout_reader = thread::spawn(move || {
-        let mut stdout = stdout;
-        let mut buffer = Vec::new();
-        let _ = stdout.read_to_end(&mut buffer);
-        buffer
-    });
-    let stderr_reader = thread::spawn(move || {
-        let mut stderr = stderr;
-        let mut buffer = Vec::new();
-        let _ = stderr.read_to_end(&mut buffer);
-        buffer
-    });
+    let stdout_reader = spawn_pipe_reader(stdout);
+    let stderr_reader = spawn_pipe_reader(stderr);
 
     let started = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                let stdout = stdout_reader.join().unwrap_or_default();
-                let stderr = stderr_reader.join().unwrap_or_default();
+                let (stdout, stderr) = drain_pipes(label, &stdout_reader, &stderr_reader);
                 return Ok(Output {
                     status,
                     stdout,
@@ -290,8 +280,7 @@ pub(super) fn collect_child_output_with_timeout(
             Err(error) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let stdout = stdout_reader.join().unwrap_or_default();
-                let stderr = stderr_reader.join().unwrap_or_default();
+                let (stdout, stderr) = drain_pipes(label, &stdout_reader, &stderr_reader);
                 return Err(format!(
                     "failed polling {label} child process {pid}: {error}\ncommand: {debug_command}\nstdout tail:\n{}\nstderr tail:\n{}",
                     output_tail(&stdout),
@@ -303,8 +292,7 @@ pub(super) fn collect_child_output_with_timeout(
         if started.elapsed() >= timeout {
             let _ = child.kill();
             let _ = child.wait();
-            let stdout = stdout_reader.join().unwrap_or_default();
-            let stderr = stderr_reader.join().unwrap_or_default();
+            let (stdout, stderr) = drain_pipes(label, &stdout_reader, &stderr_reader);
             return Err(format!(
                 "{label} timed out after {timeout:?} (pid {pid})\ncommand: {debug_command}\nstdout tail:\n{}\nstderr tail:\n{}",
                 output_tail(&stdout),
@@ -313,6 +301,66 @@ pub(super) fn collect_child_output_with_timeout(
         }
 
         thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// How long to keep reading a child's output after it exits. A process spawned
+/// at the same moment on another thread (such as a shared test daemon) can
+/// inherit the pipe: on macOS, std creates a pipe before marking it
+/// close-on-exec. That process keeps the pipe open, so it never reaches EOF.
+const PIPE_DRAIN_GRACE: Duration = Duration::from_secs(5);
+
+/// Reads `pipe` on a background thread and forwards each chunk, so the caller
+/// can stop waiting without the pipe closing.
+fn spawn_pipe_reader(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut chunk = [0u8; 8192];
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) => return,
+                Ok(read) => {
+                    if sender.send(chunk[..read].to_vec()).is_err() {
+                        return;
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return,
+            }
+        }
+    });
+    receiver
+}
+
+/// Collects an exited child's stdout and stderr, waiting up to
+/// [`PIPE_DRAIN_GRACE`] for both pipes to close.
+fn drain_pipes(
+    label: &str,
+    stdout: &mpsc::Receiver<Vec<u8>>,
+    stderr: &mpsc::Receiver<Vec<u8>>,
+) -> (Vec<u8>, Vec<u8>) {
+    let deadline = Instant::now() + PIPE_DRAIN_GRACE;
+    let (stdout, stdout_closed) = drain_pipe(stdout, deadline);
+    let (stderr, stderr_closed) = drain_pipe(stderr, deadline);
+    if !(stdout_closed && stderr_closed) {
+        eprintln!(
+            "[test-harness] {label} exited but another process still holds its output pipe; \
+             using the output read within {PIPE_DRAIN_GRACE:?}"
+        );
+    }
+    (stdout, stderr)
+}
+
+/// Returns the chunks received before the pipe closed or `deadline` passed,
+/// and whether it closed.
+fn drain_pipe(receiver: &mpsc::Receiver<Vec<u8>>, deadline: Instant) -> (Vec<u8>, bool) {
+    let mut output = Vec::new();
+    loop {
+        match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(chunk) => output.extend(chunk),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return (output, true),
+            Err(mpsc::RecvTimeoutError::Timeout) => return (output, false),
+        }
     }
 }
 
@@ -475,5 +523,27 @@ mod tests {
             .and_then(|(_, value)| value)
             .map(PathBuf::from);
         assert_eq!(notes_db_path, Some(explicit_notes_db));
+    }
+
+    /// A process that inherits the child's output pipe and outlives it must not
+    /// block collection past the drain grace.
+    #[cfg(unix)]
+    #[test]
+    fn collect_child_output_returns_when_a_background_process_holds_the_pipe() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "echo out; echo err >&2; sleep 60 &"]);
+        let started = Instant::now();
+        let output =
+            run_command_output_with_timeout(&mut command, "pipe holder", Duration::from_secs(60))
+                .expect("child should exit successfully");
+
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"out\n");
+        assert_eq!(output.stderr, b"err\n");
+        assert!(
+            started.elapsed() < PIPE_DRAIN_GRACE + Duration::from_secs(10),
+            "collection waited {:?} for the background process",
+            started.elapsed()
+        );
     }
 }

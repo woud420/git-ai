@@ -1,11 +1,12 @@
-use super::MetricsDatabase;
-use crate::operations::streams::agents::codex_skills::read_skill_turns;
+use super::read_skill_turns;
+use crate::model::repository::metrics_db::MetricsDatabase;
+use crate::model::repository::sqlite::open_with_memory_limits;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 fn fixtures() -> Value {
     serde_json::from_str(include_str!(
-        "../../../../tests/fixtures/codex-skill-invocations/observations.json"
+        "../../../../../tests/fixtures/codex-skill-invocations/observations.json"
     ))
     .unwrap()
 }
@@ -81,8 +82,8 @@ fn codex_skills_capture_replay_after_reopen_counts_six_distinct_pairs() {
             .unwrap();
             db.persist_skill_turns(&rows).unwrap();
         }
-        let counts = db
-            .conn
+        let counts = open_with_memory_limits(&path)
+            .unwrap()
             .query_row(
                 "SELECT count(*), sum(explicit), sum(implicit), sum(explicit AND implicit),
                     count(prompt_id), count(content_sha256) FROM skill_turns",
@@ -107,7 +108,8 @@ fn codex_skills_capture_replay_after_reopen_counts_six_distinct_pairs() {
 #[test]
 fn codex_skills_same_session_versions_and_ambiguous_prompt() {
     let dir = tempfile::tempdir().unwrap();
-    let mut db = MetricsDatabase::open_at_path(&dir.path().join("metrics.db")).unwrap();
+    let path = dir.path().join("metrics.db");
+    let mut db = MetricsDatabase::open_at_path(&path).unwrap();
     let original = fixtures()["explicit"].clone();
     let mut cases = vec![original.clone()];
     for (i, (from, to)) in [
@@ -136,8 +138,8 @@ fn codex_skills_same_session_versions_and_ambiguous_prompt() {
     })
     .unwrap();
     db.persist_skill_turns(&rows).unwrap();
-    let mut stmt = db
-        .conn
+    let reader = open_with_memory_limits(&path).unwrap();
+    let mut stmt = reader
         .prepare(
             "SELECT content_sha256, declared_version, prompt_id FROM skill_turns ORDER BY turn_id",
         )

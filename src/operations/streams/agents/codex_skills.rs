@@ -265,3 +265,6 @@ pub(crate) fn read_skill_turns(
     }
     Ok(rows.into_values().collect())
 }
+
+#[cfg(test)]
+mod tests;

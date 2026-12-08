@@ -36,8 +36,6 @@ mod test_support;
 #[cfg(test)]
 mod tests_backfill;
 #[cfg(test)]
-mod tests_codex_skills;
-#[cfg(test)]
 mod tests_dequeue_bytes;
 #[cfg(test)]
 mod tests_event_writes;

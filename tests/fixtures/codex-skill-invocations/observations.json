@@ -1,0 +1,199 @@
+{
+  "catalog": {
+    "prompt": "Reply OK.",
+    "session": "01a25790-e503-7f73-a415-a330fc8305c2",
+    "turn": "01a25790-e519-7f83-b559-58483f120272",
+    "user_item": "01a25790-e533-7681-935e-22da0622dda0",
+    "skill_events": [],
+    "tool_calls": [],
+    "injections": []
+  },
+  "explicit": {
+    "prompt": "Use $capture-probe to translate blue.",
+    "session": "01a25790-e64f-74c3-9770-d3972050eb87",
+    "turn": "01a25790-e664-7da2-9bbd-ea30b6996c4f",
+    "user_item": "01a25790-e67d-79a0-b68b-47fc38e6f31b",
+    "skill_events": [
+      {
+        "event.name": "codex.skill_invocation",
+        "event.timestamp": "2026-12-08T21:30:43.708Z",
+        "conversation.id": "01a25790-e64f-74c3-9770-d3972050eb87",
+        "turn.id": "01a25790-e664-7da2-9bbd-ea30b6996c4f",
+        "skill.name": "capture-probe",
+        "skill.scope": "repo",
+        "skill.invocation_type": "explicit",
+        "model": "gpt-5",
+        "app.version": "0.171.0",
+        "originator": "codex_exec"
+      }
+    ],
+    "tool_calls": [],
+    "injections": [
+      "<skill>\n<name>capture-probe</name>\n<path><REPO>/skills/capture-probe/SKILL.md</path>\n---\nname: capture-probe\ndescription: Translate a sample color to PROBE.\nmetadata:\n  version: \"1.2.0\"\n---\nReturn PROBE.\n\n</skill>"
+    ]
+  },
+  "double": {
+    "prompt": "Use $capture-probe then use $capture-probe again.",
+    "session": "01a25790-e79b-77b1-98fd-6114939671b9",
+    "turn": "01a25790-e7b0-7bf3-adb3-45dd5251615e",
+    "user_item": "01a25790-e7c9-78b0-b87b-6d9571aec8cc",
+    "skill_events": [
+      {
+        "event.name": "codex.skill_invocation",
+        "event.timestamp": "2026-12-08T21:30:44.041Z",
+        "conversation.id": "01a25790-e79b-77b1-98fd-6114939671b9",
+        "turn.id": "01a25790-e7b0-7bf3-adb3-45dd5251615e",
+        "skill.name": "capture-probe",
+        "skill.scope": "repo",
+        "skill.invocation_type": "explicit",
+        "model": "gpt-5",
+        "app.version": "0.171.0",
+        "originator": "codex_exec"
+      }
+    ],
+    "tool_calls": [],
+    "injections": [
+      "<skill>\n<name>capture-probe</name>\n<path><REPO>/skills/capture-probe/SKILL.md</path>\n---\nname: capture-probe\ndescription: Translate a sample color to PROBE.\nmetadata:\n  version: \"1.2.0\"\n---\nReturn PROBE.\n\n</skill>"
+    ]
+  },
+  "implicit": {
+    "prompt": "Translate blue using the appropriate skill.",
+    "session": "01a25790-e8ee-72d3-b920-efebb0fea0e6",
+    "turn": "01a25790-e903-7910-9199-4bab73efe0f8",
+    "user_item": "01a25790-e91c-7012-aed6-e44296cd2420",
+    "skill_events": [
+      {
+        "event.name": "codex.skill_invocation",
+        "event.timestamp": "2026-12-08T21:30:44.384Z",
+        "conversation.id": "01a25790-e8ee-72d3-b920-efebb0fea0e6",
+        "turn.id": "01a25790-e903-7910-9199-4bab73efe0f8",
+        "skill.name": "capture-probe",
+        "skill.scope": "repo",
+        "skill.invocation_type": "implicit",
+        "model": "gpt-5",
+        "app.version": "0.171.0",
+        "originator": "codex_exec"
+      }
+    ],
+    "tool_calls": [
+      [
+        "call_1",
+        "cat .agents/skills/capture-probe/SKILL.md"
+      ]
+    ],
+    "injections": []
+  },
+  "repeat": {
+    "prompt": "Translate blue twice, loading the matching skill for each translation.",
+    "session": "01a25790-ea80-7ef2-ac23-f8d6c0ee953e",
+    "turn": "01a25790-ea95-7700-a04f-65d90f3f79b7",
+    "user_item": "01a25790-eaae-7842-9403-9c59a6086649",
+    "skill_events": [
+      {
+        "event.name": "codex.skill_invocation",
+        "event.timestamp": "2026-12-08T21:30:44.787Z",
+        "conversation.id": "01a25790-ea80-7ef2-ac23-f8d6c0ee953e",
+        "turn.id": "01a25790-ea95-7700-a04f-65d90f3f79b7",
+        "skill.name": "capture-probe",
+        "skill.scope": "repo",
+        "skill.invocation_type": "implicit",
+        "model": "gpt-5",
+        "app.version": "0.171.0",
+        "originator": "codex_exec"
+      }
+    ],
+    "tool_calls": [
+      [
+        "call_1",
+        "cat .agents/skills/capture-probe/SKILL.md"
+      ],
+      [
+        "call_2",
+        "cat .agents/skills/capture-probe/SKILL.md"
+      ]
+    ],
+    "injections": []
+  },
+  "mixed": {
+    "prompt": "Use $capture-probe, then load it again.",
+    "session": "01a25790-ed69-7423-a78b-88307f75df68",
+    "turn": "01a25790-ed7e-77a3-b432-171308b6d603",
+    "user_item": "01a25790-ed98-7a81-a7f6-249cc0d93a6e",
+    "skill_events": [
+      {
+        "event.name": "codex.skill_invocation",
+        "event.timestamp": "2026-12-08T21:30:45.527Z",
+        "conversation.id": "01a25790-ed69-7423-a78b-88307f75df68",
+        "turn.id": "01a25790-ed7e-77a3-b432-171308b6d603",
+        "skill.name": "capture-probe",
+        "skill.scope": "repo",
+        "skill.invocation_type": "explicit",
+        "model": "gpt-5",
+        "app.version": "0.171.0",
+        "originator": "codex_exec"
+      },
+      {
+        "event.name": "codex.skill_invocation",
+        "event.timestamp": "2026-12-08T21:30:45.534Z",
+        "conversation.id": "01a25790-ed69-7423-a78b-88307f75df68",
+        "turn.id": "01a25790-ed7e-77a3-b432-171308b6d603",
+        "skill.name": "capture-probe",
+        "skill.scope": "repo",
+        "skill.invocation_type": "implicit",
+        "model": "gpt-5",
+        "app.version": "0.171.0",
+        "originator": "codex_exec"
+      }
+    ],
+    "tool_calls": [
+      [
+        "call_1",
+        "cat .agents/skills/capture-probe/SKILL.md"
+      ]
+    ],
+    "injections": [
+      "<skill>\n<name>capture-probe</name>\n<path><REPO>/skills/capture-probe/SKILL.md</path>\n---\nname: capture-probe\ndescription: Translate a sample color to PROBE.\nmetadata:\n  version: \"1.2.0\"\n---\nReturn PROBE.\n\n</skill>"
+    ]
+  },
+  "inspect": {
+    "prompt": "Read the skill file to review its wording.",
+    "session": "01a25790-f0e3-7083-aae9-c81bc6dba810",
+    "turn": "01a25790-f0fa-7f91-9bd2-07ae9d1dd52f",
+    "user_item": "01a25790-f113-7552-8be0-8080b6384fef",
+    "skill_events": [
+      {
+        "event.name": "codex.skill_invocation",
+        "event.timestamp": "2026-12-08T21:30:46.423Z",
+        "conversation.id": "01a25790-f0e3-7083-aae9-c81bc6dba810",
+        "turn.id": "01a25790-f0fa-7f91-9bd2-07ae9d1dd52f",
+        "skill.name": "capture-probe",
+        "skill.scope": "repo",
+        "skill.invocation_type": "implicit",
+        "model": "gpt-5",
+        "app.version": "0.171.0",
+        "originator": "codex_exec"
+      }
+    ],
+    "tool_calls": [
+      [
+        "call_1",
+        "cat .agents/skills/capture-probe/SKILL.md"
+      ]
+    ],
+    "injections": []
+  },
+  "edit": {
+    "prompt": "Edit the capture-probe instructions for clarity.",
+    "session": "01a25790-f32e-7dd0-ba57-aa8e2b4ced68",
+    "turn": "01a25790-f345-7763-9974-fd4797e3e15d",
+    "user_item": "01a25790-f35e-7930-8da7-2f5d65c3a42c",
+    "skill_events": [],
+    "tool_calls": [
+      [
+        "call_1",
+        "sed -i.bak 's/Return PROBE/Return PROBE exactly/' skills/capture-probe/SKILL.md"
+      ]
+    ],
+    "injections": []
+  }
+}

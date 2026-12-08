@@ -72,6 +72,25 @@ skill injection with Codex provenance supplies the observed location, SHA-256
 of the embedded entrypoint and optional YAML `metadata.version`. Missing
 evidence leaves those columns null. These rows stay in local SQLite.
 
+Run the frequency report for the current checkout, or combine all worktrees
+of its repository for the last week. Omit the scope flags to include all
+recorded projects in the selected period. Periods are 1, 3, 7 or 30 days
+(default 30).
+
+```sh
+git-ai usage skills --workspace .
+git-ai usage skills --project . --period 7d --json
+git-ai usage skills turn <conversation-id> <turn-id> --json
+```
+
+Frequency groups by the observed scope and skill name across revisions. A
+turn using two skills contributes two uses and, if both link to the same user
+item, one distinct prompt. An unlinked turn still contributes to frequency.
+Last use is the newest stored turn/skill timestamp. The turn lookup spans all
+recorded history and returns location, full SHA-256 and declared version when
+available. JSON timestamps are Unix milliseconds. Empty results have zero
+counts or an empty skill list.
+
 ## Git transport
 
 [Standalone send-pack notes export](send-pack-notes.md) documents the opt-in,

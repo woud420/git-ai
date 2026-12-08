@@ -20,6 +20,8 @@ struct UsageJsonOutput<'a> {
     repos: &'a [RepoActivitySummary],
 }
 
+mod skills;
+
 const DEFAULT_PERIOD: &str = "30d";
 
 fn resolve_period(token: &str) -> Result<(u64, String, BucketGranularity), String> {
@@ -36,6 +38,13 @@ fn resolve_period(token: &str) -> Result<(u64, String, BucketGranularity), Strin
 }
 
 pub fn handle_usage(args: &[String]) {
+    if args.first().is_some_and(|arg| arg == "skills") {
+        if let Err(error) = skills::run(&args[1..]) {
+            eprintln!("git-ai usage skills: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let mut json = false;
     let mut period = DEFAULT_PERIOD.to_string();
 
@@ -139,6 +148,7 @@ fn print_help() {
     eprintln!("git-ai usage - Show local activity statistics");
     eprintln!();
     eprintln!("Usage: git-ai usage [options]");
+    eprintln!("       git-ai usage skills --help   Codex skill frequency and turn lookup");
     eprintln!();
     eprintln!("Options:");
     eprintln!("  --period <1d|3d|7d|30d>           Time window (default: 30d)");

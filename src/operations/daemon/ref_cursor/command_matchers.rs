@@ -418,9 +418,16 @@ pub(super) fn head_key(git_dir: &Path) -> String {
     format!("worktree:{}:HEAD", normalized)
 }
 
+/// Cursor key and path of the `HEAD` reflog for `worktree`, or `None` when no
+/// worktree is given or it has no git dir.
+pub(super) fn head_reflog(worktree: Option<&Path>) -> Option<(String, PathBuf)> {
+    let git_dir = git_dir_for_worktree(worktree?)?;
+    Some((head_key(&git_dir), git_dir.join("logs").join("HEAD")))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_hex_oid_prefix;
+    use super::{head_key, head_reflog, is_hex_oid_prefix};
     use crate::operations::git::oid::is_full_oid;
 
     #[test]
@@ -445,5 +452,18 @@ mod tests {
             assert!(!is_hex_oid_prefix(&value));
             assert!(!is_full_oid(&value));
         }
+    }
+
+    #[test]
+    fn head_reflog_resolves_the_key_and_path_from_the_worktree_git_dir() {
+        let worktree = tempfile::tempdir().unwrap();
+        let git_dir = worktree.path().join(".git");
+        crate::operations::git::test_utils::seed_valid_git_dir(&git_dir);
+
+        assert_eq!(
+            head_reflog(Some(worktree.path())),
+            Some((head_key(&git_dir), git_dir.join("logs").join("HEAD")))
+        );
+        assert_eq!(head_reflog(None), None);
     }
 }

@@ -62,13 +62,10 @@ impl RefCursor {
         new: &str,
     ) -> Result<Vec<CursorEntry>, GitAiError> {
         let (key, path) = if reference == "HEAD" {
-            let Some(worktree) = cmd.worktree.as_deref() else {
+            let Some(head) = head_reflog(cmd.worktree.as_deref()) else {
                 return Ok(Vec::new());
             };
-            let Some(git_dir) = git_dir_for_worktree(worktree) else {
-                return Ok(Vec::new());
-            };
-            (head_key(&git_dir), git_dir.join("logs").join("HEAD"))
+            head
         } else {
             (
                 common_key(reference),
@@ -169,14 +166,9 @@ impl RefCursor {
         message_prefixes: &[&str],
         expected: ExpectedTransition,
     ) -> Result<Option<CursorEntry>, GitAiError> {
-        let Some(worktree) = cmd.worktree.as_deref() else {
+        let Some((key, path)) = head_reflog(cmd.worktree.as_deref()) else {
             return Ok(None);
         };
-        let Some(git_dir) = git_dir_for_worktree(worktree) else {
-            return Ok(None);
-        };
-        let key = head_key(&git_dir);
-        let path = git_dir.join("logs").join("HEAD");
         let start = self.reflog_start_offset(&key, &path)?;
         let command_window = reflog_timestamp_window(cmd);
         let candidates = read_reflog_entries(key.clone(), &path, "HEAD", start)?

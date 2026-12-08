@@ -146,16 +146,11 @@ impl RefCursor {
         cmd: &NormalizedCommand,
         expected: ExpectedTransition,
     ) -> Result<Option<CursorEntry>, GitAiError> {
-        let Some(worktree) = cmd.worktree.as_deref() else {
-            return Ok(None);
-        };
-        let Some(git_dir) = git_dir_for_worktree(worktree) else {
+        let Some((key, path)) = head_reflog(cmd.worktree.as_deref()) else {
             return Ok(None);
         };
         let args = rebase_command_args(cmd);
         let target = rebase_start_checkout_target_from_args(&args);
-        let key = head_key(&git_dir);
-        let path = git_dir.join("logs").join("HEAD");
         let start = self.reflog_start_offset(&key, &path)?;
         let entries = read_reflog_entries(key, &path, "HEAD", start)?;
 
@@ -195,16 +190,11 @@ impl RefCursor {
         let Some(branch_arg) = explicit_rebase_branch_arg(&args) else {
             return Ok(false);
         };
-        let Some(worktree) = cmd.worktree.as_deref() else {
-            return Ok(false);
-        };
-        let Some(git_dir) = git_dir_for_worktree(worktree) else {
+        let Some((head_key, head_path)) = head_reflog(cmd.worktree.as_deref()) else {
             return Ok(false);
         };
 
         let branch_ref = branch_arg_to_ref(&branch_arg);
-        let head_key = head_key(&git_dir);
-        let head_path = git_dir.join("logs").join("HEAD");
         let start = self.reflog_start_offset(&head_key, &head_path)?;
         let head_entries =
             read_reflog_entries_including_noops(head_key, &head_path, "HEAD", start)?;
@@ -341,14 +331,9 @@ impl RefCursor {
         expected: ExpectedTransition,
         action: &str,
     ) -> Result<Option<CursorEntry>, GitAiError> {
-        let Some(worktree) = cmd.worktree.as_deref() else {
+        let Some((key, path)) = head_reflog(cmd.worktree.as_deref()) else {
             return Ok(None);
         };
-        let Some(git_dir) = git_dir_for_worktree(worktree) else {
-            return Ok(None);
-        };
-        let key = head_key(&git_dir);
-        let path = git_dir.join("logs").join("HEAD");
         let start = self.reflog_start_offset(&key, &path)?;
         let entries = read_reflog_entries(key, &path, "HEAD", start)?;
 
@@ -407,14 +392,9 @@ impl RefCursor {
     where
         F: Fn(&str) -> Option<String>,
     {
-        let Some(worktree) = worktree else {
+        let Some((key, path)) = head_reflog(worktree) else {
             return Ok(());
         };
-        let Some(git_dir) = git_dir_for_worktree(worktree) else {
-            return Ok(());
-        };
-        let key = head_key(&git_dir);
-        let path = git_dir.join("logs").join("HEAD");
         let start = self.reflog_start_offset(&key, &path)?;
         let entries = read_reflog_entries_including_noops(key, &path, "HEAD", start)?;
         let Some(finish) = entries

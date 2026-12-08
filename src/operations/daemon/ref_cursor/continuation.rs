@@ -5,14 +5,9 @@ impl RefCursor {
         &mut self,
         cmd: &mut NormalizedCommand,
     ) -> Result<(), GitAiError> {
-        let Some(worktree) = cmd.worktree.as_deref() else {
+        let Some((key, path)) = head_reflog(cmd.worktree.as_deref()) else {
             return Ok(());
         };
-        let Some(git_dir) = git_dir_for_worktree(worktree) else {
-            return Ok(());
-        };
-        let key = head_key(&git_dir);
-        let path = git_dir.join("logs/HEAD");
         let Some(start) = self.reflog_start_offset(&key, &path)? else {
             return Ok(());
         };

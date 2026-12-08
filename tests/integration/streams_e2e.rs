@@ -905,3 +905,92 @@ fn codex_subagent_rollouts_sharing_hook_session_register_distinct_streams() {
     assert_eq!(session.agent_id.tool, "codex");
     assert_eq!(session.agent_id.id, parent_id);
 }
+
+#[test]
+fn codex_skills_background_import_checks_each_turn_repository() {
+    use crate::test_utils::{CodexHookInput, checkpoint_codex};
+    use serde_json::json;
+    let (_dir, metrics) = crate::commit_metric_metadata::isolated_metrics_db_path();
+    let mut repo = TestRepo::new_with_daemon_env_and_patch(
+        &[("GIT_AI_TEST_METRICS_DB_PATH", &metrics)],
+        |p| {
+            p.feature_flags = Some(json!({"transcript_sweep": false}));
+        },
+    );
+    repo.allow_only_self_for_collection();
+    let other = TestRepo::new();
+    let fixtures: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/codex-skill-invocations/observations.json"
+    ))
+    .unwrap();
+    let case = &fixtures["mixed"];
+    let session = case["session"].as_str().unwrap();
+    let allowed_turn = case["turn"].as_str().unwrap();
+    let sessions = repo.daemon_home_path().join(".codex/sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let rollout = sessions.join(format!("rollout-test-{session}.jsonl"));
+    let mut transcript =
+        vec![json!({"type":"session_meta","payload":{"id":session,"cwd":repo.path()}})];
+    let mut logs = Vec::new();
+    for (turn, cwd) in [(allowed_turn, repo.path()), ("other-turn", other.path())] {
+        transcript.push(json!({"type":"turn_context","payload":{"turn_id":turn,"cwd":cwd}}));
+        transcript
+            .push(json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":turn}}));
+        for observed in case["skill_events"].as_array().unwrap() {
+            let mut e = observed.clone();
+            e["turn.id"] = json!(turn);
+            let attributes: Vec<_> = e
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(key, v)| json!({"key":key,"value":{"stringValue":v}}))
+                .collect();
+            logs.push(json!({"attributes":attributes}));
+        }
+    }
+    fs::write(
+        &rollout,
+        transcript
+            .iter()
+            .map(|v| format!("{v}\n"))
+            .collect::<String>(),
+    )
+    .unwrap();
+    fs::write(
+        rollout.with_extension("otel"),
+        json!({"resourceLogs":[{"scopeLogs":[{"logRecords":logs}]}]}).to_string(),
+    )
+    .unwrap();
+    let file = repo.path().join("edit.txt");
+    fs::write(&file, "edit\n").unwrap();
+    checkpoint_codex(
+        &repo,
+        CodexHookInput::post_file_edit(session, repo.path(), "edit", &file)
+            .with_transcript_path(&rollout),
+    );
+    repo.git_ai(&["await", "--timeout", "60"]).unwrap();
+    let conn = git_ai::model::repository::sqlite::open_with_memory_limits(metrics).unwrap();
+    let mut query = conn
+        .prepare("SELECT turn_id, explicit, implicit FROM skill_turns")
+        .unwrap();
+    let rows: Vec<_> = query
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, bool>(1)?,
+                r.get::<_, bool>(2)?,
+            ))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(rows, vec![(allowed_turn.to_owned(), true, true)]);
+    let uploaded: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM metrics WHERE event_json LIKE '%codex.skill_invocation%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(uploaded, 0);
+}

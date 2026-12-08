@@ -12,6 +12,7 @@ mod event_writes;
 mod recovery_queries;
 mod reingestion;
 mod schema;
+pub(crate) mod skill_turns;
 mod status_queries;
 mod types;
 mod upload_queue;
@@ -34,6 +35,8 @@ pub(crate) use upload_queue::METRIC_PROCESSING_LOCK_TIMEOUT_SECS;
 mod test_support;
 #[cfg(test)]
 mod tests_backfill;
+#[cfg(test)]
+mod tests_codex_skills;
 #[cfg(test)]
 mod tests_dequeue_bytes;
 #[cfg(test)]

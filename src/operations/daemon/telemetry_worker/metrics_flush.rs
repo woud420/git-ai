@@ -85,6 +85,19 @@ pub(super) fn store_metrics_in_db_with(
 }
 
 impl DaemonTelemetryWorkerHandle {
+    pub(crate) fn persist_skill_turns_blocking(
+        &self,
+        rows: &[crate::model::repository::metrics_db::skill_turns::SkillTurn],
+    ) -> Result<(), GitAiError> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        metrics_store(self.stores)?
+            .lock()
+            .map_err(|_| PersistenceError::LockPoisoned { what: "metrics DB" })?
+            .persist_skill_turns(rows)
+    }
+
     pub(crate) fn persist_metric_jsons_blocking(
         &self,
         event_jsons: &[String],

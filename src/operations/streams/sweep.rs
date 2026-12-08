@@ -44,6 +44,7 @@ mod tests {
             StreamFormat::ContinueJson,
             StreamFormat::WindsurfJsonl,
             StreamFormat::CodexJsonl,
+            StreamFormat::CodexSkillOtlp,
             StreamFormat::AmpThreadJson,
             StreamFormat::OpenCodeSqlite,
             StreamFormat::PiJsonl,

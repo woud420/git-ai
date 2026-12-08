@@ -219,7 +219,8 @@ fn snapshot_global_trace2_event_target(
     commands: &mut Vec<CommandRecord>,
     git_program: &str,
 ) -> Result<Trace2EventTargetSnapshot, String> {
-    let record = run_logged_command(
+    let values = global_config_values(
+        commands,
         git_program,
         &[
             "config",
@@ -228,30 +229,9 @@ fn snapshot_global_trace2_event_target(
             "--get-all",
             TRACE2_EVENT_TARGET_KEY,
         ],
-        None,
-    );
-    let snapshot = if record.success() {
-        record
-            .stdout
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(ToOwned::to_owned)
-            .collect()
-    } else if record.status == Some(1) {
-        Vec::new()
-    } else {
-        let err = format!(
-            "failed to snapshot global {}: status={}, stderr={}",
-            TRACE2_EVENT_TARGET_KEY,
-            format_status(record.status),
-            record.stderr
-        );
-        commands.push(record);
-        return Err(err);
-    };
-    commands.push(record);
-    Ok(Trace2EventTargetSnapshot { values: snapshot })
+        &format!("snapshot global {}", TRACE2_EVENT_TARGET_KEY),
+    )?;
+    Ok(Trace2EventTargetSnapshot { values })
 }
 
 fn restore_global_trace2_event_target(
@@ -381,29 +361,43 @@ fn read_global_git_config_values(
     git_program: &str,
     key: &str,
 ) -> Result<Vec<String>, String> {
-    let record = run_logged_command(git_program, &["config", "--global", "--get-all", key], None);
+    global_config_values(
+        commands,
+        git_program,
+        &["config", "--global", "--get-all", key],
+        &format!("read global {}", key),
+    )
+}
+
+/// Runs a `git config --get-all` command and records it. Exit status 1 means
+/// the key is unset and yields no values.
+fn global_config_values(
+    commands: &mut Vec<CommandRecord>,
+    git_program: &str,
+    args: &[&str],
+    action: &str,
+) -> Result<Vec<String>, String> {
+    let record = run_logged_command(git_program, args, None);
     let values = if record.success() {
-        record
+        Ok(record
             .stdout
             .lines()
             .map(str::trim)
             .filter(|line| !line.is_empty())
             .map(ToOwned::to_owned)
-            .collect()
+            .collect())
     } else if record.status == Some(1) {
-        Vec::new()
+        Ok(Vec::new())
     } else {
-        let err = format!(
-            "failed to read global {}: status={}, stderr={}",
-            key,
+        Err(format!(
+            "failed to {}: status={}, stderr={}",
+            action,
             format_status(record.status),
             record.stderr
-        );
-        commands.push(record);
-        return Err(err);
+        ))
     };
     commands.push(record);
-    Ok(values)
+    values
 }
 
 fn trace2_config_failure_details(
@@ -482,6 +476,34 @@ mod tests {
 
         let err = validate_trace2_command_events(trace, "init").unwrap_err();
         assert!(err.contains("missing cmd_name event for expected command"));
+    }
+
+    #[test]
+    fn test_global_config_values_reads_unset_and_failed_lookups() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config");
+        std::fs::write(&config, "[x]\n\ty = one\n\ty = \" two \"\n").unwrap();
+        let config = config.to_str().unwrap();
+        let mut commands = Vec::new();
+
+        let read = |commands: &mut Vec<CommandRecord>, key: &str| {
+            global_config_values(
+                commands,
+                "git",
+                &["config", "--file", config, "--get-all", key],
+                "read x",
+            )
+        };
+        assert_eq!(read(&mut commands, "x.y").unwrap(), ["one", "two"]);
+        assert_eq!(
+            read(&mut commands, "x.missing").unwrap(),
+            Vec::<String>::new()
+        );
+
+        std::fs::write(config, "[broken").unwrap();
+        let err = read(&mut commands, "x.y").unwrap_err();
+        assert!(err.starts_with("failed to read x: status="), "{err}");
+        assert_eq!(commands.len(), 3, "every lookup is recorded");
     }
 
     #[test]

@@ -301,12 +301,10 @@ pub(crate) fn persist_file_version_to_blob_dir(
 #[derive(Clone)]
 pub struct PersistedWorkingLog {
     pub dir: PathBuf,
-    #[allow(dead_code)]
     pub base_commit: String,
     pub repo_workdir: PathBuf,
     /// Canonical (absolute, resolved) version of workdir for reliable path comparisons
     /// On Windows, this uses the \\?\ UNC prefix format
-    #[allow(dead_code)]
     pub canonical_workdir: PathBuf,
     pub dirty_files: Option<Arc<HashMap<String, Arc<str>>>>,
     pub initial_file: PathBuf,
@@ -372,7 +370,6 @@ impl PersistedWorkingLog {
         Ok(fs::read_to_string(blob_path)?)
     }
 
-    #[allow(dead_code)]
     pub fn persist_file_version(&self, content: &str) -> Result<String, GitAiError> {
         let blobs_dir = self.dir.join("blobs");
         persist_file_version_to_blob_dir(&blobs_dir, content)
@@ -631,7 +628,6 @@ impl PersistedWorkingLog {
         Ok(snapshot)
     }
 
-    #[allow(dead_code)]
     pub fn all_ai_touched_files(&self) -> Result<HashSet<String>, GitAiError> {
         let checkpoints = self.read_all_checkpoints()?;
         let mut touched_files = HashSet::new();

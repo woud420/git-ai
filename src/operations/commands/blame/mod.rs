@@ -35,7 +35,6 @@ pub struct BlameHunk {
     /// Commit SHA that introduced this hunk
     pub commit_sha: String,
     /// Abbreviated commit SHA
-    #[allow(dead_code)]
     pub abbrev_sha: String,
     /// Original author from Git blame
     pub original_author: String,
@@ -149,7 +148,6 @@ pub struct GitAiBlameOptions {
     pub contents_file: Option<String>,
 
     // Revision options
-    #[allow(dead_code)]
     pub reverse: Option<String>,
     pub first_parent: bool,
 

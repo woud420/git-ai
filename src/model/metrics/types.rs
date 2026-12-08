@@ -33,7 +33,6 @@ pub trait EventValues: Sized {
     fn into_sparse(self) -> SparseArray {
         self.to_sparse()
     }
-    #[allow(dead_code)]
     fn from_sparse(arr: &SparseArray) -> Self;
 }
 

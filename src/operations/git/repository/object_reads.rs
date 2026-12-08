@@ -11,7 +11,6 @@ use std::collections::HashSet;
 impl Repository {
     /// Get the content of a file at a specific commit
     /// Uses `git show <commit>:<path>` for efficient single-call retrieval
-    #[allow(dead_code)]
     pub fn get_file_content(
         &self,
         file_path: &str,

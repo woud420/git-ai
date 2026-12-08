@@ -9,9 +9,12 @@ use crate::operations::commands::checkpoint_agent::authorization::{
     CheckpointFileSnapshot, authorize_events, authorize_repository_path,
     read_checkpoint_file_snapshot, validate_checkpoint_file_count,
 };
+use crate::operations::commands::checkpoint_agent::bash_tool::{
+    self, BashHookAttemptPhase, BashHookAttemptSignal,
+};
 use crate::operations::commands::checkpoint_agent::presets::{
     KnownHumanEdit, ParsedHookEvent, PostBashCall, PostFileEdit, PreBashCall, PreFileEdit,
-    StreamSource, UntrackedEdit,
+    PresetContext, StreamSource, UntrackedEdit,
 };
 use crate::operations::git::repo_state::{read_head_state_for_worktree, worktree_root_for_path};
 use std::collections::HashMap;
@@ -383,35 +386,51 @@ fn execute_untracked_edit(e: UntrackedEdit) -> Result<Vec<CheckpointRequest>, Gi
     ))
 }
 
+/// Under `bash_checkpoints_v2` the daemon owns bash snapshots, so a bash hook
+/// only signals the attempt. Returns whether it did.
+fn signal_v2_bash_hook_attempt(
+    phase: BashHookAttemptPhase,
+    context: &PresetContext,
+    tool_use_id: &str,
+    command: Option<&str>,
+    repo_work_dir: &Path,
+) -> bool {
+    let timestamp_ns = crate::model::repository::bash_history_db::unix_time_ns();
+    if !config::Config::get()
+        .get_feature_flags()
+        .bash_checkpoints_v2
+    {
+        return false;
+    }
+    bash_tool::signal_daemon_bash_hook_attempt(
+        phase,
+        BashHookAttemptSignal {
+            original_cwd: context.cwd.as_path(),
+            discovered_repo_work_dir: Some(repo_work_dir),
+            repo_discovery_error: None,
+            session_id: &context.external_session_id,
+            tool_use_id,
+            agent_id: &context.agent_id,
+            metadata: &context.metadata,
+            trace_id: &context.trace_id,
+            timestamp_ns,
+            command,
+        },
+    );
+    true
+}
+
 fn execute_pre_bash_call(
     e: PreBashCall,
     repo_work_dir: PathBuf,
 ) -> Result<Vec<CheckpointRequest>, GitAiError> {
-    use crate::operations::commands::checkpoint_agent::bash_tool::{
-        self, BashHookAttemptPhase, BashHookAttemptSignal,
-    };
-
-    let started_at_ns = crate::model::repository::bash_history_db::unix_time_ns();
-
-    if config::Config::get()
-        .get_feature_flags()
-        .bash_checkpoints_v2
-    {
-        bash_tool::signal_daemon_bash_hook_attempt(
-            BashHookAttemptPhase::Start,
-            BashHookAttemptSignal {
-                original_cwd: e.context.cwd.as_path(),
-                discovered_repo_work_dir: Some(&repo_work_dir),
-                repo_discovery_error: None,
-                session_id: &e.context.external_session_id,
-                tool_use_id: &e.tool_use_id,
-                agent_id: &e.context.agent_id,
-                metadata: &e.context.metadata,
-                trace_id: &e.context.trace_id,
-                timestamp_ns: started_at_ns,
-                command: e.command.as_deref(),
-            },
-        );
+    if signal_v2_bash_hook_attempt(
+        BashHookAttemptPhase::Start,
+        &e.context,
+        &e.tool_use_id,
+        e.command.as_deref(),
+        &repo_work_dir,
+    ) {
         return Ok(vec![]);
     }
 
@@ -463,31 +482,13 @@ fn execute_post_bash_call(
     e: PostBashCall,
     repo_work_dir: PathBuf,
 ) -> Result<Vec<CheckpointRequest>, GitAiError> {
-    use crate::operations::commands::checkpoint_agent::bash_tool::{
-        self, BashHookAttemptPhase, BashHookAttemptSignal,
-    };
-
-    let ended_at_ns = crate::model::repository::bash_history_db::unix_time_ns();
-
-    if config::Config::get()
-        .get_feature_flags()
-        .bash_checkpoints_v2
-    {
-        bash_tool::signal_daemon_bash_hook_attempt(
-            BashHookAttemptPhase::End,
-            BashHookAttemptSignal {
-                original_cwd: e.context.cwd.as_path(),
-                discovered_repo_work_dir: Some(&repo_work_dir),
-                repo_discovery_error: None,
-                session_id: &e.context.external_session_id,
-                tool_use_id: &e.tool_use_id,
-                agent_id: &e.context.agent_id,
-                metadata: &e.context.metadata,
-                trace_id: &e.context.trace_id,
-                timestamp_ns: ended_at_ns,
-                command: e.command.as_deref(),
-            },
-        );
+    if signal_v2_bash_hook_attempt(
+        BashHookAttemptPhase::End,
+        &e.context,
+        &e.tool_use_id,
+        e.command.as_deref(),
+        &repo_work_dir,
+    ) {
         return Ok(vec![]);
     }
 

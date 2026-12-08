@@ -20,6 +20,9 @@ struct UsageJsonOutput<'a> {
     repos: &'a [RepoActivitySummary],
 }
 
+mod help;
+mod mcp;
+
 const DEFAULT_PERIOD: &str = "30d";
 
 fn resolve_period(token: &str) -> Result<(u64, String, BucketGranularity), String> {
@@ -37,6 +40,9 @@ fn resolve_period(token: &str) -> Result<(u64, String, BucketGranularity), Strin
 
 pub fn handle_usage(args: &[String]) {
     let mut json = false;
+    let mut show_mcp = false;
+    let mut tool = None;
+    let mut skill = None;
     let mut period = DEFAULT_PERIOD.to_string();
 
     let mut i = 0;
@@ -44,8 +50,21 @@ pub fn handle_usage(args: &[String]) {
         let arg = args[i].as_str();
         match arg {
             "--json" => json = true,
+            "--mcp" => show_mcp = true,
+            "--skill" | "--tool" => {
+                i += 1;
+                let value = args
+                    .get(i)
+                    .filter(|s| !s.is_empty() && !s.starts_with("--"))
+                    .unwrap_or_else(|| usage_error(&format!("Missing value for {arg}.")));
+                if arg == "--skill" {
+                    skill = Some(value.as_str());
+                } else {
+                    tool = Some(value.as_str());
+                }
+            }
             "--help" | "-h" => {
-                print_help();
+                help::print_help();
                 return;
             }
             "--period" => {
@@ -53,9 +72,7 @@ pub fn handle_usage(args: &[String]) {
                 match args.get(i) {
                     Some(value) => period = value.clone(),
                     None => {
-                        eprintln!("Missing value for --period.");
-                        eprintln!("Run 'git-ai usage --help' for usage.");
-                        std::process::exit(1);
+                        usage_error("Missing value for --period.");
                     }
                 }
             }
@@ -63,9 +80,7 @@ pub fn handle_usage(args: &[String]) {
                 period = arg["--period=".len()..].to_string();
             }
             other => {
-                eprintln!("Unknown argument: {}", other);
-                eprintln!("Run 'git-ai usage --help' for usage.");
-                std::process::exit(1);
+                usage_error(&format!("Unknown argument: {other}"));
             }
         }
         i += 1;
@@ -80,6 +95,17 @@ pub fn handle_usage(args: &[String]) {
         }
     };
     let since_ts = days_ago(days);
+
+    if show_mcp {
+        if let Err(error) = mcp::print_report(since_ts, period_label, json, skill, tool) {
+            eprintln!("error: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if skill.is_some() || tool.is_some() {
+        usage_error("--skill and --tool require --mcp.");
+    }
 
     // Fetch events once and derive both views from the same snapshot so the
     // per-repo breakdown totals are always consistent with the headline stats.
@@ -135,18 +161,10 @@ fn days_ago(days: u64) -> u32 {
     now.saturating_sub(days * 24 * 3600).min(u32::MAX as u64) as u32
 }
 
-fn print_help() {
-    eprintln!("git-ai usage - Show local activity statistics");
-    eprintln!();
-    eprintln!("Usage: git-ai usage [options]");
-    eprintln!();
-    eprintln!("Options:");
-    eprintln!("  --period <1d|3d|7d|30d>           Time window (default: 30d)");
-    eprintln!("  --json                            Output as JSON");
-    eprintln!("  --help                            Show this help");
-    eprintln!();
-    eprintln!("Shows activity over the selected window from locally recorded metric events.");
-    eprintln!("Metric rows older than approximately 365 days are pruned locally.");
+fn usage_error(message: &str) -> ! {
+    eprintln!("{message}");
+    eprintln!("Run 'git-ai usage --help' for usage.");
+    std::process::exit(1);
 }
 
 fn print_terminal(stats: &LocalActivityStats, repos: &[RepoActivitySummary]) {

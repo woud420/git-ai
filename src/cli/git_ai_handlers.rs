@@ -339,7 +339,7 @@ fn print_help() {
     );
     eprintln!("  stats [commit]     Show AI authorship statistics for a commit");
     eprintln!("    --json                 Output in JSON format");
-    eprintln!("  usage              Show local AI usage statistics");
+    eprintln!("  usage [--mcp]      Show local AI usage or MCP calls and skill relationships");
     eprintln!("    --period <1d|3d|7d|30d>  Time window (default: 30d)");
     eprintln!("    --json                 Output in JSON format");
     eprintln!("  analyze [beta]      Analyze agent sessions and effectiveness");

@@ -934,6 +934,13 @@ fn codex_skills_background_import_checks_each_turn_repository() {
     let mut logs = Vec::new();
     for (turn, cwd) in [(allowed_turn, repo.path()), ("other-turn", other.path())] {
         transcript.push(json!({"type":"turn_context","payload":{"turn_id":turn,"cwd":cwd}}));
+        if turn == allowed_turn {
+            transcript.push(
+                json!({"type":"event_msg","payload":{"type":"item_completed",
+                "thread_id":session,"turn_id":turn,"item":{"type":"McpToolCall","id":"mcp-1",
+                "server":"example","tool":"lookup","status":"completed"}}}),
+            );
+        }
         transcript
             .push(json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":turn}}));
         for observed in case["skill_events"].as_array().unwrap() {
@@ -969,6 +976,20 @@ fn codex_skills_background_import_checks_each_turn_repository() {
             .with_transcript_path(&rollout),
     );
     repo.git_ai(&["await", "--timeout", "60"]).unwrap();
+    let output = repo
+        .git_ai_with_env(
+            &["usage", "--mcp", "--tool", "lookup", "--json"],
+            &[("GIT_AI_TEST_METRICS_DB_PATH", &metrics)],
+        )
+        .unwrap();
+    let report: serde_json::Value =
+        serde_json::from_str(&crate::test_utils::extract_json_object(&output)).unwrap();
+    assert_eq!(report["calls"][0]["completed"], 1);
+    assert_eq!(report["relationships"].as_array().unwrap().len(), 1);
+    let link = &report["relationships"][0];
+    assert_eq!(link["kind"], "same_turn");
+    assert_eq!(link["skill"], case["skill_events"][0]["skill.name"]);
+    assert_eq!(link["count"], 1);
     let conn = git_ai::model::repository::sqlite::open_with_memory_limits(metrics).unwrap();
     let mut query = conn
         .prepare("SELECT turn_id, explicit, implicit FROM skill_turns")

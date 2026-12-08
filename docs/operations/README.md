@@ -72,6 +72,27 @@ skill injection with Codex provenance supplies the observed location, SHA-256
 of the embedded entrypoint and optional YAML `metadata.version`. Missing
 evidence leaves those columns null. These rows stay in local SQLite.
 
+## Local MCP usage
+
+`git-ai usage --mcp --period 7d` reports observed Codex and Claude Code tool
+calls by agent, server and tool. Each session-scoped call ID counts once.
+A Claude result joins by tool-use ID. Codex completion records carry the
+outcome. Calls without an observed outcome appear as unknown.
+
+Use `--tool get_issue` for an exact tool name or `--skill linear-issue`
+for relationships involving a skill. The skill filter shows relationships
+only. Both filters work together and with `--json`.
+
+| Relationship in JSON | Counting unit |
+| --- | --- |
+| `skill_attributed_call` | Claude MCP calls carrying the named skill in `attributionSkill`. |
+| `mcp_attributed_skill_invocation` | Claude invocations of `Skill` carrying the source MCP server and tool. The source identifies a tool by name. |
+| `same_turn` | Distinct Codex conversation/turn pairs containing the tool and an imported skill of the indicated scope and name. |
+
+The Codex join requires the local skill import described above. A turn can
+contain several skills. The relationship records co-use and leaves the caller
+unknown. Server and tool names retain the spelling supplied by each client.
+
 ## Git transport
 
 [Standalone send-pack notes export](send-pack-notes.md) documents the opt-in,

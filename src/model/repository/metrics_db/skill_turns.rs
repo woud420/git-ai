@@ -24,6 +24,21 @@ pub(crate) struct SkillTurn {
 }
 
 impl MetricsDatabase {
+    pub(crate) fn codex_skills_for_turn(
+        &self,
+        conversation: &str,
+        turn: &str,
+    ) -> Result<Vec<(String, String)>, GitAiError> {
+        let mut query = self.conn.prepare_cached(
+            "SELECT skill_scope, skill_name FROM skill_turns
+             WHERE agent='codex' AND conversation_id=?1 AND turn_id=?2",
+        )?;
+        let rows = query.query_map(params![conversation, turn], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     pub(crate) fn persist_skill_turns(&mut self, rows: &[SkillTurn]) -> Result<(), GitAiError> {
         let tx = self.conn.transaction()?;
         {

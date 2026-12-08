@@ -127,6 +127,18 @@ impl MetricsDatabase {
         repo_filter: Option<&str>,
         event_ids: &[u16],
     ) -> Result<Vec<MetricHistoryRecord>, GitAiError> {
+        let mut records = Vec::new();
+        self.visit_metric_history(since_ts, repo_filter, event_ids, |row| records.push(row))?;
+        Ok(records)
+    }
+
+    pub(crate) fn visit_metric_history(
+        &self,
+        since_ts: u32,
+        repo_filter: Option<&str>,
+        event_ids: &[u16],
+        mut visit: impl FnMut(MetricHistoryRecord),
+    ) -> Result<(), GitAiError> {
         use crate::metrics::types::MetricEvent;
 
         let mut stmt = self
@@ -140,7 +152,6 @@ impl MetricsDatabase {
             ))
         })?;
 
-        let mut records = Vec::new();
         for row in rows {
             let (event_json, _cached_ts, cached_kind) = row?;
             if let Some(kind) = cached_kind
@@ -168,7 +179,7 @@ impl MetricsDatabase {
                 continue;
             }
 
-            records.push(MetricHistoryRecord {
+            visit(MetricHistoryRecord {
                 event_id: event.event_id,
                 ts: event.timestamp,
                 repo_url,
@@ -176,6 +187,6 @@ impl MetricsDatabase {
             });
         }
 
-        Ok(records)
+        Ok(())
     }
 }

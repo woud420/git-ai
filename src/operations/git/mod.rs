@@ -4,7 +4,7 @@ pub(crate) mod cat_file;
 pub mod cli_parser;
 pub mod command_classification;
 pub(crate) mod command_policy;
-mod config_access_retry;
+pub(crate) mod config_access_retry;
 pub mod fast_reader;
 pub mod notes_api;
 pub(crate) mod notes_bundle;

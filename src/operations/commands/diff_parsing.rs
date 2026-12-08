@@ -9,6 +9,7 @@ use crate::operations::commands::diff_header_paths::{
     parse_diff_git_header_paths, parse_new_file_path_from_plus_header_line,
     parse_old_file_path_from_minus_header_line,
 };
+use crate::operations::git::config_access_retry::with_config_access_retry;
 use crate::operations::git::repository::Repository;
 
 use crate::operations::commands::diff::{DiffHunk, DiffLineKey, LineSide};
@@ -138,7 +139,11 @@ pub(crate) fn get_diff_text(
     args.push(from.to_string());
     args.push(to.to_string());
 
-    let output = exec_git_with_profile(&args, InternalGitProfile::PatchParse)?;
+    // The diff only reads, so retrying Git for Windows' transient config denial is safe.
+    let output = with_config_access_retry(
+        || exec_git_with_profile(&args, InternalGitProfile::PatchParse),
+        std::thread::sleep,
+    )?;
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 

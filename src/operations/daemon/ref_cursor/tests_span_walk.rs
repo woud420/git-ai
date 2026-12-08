@@ -159,6 +159,119 @@ fn pull_rebase_span_walks_every_pick_and_stops_at_the_next_pull() {
     assert_eq!(cursor.offsets.get(&key), Some(&ends[7]));
 }
 
+/// A stacked rebase onto this rebase's tip chains from it, so only the no-op
+/// HEAD finish row separates the two spans. The daemon can enrich the first
+/// rebase after the second one is already in the reflog.
+#[test]
+fn rebase_span_stops_at_its_noop_finish_before_a_stacked_rebase() {
+    let repo = repo();
+    write_reflog(
+        &repo.git_dir,
+        "HEAD",
+        &[
+            (0, 1, "rebase (start): checkout main"),
+            (1, 2, "rebase (pick): Topic 1"),
+            (2, 2, "rebase (finish): returning to refs/heads/topic-1"),
+            (2, 3, "checkout: moving from topic-1 to topic-2"),
+            (3, 2, "rebase (start): checkout topic-1"),
+            (2, 4, "rebase (pick): Topic 2"),
+            (4, 4, "rebase (finish): returning to refs/heads/topic-2"),
+        ],
+    );
+    write_reflog(
+        &repo.git_dir,
+        "refs/heads/topic-1",
+        &[(0, 2, "rebase (finish): refs/heads/topic-1 onto main")],
+    );
+    write_reflog(
+        &repo.git_dir,
+        "refs/heads/topic-2",
+        &[(3, 4, "rebase (finish): refs/heads/topic-2 onto topic-1")],
+    );
+    let state = family_state(&repo.family);
+    let mut cursor = RefCursor::new(repo.family.clone());
+    let rebase = |upstream| {
+        command_with_worktree(
+            &repo.family,
+            Some(repo.worktree.clone()),
+            &["rebase", upstream],
+        )
+    };
+
+    let mut first = rebase("main");
+    cursor.enrich_command(&mut first, &state).unwrap();
+
+    let mut expected = head_changes(&[(0, 1), (1, 2)]);
+    expected.push(ref_change("refs/heads/topic-1", &oid(0), &oid(2)));
+    assert_eq!(first.ref_changes, expected);
+
+    let mut stacked = rebase("topic-1");
+    cursor.enrich_command(&mut stacked, &state).unwrap();
+
+    let mut expected = head_changes(&[(3, 2), (2, 4)]);
+    expected.push(ref_change("refs/heads/topic-2", &oid(3), &oid(4)));
+    assert_eq!(stacked.ref_changes, expected);
+}
+
+#[test]
+fn pull_rebase_span_stops_at_its_noop_finish_before_a_stacked_pull() {
+    let repo = repo();
+    write_reflog(
+        &repo.git_dir,
+        "HEAD",
+        &[
+            (0, 1, "pull --rebase (start): checkout upstream"),
+            (1, 2, "pull --rebase (pick): One"),
+            (2, 2, "pull --rebase (finish): returning to refs/heads/main"),
+            (2, 3, "checkout: moving from main to topic"),
+            (3, 2, "pull --rebase (start): checkout main"),
+            (2, 4, "pull --rebase (pick): Two"),
+            (
+                4,
+                4,
+                "pull --rebase (finish): returning to refs/heads/topic",
+            ),
+        ],
+    );
+    write_reflog(
+        &repo.git_dir,
+        "refs/heads/main",
+        &[(
+            0,
+            2,
+            "pull --rebase (finish): refs/heads/main onto upstream",
+        )],
+    );
+    write_reflog(
+        &repo.git_dir,
+        "refs/heads/topic",
+        &[(3, 4, "pull --rebase (finish): refs/heads/topic onto main")],
+    );
+    let state = family_state(&repo.family);
+    let mut cursor = RefCursor::new(repo.family.clone());
+    let pull = || {
+        command_with_worktree(
+            &repo.family,
+            Some(repo.worktree.clone()),
+            &["pull", "--rebase"],
+        )
+    };
+
+    let mut first = pull();
+    cursor.enrich_command(&mut first, &state).unwrap();
+
+    let mut expected = head_changes(&[(0, 1), (1, 2)]);
+    expected.push(ref_change("refs/heads/main", &oid(0), &oid(2)));
+    assert_eq!(first.ref_changes, expected);
+
+    let mut stacked = pull();
+    cursor.enrich_command(&mut stacked, &state).unwrap();
+
+    let mut expected = head_changes(&[(3, 2), (2, 4)]);
+    expected.push(ref_change("refs/heads/topic", &oid(3), &oid(4)));
+    assert_eq!(stacked.ref_changes, expected);
+}
+
 #[test]
 fn cherry_pick_span_stops_at_its_source_count_and_compacts_the_consumed_prefix() {
     let repo = repo();

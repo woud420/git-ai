@@ -66,13 +66,21 @@ impl RefCursor {
         let rest = if consumed_finish {
             Vec::new()
         } else {
-            Self::entries_after(&first)?
+            Self::span_entries_after_including_noops(&first)?
         };
         let mut rest = rest.iter();
         while !consumed_finish {
             let Some(next) = self.next_span_entry(&mut rest, &new, &["rebase"]) else {
                 break;
             };
+            // The HEAD finish row is a no-op that still ends this rebase. A
+            // later rebase onto this tip would otherwise chain from it.
+            if next.old == next.new {
+                if rebase_reflog_action_is(&next.message, "finish") {
+                    break;
+                }
+                continue;
+            }
             if rebase_reflog_action_is(&next.message, "start") {
                 crate::observability::wltrace::record(
                     "ref_cursor.rebase.continuation_stopped",
@@ -290,7 +298,7 @@ impl RefCursor {
         let rest = if consumed_finish {
             Vec::new()
         } else {
-            Self::entries_after(&first)?
+            Self::span_entries_after_including_noops(&first)?
         };
         let mut rest = rest.iter();
         while !consumed_finish
@@ -298,6 +306,13 @@ impl RefCursor {
         {
             if pull_reflog_action_starts_new_command(&next.message, action) {
                 break;
+            }
+            // As for rebase, the no-op HEAD finish row ends this pull.
+            if next.old == next.new {
+                if pull_reflog_action_is(&next.message, action, "finish") {
+                    break;
+                }
+                continue;
             }
             new = next.new.clone();
             consumed_finish = pull_reflog_action_is(&next.message, action, "finish");

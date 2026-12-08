@@ -425,6 +425,20 @@ impl RefCursor {
         )
     }
 
+    /// Like [`Self::entries_after`], but keeps no-op rows. A rebase or pull
+    /// ends with a HEAD finish row that returns to the branch without moving
+    /// HEAD; its span walk must see that row to stop at its own command.
+    pub(super) fn span_entries_after_including_noops(
+        first: &CursorEntry,
+    ) -> Result<Vec<CursorEntry>, GitAiError> {
+        read_reflog_entries_including_noops(
+            first.key.clone(),
+            &first.path,
+            &first.reference,
+            Some(first.end_offset),
+        )
+    }
+
     /// Advances `rest` to the next row of a span: the first unconsumed row
     /// that continues from `tip` with one of `message_prefixes`. Rows passed
     /// over are not revisited, as when each step searched the reflog from the

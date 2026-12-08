@@ -269,7 +269,7 @@ pub(super) fn collect_child_output_with_timeout(
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                let (stdout, stderr) = drain_pipes(label, &stdout_reader, &stderr_reader);
+                let (stdout, stderr) = drain_pipes(&stdout_reader, &stderr_reader);
                 return Ok(Output {
                     status,
                     stdout,
@@ -280,7 +280,7 @@ pub(super) fn collect_child_output_with_timeout(
             Err(error) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let (stdout, stderr) = drain_pipes(label, &stdout_reader, &stderr_reader);
+                let (stdout, stderr) = drain_pipes(&stdout_reader, &stderr_reader);
                 return Err(format!(
                     "failed polling {label} child process {pid}: {error}\ncommand: {debug_command}\nstdout tail:\n{}\nstderr tail:\n{}",
                     output_tail(&stdout),
@@ -292,7 +292,7 @@ pub(super) fn collect_child_output_with_timeout(
         if started.elapsed() >= timeout {
             let _ = child.kill();
             let _ = child.wait();
-            let (stdout, stderr) = drain_pipes(label, &stdout_reader, &stderr_reader);
+            let (stdout, stderr) = drain_pipes(&stdout_reader, &stderr_reader);
             return Err(format!(
                 "{label} timed out after {timeout:?} (pid {pid})\ncommand: {debug_command}\nstdout tail:\n{}\nstderr tail:\n{}",
                 output_tail(&stdout),
@@ -335,7 +335,6 @@ fn spawn_pipe_reader(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<Vec
 /// Collects an exited child's stdout and stderr, waiting up to
 /// [`PIPE_DRAIN_GRACE`] for both pipes to close.
 fn drain_pipes(
-    label: &str,
     stdout: &mpsc::Receiver<Vec<u8>>,
     stderr: &mpsc::Receiver<Vec<u8>>,
 ) -> (Vec<u8>, Vec<u8>) {
@@ -344,8 +343,8 @@ fn drain_pipes(
     let (stderr, stderr_closed) = drain_pipe(stderr, deadline);
     if !(stdout_closed && stderr_closed) {
         eprintln!(
-            "[test-harness] {label} exited but another process still holds its output pipe; \
-             using the output read within {PIPE_DRAIN_GRACE:?}"
+            "[test-harness] a child process exited but another process still holds its \
+             output pipe; using the output read within {PIPE_DRAIN_GRACE:?}"
         );
     }
     (stdout, stderr)

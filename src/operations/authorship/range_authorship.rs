@@ -23,7 +23,7 @@ use unicode_normalization::UnicodeNormalization;
 
 /// Check if a file path should be ignored based on the provided patterns
 /// Supports both exact matches and glob patterns (e.g., "*.lock", "**/*.generated.js")
-#[allow(dead_code)] // Kept for downstream compatibility.
+// Kept for downstream compatibility.
 pub fn should_ignore_file(path: &str, ignore_patterns: &[String]) -> bool {
     crate::operations::authorship::ignore::should_ignore_file(path, ignore_patterns)
 }

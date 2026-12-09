@@ -53,10 +53,10 @@ pub struct DeviceAuthResponse {
 }
 
 /// Response from token endpoint
-#[derive(Debug, Deserialize)]
+/// NOTE: deliberately not `Debug`. It holds the raw tokens, which must not reach logs.
+#[derive(Deserialize)]
 pub struct TokenResponse {
     pub access_token: String,
-    #[allow(dead_code)]
     pub token_type: String,
     pub expires_in: u64,
     pub refresh_token: String,

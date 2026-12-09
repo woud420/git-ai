@@ -44,15 +44,9 @@ pub enum CiEvent {
 #[derive(Debug)]
 pub enum CiRunResult {
     /// Authorship was successfully rewritten for a squash/rebase merge
-    AuthorshipRewritten {
-        #[allow(dead_code)]
-        authorship_log: AuthorshipLog,
-    },
+    AuthorshipRewritten { authorship_log: AuthorshipLog },
     /// Authorship was successfully rewritten for one or more rebased commits
-    SyncAuthorshipRewritten {
-        #[allow(dead_code)]
-        commit_count: usize,
-    },
+    SyncAuthorshipRewritten { commit_count: usize },
     /// Skipped: merge commit has multiple parents (simple merge - authorship already present)
     SkippedSimpleMerge,
     /// Skipped: merge commit equals head (fast-forward - no rewrite needed)
@@ -87,7 +81,6 @@ pub struct CiContext {
 
 impl CiContext {
     /// Create a CiContext with an existing repository (no automatic cleanup)
-    #[allow(dead_code)]
     pub fn with_repository(repo: Repository, event: CiEvent) -> Self {
         CiContext {
             repo,

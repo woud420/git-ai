@@ -347,7 +347,6 @@ impl Repository {
     }
 
     // Write an in-memory buffer to the ODB as a blob.
-    #[allow(dead_code)]
     pub fn remote_head(&self, remote_name: &str) -> Result<String, GitAiError> {
         let mut args = self.global_args_for_exec();
         args.push("symbolic-ref".to_string());
@@ -398,7 +397,6 @@ impl Repository {
         Ok((idx < remotes.len()).then(|| remotes.swap_remove(idx)))
     }
 
-    #[allow(dead_code)]
     pub fn push_authorship(&self, remote_name: &str) -> Result<(), GitAiError> {
         push_authorship_notes(self, remote_name)
     }

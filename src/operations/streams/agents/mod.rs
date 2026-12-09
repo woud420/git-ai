@@ -32,6 +32,7 @@ macro_rules! batch_sized_agent {
 mod amp;
 pub mod claude;
 mod codex;
+pub(crate) mod codex_skills;
 mod continue_cli;
 mod copilot;
 mod copilot_cli;

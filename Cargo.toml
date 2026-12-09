@@ -9,6 +9,7 @@ default-run = "git-ai"
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+serde_yaml_ng = "0.10"
 serde_json_canonicalizer = "0.3"
 ciborium = "0.2"
 capnp = { version = "=0.27.2", features = ["unaligned"] }

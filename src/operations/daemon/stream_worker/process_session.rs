@@ -8,6 +8,7 @@ use crate::metrics::{
 };
 use crate::model::authorship_log_serialization::generate_trace_id;
 use crate::operations::daemon::transcript_redaction::redact_json_secrets;
+use crate::operations::streams::agents::codex_skills;
 use chrono::{TimeZone, Utc};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,6 +33,48 @@ impl StreamWorker {
             .ok_or_else(|| StreamError::Fatal {
                 message: format!("stream not found: {}", task.session_id),
             })?;
+
+        if stream.stream_format == crate::model::stream_types::StreamFormat::CodexSkillOtlp {
+            // OTLP can contain records from many projects. Only the joined
+            // turn's own cwd can authorize a derived row.
+            let export = &task.canonical_path;
+            let config = crate::config::Config::fresh();
+            let metadata = export
+                .metadata()
+                .map_err(|e| persistence_error(e.to_string()))?;
+            let rows = codex_skills::read_skill_turns(
+                &export.with_extension("jsonl"),
+                export,
+                |cwd| {
+                    if !cwd.is_absolute() {
+                        return None;
+                    }
+                    let repo = crate::operations::git::repository::discover_repository_in_path_no_git_exec(cwd).ok()?;
+                    repo.is_collection_allowed(&config).then(|| {
+                        (
+                            repo.canonical_workdir().to_string_lossy().into_owned(),
+                            repo.common_dir().to_string_lossy().into_owned(),
+                        )
+                    })
+                },
+            )?;
+            telemetry
+                .persist_skill_turns_blocking(&rows)
+                .map_err(|e| persistence_error(e.to_string()))?;
+            db.update_watermark(
+                &stream.session_id,
+                &task.stream_kind,
+                &stream.stream_path,
+                &crate::model::stream_watermark::ByteOffsetWatermark::new(metadata.len()),
+            )?;
+            return db.update_file_metadata(
+                &stream.session_id,
+                &task.stream_kind,
+                &stream.stream_path,
+                metadata.len(),
+                metadata.modified().ok().map(chrono::DateTime::from),
+            );
+        }
 
         let agent = crate::operations::streams::agent::get_agent(&task.tool).ok_or_else(|| {
             StreamError::Fatal {

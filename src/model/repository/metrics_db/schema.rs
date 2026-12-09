@@ -7,7 +7,7 @@ use std::sync::{Mutex, OnceLock};
 use super::MetricsDatabase;
 
 /// Current schema version (must match MIGRATIONS.len())
-pub(super) const SCHEMA_VERSION: usize = 5;
+pub(super) const SCHEMA_VERSION: usize = 6;
 
 // This value is part of the metrics retry index schema. Changing it requires a
 // migration that rebuilds `metrics_retryable` with the same literal used by
@@ -69,6 +69,17 @@ pub(super) const MIGRATIONS: &[&str] = &[
             AND attempts < 6;
 
     DROP INDEX IF EXISTS metrics_pending_retry;
+    "#,
+    r#"
+    CREATE TABLE IF NOT EXISTS skill_turns (
+        agent TEXT NOT NULL, conversation_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+        skill_scope TEXT NOT NULL, skill_name TEXT NOT NULL,
+        observed_at_ms INTEGER NOT NULL,
+        workspace TEXT NOT NULL, project TEXT NOT NULL, prompt_id TEXT,
+        explicit INTEGER NOT NULL, implicit INTEGER NOT NULL,
+        location TEXT, content_sha256 TEXT, declared_version TEXT,
+        PRIMARY KEY (agent, conversation_id, turn_id, skill_scope, skill_name)
+    ) WITHOUT ROWID;
     "#,
 ];
 

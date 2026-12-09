@@ -126,6 +126,7 @@ pub enum StreamFormat {
     ContinueJson,
     WindsurfJsonl,
     CodexJsonl,
+    CodexSkillOtlp,
     AmpThreadJson,
     OpenCodeSqlite,
     PiJsonl,
@@ -143,6 +144,7 @@ impl std::fmt::Display for StreamFormat {
             Self::GeminiJsonl => write!(f, "GeminiJsonl"),
             Self::ContinueJson => write!(f, "ContinueJson"),
             Self::WindsurfJsonl => write!(f, "WindsurfJsonl"),
+            Self::CodexSkillOtlp => write!(f, "CodexSkillOtlp"),
             Self::CodexJsonl => write!(f, "CodexJsonl"),
             Self::AmpThreadJson => write!(f, "AmpThreadJson"),
             Self::OpenCodeSqlite => write!(f, "OpenCodeSqlite"),
@@ -165,6 +167,7 @@ impl FromStr for StreamFormat {
             "GeminiJsonl" => Ok(Self::GeminiJsonl),
             "ContinueJson" => Ok(Self::ContinueJson),
             "WindsurfJsonl" => Ok(Self::WindsurfJsonl),
+            "CodexSkillOtlp" => Ok(Self::CodexSkillOtlp),
             "CodexJsonl" => Ok(Self::CodexJsonl),
             "AmpThreadJson" => Ok(Self::AmpThreadJson),
             "OpenCodeSqlite" => Ok(Self::OpenCodeSqlite),
@@ -186,6 +189,7 @@ impl StreamFormat {
             | Self::CursorJsonl
             | Self::GeminiJsonl
             | Self::WindsurfJsonl
+            | Self::CodexSkillOtlp
             | Self::CodexJsonl
             | Self::PiJsonl
             | Self::CopilotEventStreamJsonl => WatermarkType::ByteOffset,

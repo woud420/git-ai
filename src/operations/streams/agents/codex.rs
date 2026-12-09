@@ -204,9 +204,20 @@ impl Agent for CodexAgent {
     }
 
     fn streams(&self) -> Vec<StreamDescriptor> {
-        vec![StreamDescriptor::identity_transcript(
-            StreamFormat::CodexJsonl,
-        )]
+        vec![
+            StreamDescriptor::identity_transcript(StreamFormat::CodexJsonl),
+            StreamDescriptor {
+                stream_kind: super::codex_skills::STREAM_KIND,
+                format: StreamFormat::CodexSkillOtlp,
+                watermark_type: StreamFormat::CodexSkillOtlp.watermark_type(),
+                path_resolver: crate::operations::streams::agent::PathResolverKind::Custom(
+                    Box::new(|rollout| Some(rollout.with_extension("otel"))),
+                ),
+                shared: false,
+                watermark_type_resolver: None,
+                format_resolver: None,
+            },
+        ]
     }
 }
 

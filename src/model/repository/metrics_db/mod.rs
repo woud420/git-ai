@@ -12,6 +12,7 @@ mod event_writes;
 mod recovery_queries;
 mod reingestion;
 mod schema;
+pub(crate) mod skill_turns;
 mod status_queries;
 mod types;
 mod upload_queue;

@@ -81,12 +81,12 @@ fn wait_for_schema_migration(path: &Path) {
                 |row| row.get(0),
             )
             .unwrap();
-        if version == "5" {
+        if version.parse::<u32>().unwrap() >= 5 {
             return;
         }
         assert!(
             Instant::now() < deadline,
-            "metrics database did not migrate to schema v5"
+            "metrics database did not apply the v5 retry-index migration"
         );
         std::thread::sleep(Duration::from_millis(25));
     }

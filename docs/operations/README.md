@@ -52,6 +52,26 @@ that exceeds the batch limit remains pending. Oversized events remain
 retryable without advancing the cursor. Raise the relevant positive limit
 with `git-ai config set` and restart the daemon to resume ingestion.
 
+## Local Codex skill counts
+
+To import a completed Codex session, place a local OTLP JSON logs export next
+to its rollout under the Codex sessions or archived sessions directory. Give
+the export the same basename and the extension `.otel`. For example, pair
+`rollout-…-<conversation-id>.jsonl` with `rollout-…-<conversation-id>.otel`.
+A local collector can publish the completed export by renaming a temporary
+file into place. Git-ai reads this pair during normal background transcript
+discovery. Each file is subject to `max_transcript_file_bytes`. Codex needs a
+configured logs exporter to produce the native skill events.
+
+In `~/.git-ai/internal/metrics-db`, `skill_turns` contains one row per Codex
+conversation, turn, observed skill scope and name. Use `count(*)` for distinct
+turns per skill. Both `explicit` and `implicit` can be set. The workspace is
+the allowed worktree root and the project is its common Git directory, shared
+across linked worktrees. A unique user item in a finished turn supplies the prompt ID. A complete
+skill injection with Codex provenance supplies the observed location, SHA-256
+of the embedded entrypoint and optional YAML `metadata.version`. Missing
+evidence leaves those columns null. These rows stay in local SQLite.
+
 ## Git transport
 
 [Standalone send-pack notes export](send-pack-notes.md) documents the opt-in,

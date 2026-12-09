@@ -1,6 +1,5 @@
 //! OpenCode agent implementation (SQLite-only).
 
-pub use super::opencode_checkpoint::{open_sqlite_readonly, opencode_database_path};
 use crate::model::stream_types::{StreamBatch, StreamError};
 use crate::model::stream_watermark::{
     TimestampCursorWatermark, TimestampWatermark, WatermarkStrategy,
@@ -8,9 +7,11 @@ use crate::model::stream_watermark::{
 use crate::operations::streams::agent::{Agent, StreamDescriptor};
 use crate::operations::streams::sweep::{DiscoveredSession, StreamFormat};
 use crate::operations::streams::timestamp::file_time_fallback;
+pub use checkpoint::{open_sqlite_readonly, opencode_database_path};
 use std::path::Path;
 
 mod budget;
+mod checkpoint;
 mod reader;
 pub(crate) mod schema;
 
@@ -48,7 +49,7 @@ impl Agent for OpenCodeAgent {
         &self,
         source: &crate::model::checkpoint_request::StreamSource,
     ) -> Result<DiscoveredSession, StreamError> {
-        super::opencode_checkpoint::validate_checkpoint_stream(source)
+        checkpoint::validate_checkpoint_stream(source)
     }
 
     fn batch_size_hint(&self) -> usize {

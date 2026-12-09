@@ -9,9 +9,27 @@ use std::time::Duration;
 #[cfg(test)]
 mod tests;
 
+pub(super) fn transcript_open_error(
+    path: &Path,
+    error: std::io::Error,
+    open_error_verb: &str,
+) -> StreamError {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => StreamError::Fatal {
+            message: format!("Transcript file not found: {}", path.display()),
+        },
+        std::io::ErrorKind::PermissionDenied => StreamError::Fatal {
+            message: format!("Permission denied reading transcript: {}", path.display()),
+        },
+        _ => StreamError::Transient {
+            message: format!("Failed to {} transcript file: {}", open_error_verb, error),
+            retry_after: std::time::Duration::from_secs(5),
+        },
+    }
+}
+
 pub(crate) fn read_json_file<T: DeserializeOwned>(path: &Path) -> Result<T, StreamError> {
-    let file = File::open(path)
-        .map_err(|error| super::reader::transcript_open_error(path, error, "read"))?;
+    let file = File::open(path).map_err(|error| transcript_open_error(path, error, "read"))?;
     let limit = Config::get().max_transcript_file_bytes() as u64;
     let metadata = file.metadata().map_err(|error| StreamError::Transient {
         message: format!(

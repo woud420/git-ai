@@ -42,7 +42,6 @@ mod discovery;
 mod droid;
 mod gemini;
 pub mod opencode;
-pub(crate) mod opencode_checkpoint;
 mod pi;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -60,3 +59,67 @@ pub use gemini::GeminiAgent;
 pub use opencode::OpenCodeAgent;
 pub use pi::PiAgent;
 pub use windsurf::WindsurfAgent;
+
+use crate::operations::streams::agent::Agent;
+
+const ALL_AGENT_TYPES: &[&str] = &[
+    "claude",
+    "cursor",
+    "droid",
+    "copilot",
+    "copilot-cli",
+    "gemini",
+    "continue-cli",
+    "windsurf",
+    "codex",
+    "amp",
+    "opencode",
+    "pi",
+];
+
+/// Get an agent implementation by type name.
+///
+/// Returns None for agents without sweep/read support (e.g., "human", "mock_ai").
+pub fn get_agent(agent_type: &str) -> Option<Box<dyn Agent>> {
+    match agent_type {
+        "claude" => Some(Box::new(ClaudeAgent::new())),
+        "cursor" => Some(Box::new(CursorAgent::new())),
+        "droid" => Some(Box::new(DroidAgent::new())),
+        "copilot" | "github-copilot" => Some(Box::new(CopilotAgent::new())),
+        "copilot-cli" | "github-copilot-cli" => Some(Box::new(CopilotCliAgent::new())),
+        "gemini" => Some(Box::new(GeminiAgent::new())),
+        "continue-cli" => Some(Box::new(ContinueAgent::new())),
+        "windsurf" => Some(Box::new(WindsurfAgent::new())),
+        "codex" => Some(Box::new(CodexAgent::new())),
+        "amp" => Some(Box::new(AmpAgent::new())),
+        "opencode" => Some(Box::new(OpenCodeAgent::new())),
+        "pi" => Some(Box::new(PiAgent::new())),
+        _ => None,
+    }
+}
+
+/// Get all registered agents as (type_name, agent) pairs.
+pub fn get_all_agents() -> Vec<(String, Box<dyn Agent>)> {
+    ALL_AGENT_TYPES
+        .iter()
+        .filter_map(|&name| get_agent(name).map(|agent| (name.to_string(), agent)))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::get_all_agents;
+    use crate::operations::streams::sweep::SweepStrategy;
+    use std::time::Duration;
+
+    #[test]
+    fn every_registered_agent_sweeps_on_the_default_period() {
+        for (name, agent) in get_all_agents() {
+            assert_eq!(
+                agent.sweep_strategy(),
+                SweepStrategy::Periodic(Duration::from_secs(30 * 60)),
+                "{name}"
+            );
+        }
+    }
+}

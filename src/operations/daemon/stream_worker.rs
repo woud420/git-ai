@@ -558,7 +558,7 @@ impl StreamWorker {
                     external_session_id,
                     external_parent_session_id,
                 } => {
-                    let inferred_cwd = crate::operations::streams::agent::get_agent(&tool)
+                    let inferred_cwd = crate::operations::streams::agents::get_agent(&tool)
                         .as_ref()
                         .and_then(|a| a.infer_cwd(&canonical_path));
 
@@ -591,7 +591,7 @@ impl StreamWorker {
                         continue;
                     }
 
-                    let Some(agent) = crate::operations::streams::agent::get_agent(&tool) else {
+                    let Some(agent) = crate::operations::streams::agents::get_agent(&tool) else {
                         continue;
                     };
                     let Some(stream) = agent
@@ -763,7 +763,7 @@ impl StreamWorker {
         non_shared_session_id: &str,
         enqueued: &mut HashSet<(PathBuf, String)>,
     ) -> Vec<ProcessingTask> {
-        let agent = crate::operations::streams::agent::get_agent(tool);
+        let agent = crate::operations::streams::agents::get_agent(tool);
         let streams = agent.as_ref().map(|a| a.streams()).unwrap_or_default();
         let mut tasks = Vec::new();
 

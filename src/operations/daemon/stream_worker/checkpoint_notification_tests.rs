@@ -91,7 +91,7 @@ async fn checkpoint_notification_revalidates_session_binding_before_enqueue() {
         external_session_id: "pi-session".to_string(),
         external_parent_session_id: None,
     };
-    crate::operations::streams::agent::get_agent("pi")
+    crate::operations::streams::agents::get_agent("pi")
         .unwrap()
         .validate_checkpoint_stream(&source)
         .expect("candidate should be valid at ingress");

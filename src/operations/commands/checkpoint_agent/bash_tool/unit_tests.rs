@@ -1,7 +1,9 @@
 //! Unit tests for bash-tool snapshot, diff, path filtering, and tool classification.
 
-use super::path_filter::{build_gitignore, normalize_path, should_include_new_file};
-use super::snapshot::{diff, git_status_fallback_args, system_time_to_nanos};
+use super::path_filter::{
+    build_gitignore, normalize_path, should_include_new_file, system_time_to_nanos,
+};
+use super::snapshot::{diff, git_status_fallback_args};
 use super::tool_class::{Agent, classify_tool};
 use super::types::{StatDiffResult, StatEntry, StatFileType, StatSnapshot};
 use std::collections::HashMap;

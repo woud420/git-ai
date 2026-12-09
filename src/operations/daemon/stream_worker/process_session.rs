@@ -76,7 +76,7 @@ impl StreamWorker {
             );
         }
 
-        let agent = crate::operations::streams::agent::get_agent(&task.tool).ok_or_else(|| {
+        let agent = crate::operations::streams::agents::get_agent(&task.tool).ok_or_else(|| {
             StreamError::Fatal {
                 message: format!("unknown agent type: {}", task.tool),
             }

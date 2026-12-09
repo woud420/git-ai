@@ -162,7 +162,9 @@ pub(crate) fn extract_model_from_copilot_session_json(
     path: &Path,
 ) -> Result<Option<String>, StreamError> {
     let mut candidates = CopilotModelCandidates::default();
-    if let Ok(state) = super::bounded_json::read_json_file::<CopilotSessionState>(path) {
+    if let Ok(state) =
+        crate::operations::streams::bounded_json::read_json_file::<CopilotSessionState>(path)
+    {
         candidates.record_selected(state.input_state.selected_model.identifier.as_deref());
         if state.requests.latest.is_some() {
             candidates.latest_request = state.requests.latest;

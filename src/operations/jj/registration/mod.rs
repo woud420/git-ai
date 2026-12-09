@@ -104,6 +104,3 @@ pub fn reopen_registered_current_state(
 ) -> Result<Option<RegisteredJjCurrentState>, JjRegistrationError> {
     platform::reopen(journal, context, config, deadline, read_budget)
 }
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(super) use unix::history::collect as collect_history;

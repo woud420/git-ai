@@ -459,14 +459,9 @@ impl RefCursor {
         expected: ExpectedTransition,
         limit: usize,
     ) -> Result<Option<CursorEntry>, GitAiError> {
-        let Some(worktree) = worktree else {
+        let Some((key, path)) = head_reflog(worktree) else {
             return Ok(None);
         };
-        let Some(git_dir) = git_dir_for_worktree(worktree) else {
-            return Ok(None);
-        };
-        let path = git_dir.join("logs").join("HEAD");
-        let key = head_key(&git_dir);
         let start = self.reflog_start_offset(&key, &path)?;
         let hint = self.command_start_hints.get(&key).copied();
         let entries = read_reflog_entries(key, &path, "HEAD", start)?;
@@ -512,21 +507,10 @@ impl RefCursor {
         message_prefixes: &[&str],
         expected: ExpectedTransition,
     ) -> Result<Option<CursorEntry>, GitAiError> {
-        let Some(worktree) = worktree else {
+        let Some((key, path)) = head_reflog(worktree) else {
             return Ok(None);
         };
-        let Some(git_dir) = git_dir_for_worktree(worktree) else {
-            return Ok(None);
-        };
-        let path = git_dir.join("logs").join("HEAD");
-        self.find_entry_in_log_with_hint(
-            head_key(&git_dir),
-            &path,
-            "HEAD",
-            expected,
-            message_prefixes,
-            true,
-        )
+        self.find_entry_in_log_with_hint(key, &path, "HEAD", expected, message_prefixes, true)
     }
 
     pub(super) fn find_head_entry_without_hint(
@@ -535,20 +519,9 @@ impl RefCursor {
         message_prefixes: &[&str],
         expected: ExpectedTransition,
     ) -> Result<Option<CursorEntry>, GitAiError> {
-        let Some(worktree) = worktree else {
+        let Some((key, path)) = head_reflog(worktree) else {
             return Ok(None);
         };
-        let Some(git_dir) = git_dir_for_worktree(worktree) else {
-            return Ok(None);
-        };
-        let path = git_dir.join("logs").join("HEAD");
-        self.find_entry_in_log_with_hint(
-            head_key(&git_dir),
-            &path,
-            "HEAD",
-            expected,
-            message_prefixes,
-            false,
-        )
+        self.find_entry_in_log_with_hint(key, &path, "HEAD", expected, message_prefixes, false)
     }
 }

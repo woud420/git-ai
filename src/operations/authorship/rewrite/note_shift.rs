@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::error::GitAiError;
 use crate::model::authorship_log_serialization::AuthorshipLog;
-use crate::model::hunk_shift::apply_hunk_shifts_to_file_attestation;
+use crate::model::hunk_shift::{apply_hunk_shifts_to_file_attestation, shift_trusted_prefix};
 use crate::model::repository::error::PersistenceError;
 use crate::operations::git::notes_api;
 use crate::operations::git::repository::Repository;
@@ -164,13 +164,19 @@ pub(crate) fn shift_authorship_log(log: &mut AuthorshipLog, diff_result: &super:
         }
     }
 
-    if !diff_result.hunks_by_file.is_empty() {
+    if !diff_result.hunks_by_file.is_empty() || !diff_result.truncated_files.is_empty() {
         log.attestations = log
             .attestations
             .iter()
-            .filter_map(|fa| match diff_result.hunks_by_file.get(&fa.file_path) {
-                Some(hunks) => apply_hunk_shifts_to_file_attestation(fa, hunks),
-                None => Some(fa.clone()),
+            .filter_map(|fa| {
+                let hunks = diff_result.hunks_by_file.get(&fa.file_path);
+                if diff_result.truncated_files.contains(&fa.file_path) {
+                    return shift_trusted_prefix(fa, hunks.map(Vec::as_slice).unwrap_or_default());
+                }
+                match hunks {
+                    Some(hunks) => apply_hunk_shifts_to_file_attestation(fa, hunks),
+                    None => Some(fa.clone()),
+                }
             })
             .collect();
     }

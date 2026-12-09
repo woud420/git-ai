@@ -26,6 +26,7 @@ pub use crate::model::domain::RewriteEvent;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct DiffTreeResult {
     pub hunks_by_file: HashMap<String, Vec<crate::model::hunk_shift::DiffHunk>>,
+    pub truncated_files: HashSet<String>,
     pub added_lines_by_file: HashMap<String, Vec<u32>>,
     pub renames: Vec<(String, String)>,
 }

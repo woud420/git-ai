@@ -6,6 +6,7 @@
 use crate::clients::git_cli::{InternalGitProfile, exec_git_with_profile};
 use crate::error::GitAiError;
 use crate::model::diff_json::{DiffLineKey, LineSide};
+use crate::model::hunk_shift::{is_hunk_header, parse_hunk_header};
 use crate::operations::commands::diff_header_paths::{
     parse_diff_git_header_paths, parse_new_file_path_from_plus_header_line,
     parse_old_file_path_from_minus_header_line,
@@ -91,7 +92,7 @@ pub(crate) fn get_diff_sections_by_file(
         current_diff.push_str(line);
         current_diff.push('\n');
 
-        if line.starts_with("@@ ") {
+        if is_hunk_header(line) {
             in_hunk = true;
             continue;
         }
@@ -165,6 +166,7 @@ pub(crate) fn parse_diff_hunks(diff_text: &str) -> Result<Vec<DiffHunk>, GitAiEr
     let mut current_old_file: Option<String> = None;
     let mut current_file = String::new();
     let mut current_hunk: Option<DiffHunk> = None;
+    let mut skipping_hunk = false;
     let mut old_line_cursor = 0u32;
     let mut new_line_cursor = 0u32;
 
@@ -176,6 +178,7 @@ pub(crate) fn parse_diff_hunks(diff_text: &str) -> Result<Vec<DiffHunk>, GitAiEr
 
     for line in diff_text.lines() {
         if line.starts_with("diff --git ") {
+            skipping_hunk = false;
             flush_current_hunk(&mut hunks, &mut current_hunk);
             if let Some((old_file, new_file)) = parse_diff_git_header_paths(line) {
                 current_old_file = Some(old_file);
@@ -187,7 +190,7 @@ pub(crate) fn parse_diff_hunks(diff_text: &str) -> Result<Vec<DiffHunk>, GitAiEr
             continue;
         }
 
-        if current_hunk.is_none() {
+        if current_hunk.is_none() && !skipping_hunk {
             if let Some(path_opt) = parse_old_file_path_from_minus_header_line(line) {
                 current_old_file = path_opt;
                 if current_file.is_empty() {
@@ -204,18 +207,30 @@ pub(crate) fn parse_diff_hunks(diff_text: &str) -> Result<Vec<DiffHunk>, GitAiEr
             }
         }
 
-        if line.starts_with("@@ ") {
+        if is_hunk_header(line) {
             flush_current_hunk(&mut hunks, &mut current_hunk);
-            let old_file_path = current_old_file
-                .as_deref()
-                .filter(|old_path| *old_path != current_file.as_str());
-            if let Some(mut hunk) = parse_hunk_line(line, &current_file, old_file_path) {
-                old_line_cursor = hunk.old_start;
-                new_line_cursor = hunk.new_start;
-                hunk.deleted_lines.clear();
-                hunk.added_lines.clear();
-                current_hunk = Some(hunk);
-            }
+            let Some(header) = parse_hunk_header(line) else {
+                skipping_hunk = true;
+                continue;
+            };
+            skipping_hunk = false;
+            old_line_cursor = header.old_start;
+            new_line_cursor = header.new_start;
+            current_hunk = Some(DiffHunk {
+                file_path: current_file.clone(),
+                old_file_path: current_old_file
+                    .as_ref()
+                    .filter(|p| *p != &current_file)
+                    .cloned(),
+                old_start: header.old_start,
+                old_count: header.old_count,
+                new_start: header.new_start,
+                new_count: header.new_count,
+                deleted_lines: Vec::new(),
+                added_lines: Vec::new(),
+                deleted_contents: Vec::new(),
+                added_contents: Vec::new(),
+            });
             continue;
         }
 
@@ -237,66 +252,6 @@ pub(crate) fn parse_diff_hunks(diff_text: &str) -> Result<Vec<DiffHunk>, GitAiEr
 
     flush_current_hunk(&mut hunks, &mut current_hunk);
     Ok(hunks)
-}
-
-pub(super) fn parse_hunk_line(
-    line: &str,
-    file_path: &str,
-    old_file_path: Option<&str>,
-) -> Option<DiffHunk> {
-    // Parse hunk header format: @@ -old_start,old_count +new_start,new_count @@
-    // Also handles: @@ -old_start +new_start,new_count @@ (single line deletion)
-    // Also handles: @@ -old_start,old_count +new_start @@ (single line addition)
-
-    let parts: Vec<&str> = line.split_whitespace().collect();
-    if parts.len() < 3 {
-        return None;
-    }
-
-    let old_part = parts[1]; // e.g., "-10,3" or "-10"
-    let new_part = parts[2]; // e.g., "+15,5" or "+15"
-
-    let (old_start, old_count) = parse_hunk_side(old_part, '-');
-    let (new_start, new_count) = parse_hunk_side(new_part, '+');
-
-    // Build line number lists
-    let deleted_lines: Vec<u32> = if old_count > 0 {
-        (old_start..old_start + old_count).collect()
-    } else {
-        Vec::new()
-    };
-
-    let added_lines: Vec<u32> = if new_count > 0 {
-        (new_start..new_start + new_count).collect()
-    } else {
-        Vec::new()
-    };
-
-    Some(DiffHunk {
-        file_path: file_path.to_string(),
-        old_file_path: old_file_path.map(ToString::to_string),
-        old_start,
-        old_count,
-        new_start,
-        new_count,
-        deleted_lines,
-        added_lines,
-        deleted_contents: Vec::new(),
-        added_contents: Vec::new(),
-    })
-}
-
-/// Parses one side of a hunk header (`-10,3`, `+15`) into its start line and
-/// line count; a missing count means one line. Unparsable numbers read as 0,
-/// and a missing `prefix` as an empty range at 0.
-fn parse_hunk_side(part: &str, prefix: char) -> (u32, u32) {
-    let Some(range) = part.strip_prefix(prefix) else {
-        return (0, 0);
-    };
-    match range.split_once(',') {
-        Some((start, count)) => (start.parse().unwrap_or(0), count.parse().unwrap_or(0)),
-        None => (range.parse().unwrap_or(0), 1),
-    }
 }
 
 /// Build a map from [`DiffLineKey`] to the line's text content.
@@ -334,82 +289,53 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parse_hunk_line_basic() {
-        let line = "@@ -10,3 +15,5 @@ fn main() {";
-        let result = parse_hunk_line(line, "test.rs", None).unwrap();
-
-        assert_eq!(result.file_path, "test.rs");
-        assert_eq!(result.old_file_path, None);
-        assert_eq!(result.old_start, 10);
-        assert_eq!(result.old_count, 3);
-        assert_eq!(result.new_start, 15);
-        assert_eq!(result.new_count, 5);
-        assert_eq!(result.deleted_lines, vec![10, 11, 12]);
-        assert_eq!(result.added_lines, vec![15, 16, 17, 18, 19]);
+    fn well_formed_hunks_keep_their_coordinates_and_body_lines() {
+        for (header, old_start, old_count, new_start, new_count) in [
+            ("@@ -10,3 +15,5 @@ fn main()", 10, 3, 15, 5),
+            ("@@ -10 +10,2 @@", 10, 1, 10, 2),
+            ("@@ -10,2 +10 @@", 10, 2, 10, 1),
+            ("@@ -0,0 +1,3 @@", 0, 0, 1, 3),
+            ("@@ -5,3 +0,0 @@", 5, 3, 0, 0),
+        ] {
+            let patch = format!(
+                "diff --git a/f b/f\n{header}\n{}{}",
+                "-old\n".repeat(old_count as usize),
+                "+new\n".repeat(new_count as usize)
+            );
+            let hunks = parse_diff_hunks(&patch).unwrap();
+            let [hunk] = &hunks[..] else {
+                panic!("{patch}")
+            };
+            assert_eq!((&*hunk.file_path, &hunk.old_file_path), ("f", &None));
+            assert_eq!(
+                (
+                    hunk.old_start,
+                    hunk.old_count,
+                    hunk.new_start,
+                    hunk.new_count
+                ),
+                (old_start, old_count, new_start, new_count)
+            );
+            assert_eq!(
+                hunk.deleted_lines,
+                (old_start..old_start + old_count).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                hunk.added_lines,
+                (new_start..new_start + new_count).collect::<Vec<_>>()
+            );
+        }
     }
 
     #[test]
-    fn test_parse_hunk_line_single_line_deletion() {
-        let line = "@@ -10 +10,2 @@ fn main() {";
-        let result = parse_hunk_line(line, "test.rs", None).unwrap();
-
-        assert_eq!(result.old_start, 10);
-        assert_eq!(result.old_count, 1);
-        assert_eq!(result.new_start, 10);
-        assert_eq!(result.new_count, 2);
-        assert_eq!(result.deleted_lines, vec![10]);
-        assert_eq!(result.added_lines, vec![10, 11]);
-    }
-
-    #[test]
-    fn test_parse_hunk_line_single_line_addition() {
-        let line = "@@ -10,2 +10 @@ fn main() {";
-        let result = parse_hunk_line(line, "test.rs", None).unwrap();
-
-        assert_eq!(result.old_start, 10);
-        assert_eq!(result.old_count, 2);
-        assert_eq!(result.new_start, 10);
-        assert_eq!(result.new_count, 1);
-        assert_eq!(result.deleted_lines, vec![10, 11]);
-        assert_eq!(result.added_lines, vec![10]);
-    }
-
-    #[test]
-    fn test_parse_hunk_line_pure_addition() {
-        let line = "@@ -0,0 +1,3 @@ fn main() {";
-        let result = parse_hunk_line(line, "test.rs", None).unwrap();
-
-        assert_eq!(result.old_start, 0);
-        assert_eq!(result.old_count, 0);
-        assert_eq!(result.new_start, 1);
-        assert_eq!(result.new_count, 3);
-        assert_eq!(result.deleted_lines.len(), 0);
-        assert_eq!(result.added_lines, vec![1, 2, 3]);
-    }
-
-    #[test]
-    fn test_parse_hunk_line_pure_deletion() {
-        let line = "@@ -5,3 +0,0 @@ fn main() {";
-        let result = parse_hunk_line(line, "test.rs", None).unwrap();
-
-        assert_eq!(result.old_start, 5);
-        assert_eq!(result.old_count, 3);
-        assert_eq!(result.new_start, 0);
-        assert_eq!(result.new_count, 0);
-        assert_eq!(result.deleted_lines, vec![5, 6, 7]);
-        assert_eq!(result.added_lines.len(), 0);
-    }
-
-    #[test]
-    fn test_parse_hunk_line_lenient_fallbacks() {
-        // Unparsable numbers read as 0; a side without its `-`/`+` prefix is empty.
-        let result = parse_hunk_line("@@ -x,3 15,5 @@", "test.rs", None).unwrap();
-        assert_eq!((result.old_start, result.old_count), (0, 3));
-        assert_eq!((result.new_start, result.new_count), (0, 0));
-
-        let result = parse_hunk_line("@@ -4,y +z @@", "test.rs", None).unwrap();
-        assert_eq!((result.old_start, result.old_count), (4, 0));
-        assert_eq!((result.new_start, result.new_count), (0, 1));
+    fn malformed_hunk_skips_body_until_valid_header() {
+        let patch = "diff --git a/f b/f\n@@ -1 +1 @@\n+first\n@@ -2,x +2 @@\n+++ b/bogus\n+bad\n@@ -4 +5 @@\n+last";
+        let hunks = parse_diff_hunks(patch).unwrap();
+        assert_eq!(hunks.len(), 2);
+        assert_eq!(hunks[0].added_contents, ["first"]);
+        assert_eq!(hunks[1].file_path, "f");
+        assert_eq!(hunks[1].added_lines, [5]);
+        assert_eq!(hunks[1].added_contents, ["last"]);
     }
 
     #[test]

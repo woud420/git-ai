@@ -474,3 +474,26 @@ fn path_is_in_workdir_returns_false_for_nested_linked_worktree_file() {
         "main repo file should be in main repo workdir"
     );
 }
+
+#[test]
+fn malformed_hunk_stops_added_lines_for_only_that_file() {
+    let repo = TestRepo::new();
+    let original = "one\ntwo\nthree\nfour\nfive\n";
+    fs::write(repo.path().join("a.txt"), original).unwrap();
+    repo.stage_all_and_commit("base").unwrap();
+    fs::write(
+        repo.path().join("a.txt"),
+        "first\none\ntwo\nsecond\nthree\nfour\nfive\nthird\n",
+    )
+    .unwrap();
+    fs::write(repo.path().join("b.txt"), "other\n").unwrap();
+    repo.git(&["add", "."]).unwrap();
+    let diff = repo.git(&["diff", "--cached", "-U0"]).unwrap();
+    let header = "@@ -2,0 +4 @@";
+    assert!(diff.contains(header), "{diff}");
+    let damaged = diff.replace(header, "@@ -2,x +4 @@");
+    let (added, insertions) = parse_diff_added_lines_with_insertions(&damaged).unwrap();
+    assert_eq!(added["a.txt"], [1]);
+    assert_eq!(added["b.txt"], [1]);
+    assert_eq!(insertions, added);
+}

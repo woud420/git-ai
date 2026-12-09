@@ -11,27 +11,34 @@ pub struct DiffHunk {
 }
 
 pub fn parse_range_spec(spec: &str) -> Option<(u32, u32)> {
-    if let Some((start_str, count_str)) = spec.split_once(',') {
-        let start = start_str.parse().ok()?;
-        let count = count_str.parse().ok()?;
-        Some((start, count))
-    } else {
-        let start = spec.parse().ok()?;
-        Some((start, 1))
-    }
+    let decimal = |s: &str| {
+        if s.bytes().all(|b| b.is_ascii_digit()) {
+            s.parse::<u32>().ok()
+        } else {
+            None
+        }
+    };
+    let (start, count) = spec.split_once(',').unwrap_or((spec, "1"));
+    Some((decimal(start)?, decimal(count)?))
 }
 
+/// A two-sided patch header, including one truncated immediately after its marker.
+pub(crate) fn is_hunk_header(line: &str) -> bool {
+    line.starts_with("@@") && !line.starts_with("@@@")
+}
+
+/// Accept only `@@ -start[,count] +start[,count] @@` followed by optional context.
+/// Both ranges must contain unsigned decimal numbers, even if the caller needs only one.
 pub fn parse_hunk_header(line: &str) -> Option<DiffHunk> {
-    let parts: Vec<&str> = line.split_whitespace().collect();
-    if parts.len() < 4 || parts[0] != "@@" {
+    let mut parts = line.split_whitespace();
+    if parts.next()? != "@@" {
         return None;
     }
-
-    let old_part = parts[1].trim_start_matches('-');
-    let new_part = parts[2].trim_start_matches('+');
-
-    let (old_start, old_count) = parse_range_spec(old_part)?;
-    let (new_start, new_count) = parse_range_spec(new_part)?;
+    let (old_start, old_count) = parse_range_spec(parts.next()?.strip_prefix('-')?)?;
+    let (new_start, new_count) = parse_range_spec(parts.next()?.strip_prefix('+')?)?;
+    if parts.next()? != "@@" {
+        return None;
+    }
 
     Some(DiffHunk {
         old_start,
@@ -43,7 +50,7 @@ pub fn parse_hunk_header(line: &str) -> Option<DiffHunk> {
 
 /// (seg_start, seg_end, offset) — old line range [seg_start, seg_end] inclusive maps to
 /// new line = old_line + offset.
-fn build_preserved_segments(hunks: &[DiffHunk]) -> Vec<(u32, u32, i64)> {
+fn build_preserved_segments(hunks: &[DiffHunk], include_tail: bool) -> Vec<(u32, u32, i64)> {
     let mut segments: Vec<(u32, u32, i64)> = Vec::with_capacity(hunks.len() + 1);
     let mut offset: i64 = 0;
     let mut prev_old_end: u32 = 1;
@@ -71,7 +78,9 @@ fn build_preserved_segments(hunks: &[DiffHunk]) -> Vec<(u32, u32, i64)> {
         }
     }
 
-    segments.push((prev_old_end, u32::MAX, offset));
+    if include_tail {
+        segments.push((prev_old_end, u32::MAX, offset));
+    }
     segments
 }
 
@@ -83,8 +92,13 @@ pub fn apply_hunk_shifts_to_attestation_entries(
         return entries.to_vec();
     }
 
-    let segments = build_preserved_segments(hunks);
+    shift_entries(entries, &build_preserved_segments(hunks, true))
+}
 
+fn shift_entries(
+    entries: &[AttestationEntry],
+    segments: &[(u32, u32, i64)],
+) -> Vec<AttestationEntry> {
     let mut result: Vec<AttestationEntry> = Vec::with_capacity(entries.len());
 
     for entry in entries {
@@ -93,7 +107,7 @@ pub fn apply_hunk_shifts_to_attestation_entries(
         for range in &entry.line_ranges {
             let (range_start, range_end) = range.inclusive_bounds();
 
-            for &(seg_start, seg_end, seg_offset) in &segments {
+            for &(seg_start, seg_end, seg_offset) in segments {
                 let overlap_start = range_start.max(seg_start);
                 let overlap_end = range_end.min(seg_end);
 
@@ -125,7 +139,27 @@ pub fn apply_hunk_shifts_to_file_attestation(
     file: &FileAttestation,
     hunks: &[DiffHunk],
 ) -> Option<FileAttestation> {
-    let entries = apply_hunk_shifts_to_attestation_entries(&file.entries, hunks);
+    file_with_shifted_entries(
+        file,
+        apply_hunk_shifts_to_attestation_entries(&file.entries, hunks),
+    )
+}
+
+/// Shift only intervals bounded by a known hunk. A missing hunk makes every later offset unknown.
+pub(crate) fn shift_trusted_prefix(
+    file: &FileAttestation,
+    hunks: &[DiffHunk],
+) -> Option<FileAttestation> {
+    file_with_shifted_entries(
+        file,
+        shift_entries(&file.entries, &build_preserved_segments(hunks, false)),
+    )
+}
+
+fn file_with_shifted_entries(
+    file: &FileAttestation,
+    entries: Vec<AttestationEntry>,
+) -> Option<FileAttestation> {
     if entries.is_empty() {
         None
     } else {
@@ -144,7 +178,7 @@ pub fn apply_hunk_shifts_to_line_attributions(
         return attrs.to_vec();
     }
 
-    let segments = build_preserved_segments(hunks);
+    let segments = build_preserved_segments(hunks, true);
 
     let mut new_attrs: Vec<LineAttribution> = Vec::with_capacity(attrs.len());
 
@@ -218,6 +252,30 @@ mod tests {
         assert_eq!(hunk.old_count, 0);
         assert_eq!(hunk.new_start, 4);
         assert_eq!(hunk.new_count, 2);
+    }
+
+    #[test]
+    fn malformed_hunk_headers_are_rejected() {
+        for header in [
+            "@@ -x +12 @@",
+            "@@ -10 +x @@",
+            "@@ -10,x +12 @@",
+            "@@ -10 +12,x @@",
+            "@@ 10 +12 @@",
+            "@@ -10 12 @@",
+            "@@ +12 -10 @@",
+            "@@ -+10 +12 @@",
+            "@@ -10 ++12 @@",
+            "@@ --10 +12 @@",
+            "@@ -10,+3 +12 @@",
+            "@@ -10 +12,+3 @@",
+            "@@",
+            "@@ -10 +12",
+            "@@ -10 +12 context",
+            "@@ -10 +12, @@",
+        ] {
+            assert!(parse_hunk_header(header).is_none(), "{header}");
+        }
     }
 
     #[test]

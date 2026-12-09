@@ -5,9 +5,9 @@
 
 use crate::model::authorship_log::{HumanRecord, LineRange, PromptRecord, SessionRecord};
 use crate::model::authorship_log_serialization::AuthorshipLog;
-use crate::operations::commands::diff::{Attribution, DiffHunk, DiffLineKey, LineSide};
-use crate::operations::commands::diff_attribution::{LineAttributionDetail, collect_lines_by_file};
+use crate::model::diff_json::{Attribution, DiffLineKey, LineAttributionDetail, LineSide};
 use crate::operations::commands::diff_json_builder::extract_session_id;
+use crate::operations::commands::diff_parsing::DiffHunk;
 use std::collections::{BTreeMap, HashMap};
 
 /// Build per-line attributions from a pre-loaded authorship log, returning the
@@ -24,7 +24,7 @@ pub(crate) fn build_line_attribution_from_note(
     BTreeMap<String, PromptRecord>,
     BTreeMap<String, SessionRecord>,
     BTreeMap<String, HumanRecord>,
-    BTreeMap<String, crate::operations::commands::diff::DiffCommitMetadata>,
+    BTreeMap<String, crate::model::diff_json::DiffCommitMetadata>,
 ) {
     let mut annotations_by_file: BTreeMap<String, BTreeMap<String, Vec<LineRange>>> =
         BTreeMap::new();
@@ -33,8 +33,7 @@ pub(crate) fn build_line_attribution_from_note(
     let prompts: BTreeMap<String, PromptRecord> = note.metadata.prompts.clone();
     let sessions: BTreeMap<String, SessionRecord> = note.metadata.sessions.clone();
     let humans: BTreeMap<String, HumanRecord> = note.metadata.humans.clone();
-    let commits: BTreeMap<String, crate::operations::commands::diff::DiffCommitMetadata> =
-        BTreeMap::new();
+    let commits: BTreeMap<String, crate::model::diff_json::DiffCommitMetadata> = BTreeMap::new();
 
     let added_lines_by_file = collect_lines_by_file(hunks, LineSide::New);
     for (file_path, lines) in &added_lines_by_file {
@@ -152,4 +151,35 @@ pub(crate) fn build_line_attribution_from_note(
         humans,
         commits,
     )
+}
+
+pub(crate) fn collect_lines_by_file(
+    hunks: &[DiffHunk],
+    side: LineSide,
+) -> HashMap<String, Vec<u32>> {
+    let mut lines_by_file: HashMap<String, Vec<u32>> = HashMap::new();
+    for hunk in hunks {
+        let lines = match side {
+            LineSide::Old => &hunk.deleted_lines,
+            LineSide::New => &hunk.added_lines,
+        };
+        if lines.is_empty() {
+            continue;
+        }
+        let key = match side {
+            LineSide::Old => hunk.old_file_path.as_deref().unwrap_or(&hunk.file_path),
+            LineSide::New => &hunk.file_path,
+        };
+        lines_by_file
+            .entry(key.to_string())
+            .or_default()
+            .extend(lines.iter().copied());
+    }
+
+    for lines in lines_by_file.values_mut() {
+        lines.sort_unstable();
+        lines.dedup();
+    }
+
+    lines_by_file
 }

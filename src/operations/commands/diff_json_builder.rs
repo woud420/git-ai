@@ -6,18 +6,15 @@
 use crate::clients::git_cli::{InternalGitProfile, exec_git_stdin_with_profile};
 use crate::error::GitAiError;
 use crate::model::authorship_log::{LineRange, PromptRecord, SessionRecord};
-use crate::model::diff_json::FileDiffJson;
+use crate::model::diff_json::{
+    Attribution, DiffBuildArtifacts, DiffCommitMetadata, DiffCommitStats, DiffJson, DiffJsonHunk,
+    DiffLineKey, FileDiffJson, LineAttributionDetail, LineSide,
+};
+use crate::operations::commands::diff_parsing::{DiffHunk, get_diff_sections_by_file};
 use crate::operations::git::notes_api::{read_authorship, read_local_notes_batch};
 use crate::operations::git::repository::Repository;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
-
-use crate::operations::commands::diff::{
-    Attribution, DiffBuildArtifacts, DiffCommitMetadata, DiffCommitStats, DiffHunk, DiffJson,
-    DiffJsonHunk, DiffLineKey, LineSide,
-};
-use crate::operations::commands::diff_attribution::LineAttributionDetail;
-use crate::operations::commands::diff_parsing::get_diff_sections_by_file;
 
 // ============================================================================
 // JSON top-level builder
@@ -461,10 +458,10 @@ fn get_diff_split_by_file(
 mod tests {
     use super::*;
     use crate::model::authorship_log::LineRange;
-    use crate::model::working_log::AgentId;
-    use crate::operations::commands::diff::{
+    use crate::model::diff_json::{
         Attribution, DiffBuildArtifacts, DiffJsonHunk, DiffLineKey, LineSide,
     };
+    use crate::model::working_log::AgentId;
     use std::collections::{BTreeMap, HashMap, HashSet};
 
     #[test]

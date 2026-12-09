@@ -115,6 +115,14 @@ pub enum Attribution {
     NoData,        // No authorship data available
 }
 
+/// Internal detail attached to each line for building JSON hunks.
+#[derive(Debug, Clone)]
+pub(crate) struct LineAttributionDetail {
+    pub commit_sha: Option<String>,
+    pub prompt_id: Option<String>,
+    pub human_id: Option<String>,
+}
+
 #[derive(Debug)]
 pub struct DiffBuildArtifacts {
     pub attributions: HashMap<DiffLineKey, Attribution>,

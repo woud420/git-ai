@@ -1,7 +1,8 @@
-//! `git-ai diff` command: argument parsing, orchestration, and public types.
+//! `git-ai diff` command: orchestration, and the public path for its types.
 //!
 //! The heavy lifting is split across sibling modules (declared in the parent
 //! `commands` module):
+//! - `diff_args`         — argument parsing and the option types
 //! - `diff_parsing`      — raw `git diff` invocation and unified-diff parsing
 //! - `diff_attribution`  — authorship overlay (blame / authorship-log paths)
 //! - `diff_json_builder` — building the `--json` output structures
@@ -13,16 +14,20 @@ use crate::operations::commands::show::resolve_commit;
 use crate::operations::git::repository::Repository;
 
 // Re-export public items used by callers outside this module so the public API
-// path (`operations::commands::diff::*`) stays unchanged.
+// path (`operations::commands::diff::*`) stays unchanged. The data types are a
+// public contract: each is defined beside the code that produces it, and the
+// sibling modules import it from there, never from this module.
 pub use crate::model::diff_json::{
     Attribution, DiffBuildArtifacts, DiffCommitMetadata, DiffCommitStats, DiffJson, DiffJsonHunk,
     DiffLineKey, DiffToolModelStats, LineSide,
 };
-pub use crate::operations::commands::diff_args::parse_diff_args;
+pub use crate::operations::commands::diff_args::{
+    DiffCommandOptions, DiffFormat, DiffSpec, ParsedDiffArgs, parse_diff_args,
+};
 pub use crate::operations::commands::diff_attribution::{
     build_diff_artifacts, build_diff_artifacts_from_hunks, build_diff_artifacts_with_note,
 };
-pub use crate::operations::commands::diff_parsing::get_diff_with_line_numbers;
+pub use crate::operations::commands::diff_parsing::{DiffHunk, get_diff_with_line_numbers};
 pub use crate::operations::commands::diff_render::format_annotated_diff;
 
 // Internal imports (not re-exported; these were private fns in the old diff.rs).
@@ -30,63 +35,6 @@ use crate::operations::commands::diff_json_builder::{
     build_diff_json, calculate_diff_commit_stats,
     merge_missing_prompts_and_sessions_from_authorship_note,
 };
-
-// ============================================================================
-// Data Structures (public contract — zero changes allowed here)
-// ============================================================================
-
-#[derive(Debug, Clone)]
-pub enum DiffSpec {
-    SingleCommit(String),      // SHA
-    TwoCommit(String, String), // start..end
-}
-
-#[derive(Debug, Clone)]
-pub enum DiffFormat {
-    Json,
-    GitCompatibleTerminal,
-}
-
-#[derive(Debug)]
-pub struct DiffHunk {
-    pub file_path: String,
-    pub old_file_path: Option<String>,
-    pub old_start: u32,
-    pub old_count: u32,
-    pub new_start: u32,
-    pub new_count: u32,
-    pub deleted_lines: Vec<u32>, // Absolute line numbers in OLD file
-    pub added_lines: Vec<u32>,   // Absolute line numbers in NEW file
-    pub deleted_contents: Vec<String>,
-    pub added_contents: Vec<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct DiffCommandOptions {
-    pub format: DiffFormat,
-    pub blame_deletions: bool,
-    pub blame_deletions_since: Option<String>,
-    pub include_stats: bool,
-    pub all_prompts: bool,
-}
-
-impl Default for DiffCommandOptions {
-    fn default() -> Self {
-        Self {
-            format: DiffFormat::GitCompatibleTerminal,
-            blame_deletions: false,
-            blame_deletions_since: None,
-            include_stats: false,
-            all_prompts: false,
-        }
-    }
-}
-
-#[derive(Debug)]
-pub struct ParsedDiffArgs {
-    pub spec: DiffSpec,
-    pub options: DiffCommandOptions,
-}
 
 // ============================================================================
 // Main Entry Point

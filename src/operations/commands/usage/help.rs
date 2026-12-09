@@ -17,3 +17,9 @@ pub(super) fn print_help() {
     eprintln!("Shows activity over the selected window from locally recorded metric events.");
     eprintln!("Metric rows older than approximately 365 days are pruned locally.");
 }
+
+pub(super) fn usage_error(message: &str) -> ! {
+    eprintln!("{message}");
+    eprintln!("Run 'git-ai usage --help' for usage.");
+    std::process::exit(1);
+}

@@ -1,5 +1,6 @@
 //! `git-ai usage` — local statistics from persisted metric events.
 
+use self::help::usage_error;
 use crate::cli::style::{BOLD, GRAY, RESET};
 use crate::metrics::local_stats::{
     BucketGranularity, LocalActivityStats, RepoActivitySummary, compute_all,
@@ -167,12 +168,6 @@ pub fn handle_usage(args: &[String]) {
 fn days_ago(days: u64) -> u32 {
     let now = crate::model::clock::now_secs();
     now.saturating_sub(days * 24 * 3600).min(u32::MAX as u64) as u32
-}
-
-fn usage_error(message: &str) -> ! {
-    eprintln!("{message}");
-    eprintln!("Run 'git-ai usage --help' for usage.");
-    std::process::exit(1);
 }
 
 fn print_terminal(stats: &LocalActivityStats, repos: &[RepoActivitySummary]) {

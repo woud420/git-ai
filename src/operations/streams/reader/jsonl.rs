@@ -1,7 +1,7 @@
-use super::transcript_open_error;
 use crate::config::Config;
 use crate::model::stream_types::{JsonlLineState, StreamBatch, StreamError, read_jsonl_line};
 use crate::model::stream_watermark::{ByteOffsetWatermark, WatermarkStrategy};
+use crate::operations::streams::bounded_json::transcript_open_error;
 use std::fs::File;
 use std::io::{BufReader, Seek, SeekFrom};
 use std::path::Path;

@@ -14,7 +14,7 @@ pub(crate) const STREAM_AUTHORITY_DENIAL: &str =
 pub(crate) fn authorize_checkpoint_stream_source(
     request: &mut CheckpointRequest,
 ) -> Result<(), GitAiError> {
-    authorize(request, crate::operations::streams::agent::get_agent)
+    authorize(request, crate::operations::streams::agents::get_agent)
 }
 
 #[cfg(test)]

@@ -11,9 +11,20 @@ use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use super::MTIME_GRACE_WINDOW_NS;
-use super::snapshot::system_time_to_nanos;
+
+// ---------------------------------------------------------------------------
+// system_time_to_nanos
+// ---------------------------------------------------------------------------
+
+/// Convert a `SystemTime` to nanoseconds since UNIX epoch for watermark comparison.
+pub(super) fn system_time_to_nanos(t: SystemTime) -> u128 {
+    t.duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+}
 
 // ---------------------------------------------------------------------------
 // Path normalization

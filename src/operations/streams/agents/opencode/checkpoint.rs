@@ -50,7 +50,7 @@ pub(super) fn validate_checkpoint_stream(
         vec![trusted_root],
         |path| {
             let connection = open_sqlite_readonly(path).ok()?;
-            let parent = super::opencode::schema::parent(&connection, &source.external_session_id)?;
+            let parent = super::schema::parent(&connection, &source.external_session_id)?;
             Some((source.external_session_id.clone(), parent))
         },
     )

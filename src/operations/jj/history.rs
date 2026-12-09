@@ -97,8 +97,7 @@ pub fn collect_registered_history(
 ) -> Result<CollectedJjHistory, JjHistoryCollectionError> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        let (registration, evidence) =
-            super::registration::collect_history(journal, context, config, deadline, read_budget)?;
+        let (registration, evidence) = collect(journal, context, config, deadline, read_budget)?;
         Ok(CollectedJjHistory {
             registration,
             evidence,
@@ -109,4 +108,29 @@ pub fn collect_registered_history(
         let _ = (journal, context, config, deadline, read_budget);
         Err(JjHistoryCollectionError::UnsupportedPlatform)
     }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn collect(
+    journal: &JjObservationJournal,
+    context: &WorkspaceContext,
+    config: &Config,
+    deadline: Instant,
+    read_budget: &mut ReadBudget,
+) -> Result<(RegisteredJjCurrentState, CapturedJjHistoryEvidence), JjHistoryCollectionError> {
+    use super::capture::registration::HistoryCaptureBudget;
+    use super::registration::unix::load_registered_context;
+    use super::registration::unix::policy::{authorize, check_deadline, require_opt_in};
+
+    require_opt_in(config)?;
+    let mut budget = HistoryCaptureBudget::new(deadline);
+    let mut current = budget.open(context)?;
+    authorize(&mut current, config, deadline)?;
+    let registered = load_registered_context(journal, &current, deadline, read_budget)?;
+    check_deadline(deadline)?;
+    current.collect_history(registered.baseline())?;
+    check_deadline(deadline)?;
+    current.final_recheck()?;
+    let evidence = current.into_history()?;
+    Ok((registered, evidence))
 }

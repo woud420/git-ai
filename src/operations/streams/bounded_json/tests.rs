@@ -74,3 +74,54 @@ fn transcript_model_probes_also_refuse_oversized_whole_files() {
         assert_eq!(extract_model(file.path(), format, None).unwrap(), None);
     }
 }
+
+#[test]
+fn transcript_open_errors_keep_existing_variants_and_messages() {
+    let path = Path::new("/transcripts/session.json");
+    let cases = [
+        (
+            std::io::ErrorKind::NotFound,
+            StreamError::Fatal {
+                message: "Transcript file not found: /transcripts/session.json".to_string(),
+            },
+        ),
+        (
+            std::io::ErrorKind::PermissionDenied,
+            StreamError::Fatal {
+                message: "Permission denied reading transcript: /transcripts/session.json"
+                    .to_string(),
+            },
+        ),
+        (
+            std::io::ErrorKind::Other,
+            StreamError::Transient {
+                message: "Failed to open transcript file: fixture error".to_string(),
+                retry_after: std::time::Duration::from_secs(5),
+            },
+        ),
+    ];
+
+    for (kind, expected) in cases {
+        let actual =
+            transcript_open_error(path, std::io::Error::new(kind, "fixture error"), "open");
+        match (actual, expected) {
+            (StreamError::Fatal { message: actual }, StreamError::Fatal { message: expected }) => {
+                assert_eq!(actual, expected)
+            }
+            (
+                StreamError::Transient {
+                    message: actual,
+                    retry_after: actual_retry,
+                },
+                StreamError::Transient {
+                    message: expected,
+                    retry_after: expected_retry,
+                },
+            ) => {
+                assert_eq!(actual, expected);
+                assert_eq!(actual_retry, expected_retry);
+            }
+            _ => panic!("open error variant changed"),
+        }
+    }
+}

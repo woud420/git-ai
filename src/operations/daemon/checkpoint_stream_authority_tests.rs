@@ -294,7 +294,7 @@ async fn checkpoint_stream_ingress_accepts_exact_host_discovered_session() {
     ] {
         let fixture = CheckpointStreamFixture::new();
         let transcript = fixture.trusted_claude_session("trusted-session");
-        let agent = crate::operations::streams::agent::get_agent("claude").unwrap();
+        let agent = crate::operations::streams::agents::get_agent("claude").unwrap();
         let discovered = agent.discover_sessions().unwrap();
         assert!(
             discovered.iter().any(|session| {

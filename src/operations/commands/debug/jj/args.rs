@@ -1,4 +1,4 @@
-use super::Error;
+use super::{Error, usage};
 use crate::model::jj_observation::{is_root, validate_operation_id, validate_source};
 use crate::model::repository::jj_observation_journal::validate_workspace_name;
 use crate::operations::jj::admission::NativeAdmissionExpectation;
@@ -70,10 +70,6 @@ pub(super) fn is_help(input: &[String]) -> bool {
         }
         _ => false,
     }
-}
-
-pub(super) fn usage() -> Error {
-    Error::new("usage", "Use git-ai debug jj --help for command syntax.")
 }
 
 fn workspace_value<'a>(options: &mut std::slice::Iter<'a, String>) -> Result<&'a str, Error> {

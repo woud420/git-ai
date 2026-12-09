@@ -10,8 +10,6 @@ use crate::operations::workspace_context::WorkspaceContext;
 use rand::{TryRng, rngs::SysRng};
 use std::time::Instant;
 
-#[path = "history.rs"]
-pub(super) mod history;
 #[path = "policy.rs"]
 pub(in crate::operations::jj) mod policy;
 #[path = "saved.rs"]

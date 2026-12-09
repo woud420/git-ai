@@ -7,8 +7,9 @@ use crate::diagnostic_sentinels::{
     DEBUG_SELF_CHECK_REMOTE_URL, debug_self_check_root, path_is_in_debug_self_check_root,
 };
 use crate::operations::commands::blame::GitAiBlameOptions;
+use crate::operations::daemon::control_api::POLL_INTERVAL;
 use crate::operations::daemon::self_check::{
-    CommandRecord, DEBUG_CHECK_TIMEOUT, DiagnosticCheckResult, GitDiagnosticTarget, POLL_INTERVAL,
+    CommandRecord, DEBUG_CHECK_TIMEOUT, DiagnosticCheckResult, GitDiagnosticTarget,
     remaining_timeout, run_required_until, sanitize_label,
 };
 use crate::operations::git::repository::discover_repository_in_path_no_git_exec;

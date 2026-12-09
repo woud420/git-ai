@@ -1,8 +1,46 @@
 //! Argument parsing for the `git-ai diff` command.
 
 use crate::error::GitAiError;
-use crate::operations::commands::diff::{DiffCommandOptions, DiffFormat, DiffSpec, ParsedDiffArgs};
 use crate::operations::commands::revision::normalize_head_rev;
+
+#[derive(Debug, Clone)]
+pub enum DiffSpec {
+    SingleCommit(String),      // SHA
+    TwoCommit(String, String), // start..end
+}
+
+#[derive(Debug, Clone)]
+pub enum DiffFormat {
+    Json,
+    GitCompatibleTerminal,
+}
+
+#[derive(Debug, Clone)]
+pub struct DiffCommandOptions {
+    pub format: DiffFormat,
+    pub blame_deletions: bool,
+    pub blame_deletions_since: Option<String>,
+    pub include_stats: bool,
+    pub all_prompts: bool,
+}
+
+impl Default for DiffCommandOptions {
+    fn default() -> Self {
+        Self {
+            format: DiffFormat::GitCompatibleTerminal,
+            blame_deletions: false,
+            blame_deletions_since: None,
+            include_stats: false,
+            all_prompts: false,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct ParsedDiffArgs {
+    pub spec: DiffSpec,
+    pub options: DiffCommandOptions,
+}
 
 /// Parse the command-line arguments for `git-ai diff`.
 pub fn parse_diff_args(args: &[String]) -> Result<ParsedDiffArgs, GitAiError> {
@@ -118,7 +156,6 @@ pub fn parse_diff_args(args: &[String]) -> Result<ParsedDiffArgs, GitAiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::operations::commands::diff::{DiffFormat, DiffSpec};
 
     #[test]
     fn test_parse_diff_args_single_commit() {

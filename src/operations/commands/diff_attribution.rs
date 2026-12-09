@@ -7,6 +7,9 @@
 use crate::error::GitAiError;
 use crate::model::authorship_log::{HumanRecord, LineRange, PromptRecord, SessionRecord};
 use crate::model::authorship_log_serialization::AuthorshipLog;
+use crate::model::diff_json::{
+    Attribution, DiffBuildArtifacts, DiffLineKey, LineAttributionDetail, LineSide,
+};
 use crate::operations::authorship::ignore::{
     build_ignore_matcher, effective_ignore_patterns, should_ignore_file_with_matcher,
 };
@@ -14,15 +17,15 @@ use crate::operations::commands::blame::GitAiBlameOptions;
 use crate::operations::git::repository::Repository;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::operations::commands::diff::{
-    Attribution, DiffBuildArtifacts, DiffCommandOptions, DiffHunk, DiffLineKey, LineSide,
-};
+use crate::operations::commands::diff_args::DiffCommandOptions;
 use crate::operations::commands::diff_json_builder::{
     build_json_hunks, extract_session_id, load_commit_metadata,
 };
-use crate::operations::commands::diff_note_attribution::build_line_attribution_from_note;
+use crate::operations::commands::diff_note_attribution::{
+    build_line_attribution_from_note, collect_lines_by_file,
+};
 use crate::operations::commands::diff_parsing::{
-    build_line_content_map, get_diff_sections_by_file,
+    DiffHunk, build_line_content_map, get_diff_sections_by_file,
 };
 
 // ============================================================================
@@ -178,14 +181,6 @@ pub(crate) fn build_diff_artifacts_without_commit_metadata(
 // Internal attribution logic
 // ============================================================================
 
-/// Internal detail attached to each line for building JSON hunks.
-#[derive(Debug, Clone)]
-pub(crate) struct LineAttributionDetail {
-    pub commit_sha: Option<String>,
-    pub prompt_id: Option<String>,
-    pub human_id: Option<String>,
-}
-
 #[allow(clippy::type_complexity)]
 pub(super) fn build_line_attribution_data(
     repo: &Repository,
@@ -200,7 +195,7 @@ pub(super) fn build_line_attribution_data(
     BTreeMap<String, PromptRecord>,
     BTreeMap<String, SessionRecord>,
     BTreeMap<String, HumanRecord>,
-    BTreeMap<String, crate::operations::commands::diff::DiffCommitMetadata>,
+    BTreeMap<String, crate::model::diff_json::DiffCommitMetadata>,
 ) {
     let mut annotations_by_file: BTreeMap<String, BTreeMap<String, Vec<LineRange>>> =
         BTreeMap::new();
@@ -209,7 +204,7 @@ pub(super) fn build_line_attribution_data(
     let mut prompts: BTreeMap<String, PromptRecord> = BTreeMap::new();
     let mut sessions: BTreeMap<String, SessionRecord> = BTreeMap::new();
     let mut humans: BTreeMap<String, HumanRecord> = BTreeMap::new();
-    let mut commits: BTreeMap<String, crate::operations::commands::diff::DiffCommitMetadata> =
+    let mut commits: BTreeMap<String, crate::model::diff_json::DiffCommitMetadata> =
         BTreeMap::new();
 
     let added_lines_by_file = collect_lines_by_file(hunks, LineSide::New);
@@ -283,7 +278,7 @@ fn apply_blame_for_side(
     prompts: &mut BTreeMap<String, PromptRecord>,
     sessions: &mut BTreeMap<String, SessionRecord>,
     humans: &mut BTreeMap<String, HumanRecord>,
-    commits: &mut BTreeMap<String, crate::operations::commands::diff::DiffCommitMetadata>,
+    commits: &mut BTreeMap<String, crate::model::diff_json::DiffCommitMetadata>,
 ) {
     if lines.is_empty() {
         return;
@@ -443,37 +438,6 @@ fn apply_blame_for_side(
 // ============================================================================
 // Line collection helpers
 // ============================================================================
-
-pub(crate) fn collect_lines_by_file(
-    hunks: &[DiffHunk],
-    side: LineSide,
-) -> HashMap<String, Vec<u32>> {
-    let mut lines_by_file: HashMap<String, Vec<u32>> = HashMap::new();
-    for hunk in hunks {
-        let lines = match side {
-            LineSide::Old => &hunk.deleted_lines,
-            LineSide::New => &hunk.added_lines,
-        };
-        if lines.is_empty() {
-            continue;
-        }
-        let key = match side {
-            LineSide::Old => hunk.old_file_path.as_deref().unwrap_or(&hunk.file_path),
-            LineSide::New => &hunk.file_path,
-        };
-        lines_by_file
-            .entry(key.to_string())
-            .or_default()
-            .extend(lines.iter().copied());
-    }
-
-    for lines in lines_by_file.values_mut() {
-        lines.sort_unstable();
-        lines.dedup();
-    }
-
-    lines_by_file
-}
 
 fn collect_old_lines_by_blame_and_result(
     hunks: &[DiffHunk],

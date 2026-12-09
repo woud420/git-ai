@@ -64,7 +64,8 @@ fixtures together instead of expanding an exception list.
 ## Retained distinctions
 
 - `DiffHunk` in `model/hunk_shift.rs` is attribution algebra;
-  `DiffHunk` in `operations/commands/diff.rs` is a command DTO. Both remain in use.
+  `DiffHunk` in `operations/commands/diff_parsing.rs`, re-exported by
+  `operations/commands/diff.rs`, is a command DTO. Both remain in use.
 - `model/attribution.rs` owns `Attribution`/`LineAttribution`; the tracker retains
   its curated re-export. `model/imara_diff_utils.rs` owns `ByteDiff`.
 - Path formatting belongs to `operations/git/path_format.rs`, executable

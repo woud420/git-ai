@@ -5,6 +5,7 @@
 
 use crate::clients::git_cli::{InternalGitProfile, exec_git_with_profile};
 use crate::error::GitAiError;
+use crate::model::diff_json::{DiffLineKey, LineSide};
 use crate::operations::commands::diff_header_paths::{
     parse_diff_git_header_paths, parse_new_file_path_from_plus_header_line,
     parse_old_file_path_from_minus_header_line,
@@ -12,7 +13,19 @@ use crate::operations::commands::diff_header_paths::{
 use crate::operations::git::config_access_retry::with_config_access_retry;
 use crate::operations::git::repository::Repository;
 
-use crate::operations::commands::diff::{DiffHunk, DiffLineKey, LineSide};
+#[derive(Debug)]
+pub struct DiffHunk {
+    pub file_path: String,
+    pub old_file_path: Option<String>,
+    pub old_start: u32,
+    pub old_count: u32,
+    pub new_start: u32,
+    pub new_count: u32,
+    pub deleted_lines: Vec<u32>, // Absolute line numbers in OLD file
+    pub added_lines: Vec<u32>,   // Absolute line numbers in NEW file
+    pub deleted_contents: Vec<String>,
+    pub added_contents: Vec<String>,
+}
 
 // ============================================================================
 // Public entry points

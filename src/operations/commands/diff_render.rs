@@ -8,7 +8,7 @@ use crate::model::authorship_log::HumanRecord;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::IsTerminal;
 
-use crate::operations::commands::diff::{Attribution, DiffLineKey, LineSide};
+use crate::model::diff_json::{Attribution, DiffLineKey, LineSide};
 use crate::operations::commands::diff_parsing::get_diff_sections_by_file;
 use crate::operations::git::repository::Repository;
 

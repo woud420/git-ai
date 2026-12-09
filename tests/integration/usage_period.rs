@@ -313,11 +313,23 @@ fn usage_mcp_same_turn_and_tool_filter_work_for_both_agents() {
     assert_eq!(calls[0]["calls"], 2);
     assert_eq!(calls[1]["tool"], "linear.get_issue");
     let links = report["relationships"].as_array().unwrap();
-    assert_eq!(links.len(), 2);
-    for (link, agent) in links.iter().zip(["claude", "codex"]) {
+    assert_eq!(links.len(), 3);
+    let order = links
+        .iter()
+        .find(|row| row["kind"] == "undetermined")
+        .unwrap();
+    assert_eq!(order["agent"], "claude");
+    assert_eq!(order["evidence"], "observed_order");
+    for (link, agent) in links
+        .iter()
+        .filter(|row| row["kind"] == "same_turn")
+        .zip(["claude", "codex"])
+    {
         assert_eq!(link["agent"], agent);
         assert_eq!(link["kind"], "same_turn");
         assert_eq!(link["skill"], "triage");
         assert_eq!(link["count"], 1);
     }
 }
+
+mod observed_order;

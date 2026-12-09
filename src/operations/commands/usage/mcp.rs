@@ -37,12 +37,15 @@ pub(super) fn print_report(
         let label = match link.kind {
             Kind::SkillAttributedCall => "skill-attributed calls",
             Kind::McpAttributedSkillInvocation => "MCP-attributed skill invocations",
+            Kind::SkillReadBeforeMcp => "turns with the skill read before the MCP call",
+            Kind::McpBeforeSkillRead => "turns with the MCP result before the skill read",
+            Kind::Undetermined => "turns with undetermined skill/MCP order",
             Kind::SameTurn => "distinct turns using both",
         };
         let scope = link.scope.map(|s| format!(" ({s:?})")).unwrap_or_default();
         println!(
-            "  {} {:?} / {:?}  skill {:?}{}  {} {}",
-            link.tool.agent, link.tool.server, link.tool.tool, link.skill, scope, row.count, label,
+            "  {} {:?} / {:?}  skill {:?}{}  {}  {}",
+            link.tool.agent, link.tool.server, link.tool.tool, link.skill, scope, label, row.count,
         );
     }
     Ok(())

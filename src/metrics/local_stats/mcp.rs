@@ -1,8 +1,10 @@
 //! On-demand reports from session events and locally imported Codex skill turns.
+mod observed_order;
 use crate::error::GitAiError;
 use crate::metrics::{attrs::attr_pos, types::MetricEventId};
 use crate::model::repository::error::PersistenceError;
 use crate::model::repository::metrics_db::{MetricHistoryRecord, MetricsDatabase};
+use observed_order::{CodexReads, Interval, Turn};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -38,6 +40,9 @@ pub(crate) enum Kind {
     SkillAttributedCall,
     McpAttributedSkillInvocation,
     SameTurn,
+    SkillReadBeforeMcp,
+    McpBeforeSkillRead,
+    Undetermined,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -71,6 +76,8 @@ pub(crate) struct ToolUsage {
 pub(crate) struct RelationshipUsage {
     #[serde(flatten)]
     pub relationship: Relationship,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<&'static str>,
     pub count: usize,
 }
 
@@ -85,6 +92,9 @@ pub(crate) struct Report {
 
 #[derive(Default)]
 struct Session {
+    turns: BTreeMap<String, Turn>,
+    codex_reads: CodexReads,
+    claude_starts: HashMap<String, BTreeSet<Option<i64>>>,
     calls: HashMap<String, Call>,
     results: HashMap<String, ClaudeResult>,
     skill_names: HashMap<String, String>,
@@ -93,6 +103,7 @@ struct Session {
 
 #[derive(Default)]
 struct ClaudeResult {
+    ends: BTreeSet<Option<i64>>,
     failed: bool,
     skill_load_failed: bool,
     prompts: BTreeSet<String>,
@@ -120,12 +131,21 @@ impl Session {
         let Some(blocks) = event["message"]["content"].as_array() else {
             return;
         };
+        let timestamp = text(event, "timestamp")
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .map(|t| t.timestamp_millis());
         for block in blocks {
             match (event["type"].as_str(), block["type"].as_str()) {
                 (Some("assistant"), Some("tool_use")) => {
                     let (Some(id), Some(name)) = (text(block, "id"), text(block, "name")) else {
                         continue;
                     };
+                    if name == "Skill" || name.starts_with("mcp__") {
+                        self.claude_starts
+                            .entry(id.into())
+                            .or_default()
+                            .insert(timestamp);
+                    }
                     if let Some(tool) = Tool::qualified("claude", name) {
                         self.calls.insert(
                             id.into(),
@@ -160,6 +180,7 @@ impl Session {
                 (Some("user"), Some("tool_result")) => {
                     if let Some(id) = text(block, "tool_use_id") {
                         let result = self.results.entry(id.into()).or_default();
+                        result.ends.insert(timestamp);
                         result.failed |= block["is_error"] == true;
                         result.skill_load_failed |= event["toolUseResult"]["success"] == false;
                         if let Some(prompt) = text(event, "promptId") {
@@ -180,6 +201,18 @@ impl Session {
     ) {
         let p = &event["payload"];
         let item = &p["item"];
+        if event["type"] == "response_item" {
+            self.codex_reads.catalog(p);
+        }
+        if event["type"] == "event_msg"
+            && p["type"] == "item_completed"
+            && p["thread_id"] == session_id
+            && item["type"] == "CommandExecution"
+            && let (Some(turn), Some(id)) = (text(p, "turn_id"), text(item, "id"))
+        {
+            self.codex_reads.command(turn, id, p);
+            return;
+        }
         if event["type"] == "event_msg"
             && p["type"] == "item_completed"
             && p["thread_id"] == session_id
@@ -188,6 +221,17 @@ impl Session {
                 (text(item, "id"), text(item, "server"), text(item, "tool"))
             && let Some(tool) = Tool::new("codex", server, name)
         {
+            if item["status"] == "completed"
+                && let Some(turn) = text(p, "turn_id")
+            {
+                self.turns
+                    .entry(turn.into())
+                    .or_default()
+                    .tools
+                    .entry(tool.clone())
+                    .or_default()
+                    .insert(Interval::codex(id, p));
+            }
             if let Some(action) = text(item, "actionName") {
                 actions
                     .entry(tool.clone())
@@ -246,7 +290,12 @@ pub(crate) fn report(since: u32, period_label: String) -> Result<Report, GitAiEr
     )?;
     let mut calls: BTreeMap<Tool, CallCounts> = BTreeMap::new();
     let mut relationships = BTreeMap::new();
-    for ((agent, session_id), session) in sessions {
+    for ((agent, session_id), mut session) in sessions {
+        session.collect_claude_order();
+        session.codex_reads.resolve(&mut session.turns);
+        for turn in session.turns.values() {
+            turn.count(&mut relationships);
+        }
         let mut turn_skills: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for (id, skill) in session.skill_names {
             if let Some(result) = session.results.get(&id)
@@ -302,10 +351,19 @@ pub(crate) fn report(since: u32, period_label: String) -> Result<Report, GitAiEr
         }
         for (turn, tools) in turn_tools {
             let skills: Vec<_> = if agent == "codex" {
-                db.codex_skills_for_turn(&session_id, &turn)?
+                let mut skills: Vec<_> = db
+                    .codex_skills_for_turn(&session_id, &turn)?
                     .into_iter()
                     .map(|(scope, name)| (Some(scope), name))
-                    .collect()
+                    .collect();
+                if let Some(observed) = session.turns.get(&turn) {
+                    for name in observed.skills.keys() {
+                        if !skills.iter().any(|(_, skill)| skill == name) {
+                            skills.push((None, name.clone()));
+                        }
+                    }
+                }
+                skills
             } else {
                 turn_skills
                     .remove(&turn)
@@ -338,6 +396,12 @@ pub(crate) fn report(since: u32, period_label: String) -> Result<Report, GitAiEr
         relationships: relationships
             .into_iter()
             .map(|(relationship, count)| RelationshipUsage {
+                evidence: match relationship.kind {
+                    Kind::SkillReadBeforeMcp | Kind::McpBeforeSkillRead | Kind::Undetermined => {
+                        Some("observed_order")
+                    }
+                    _ => None,
+                },
                 relationship,
                 count,
             })

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Interval {
-    id: String,
+    pub(super) id: String,
     start: Option<i64>,
     end: Option<i64>,
 }
@@ -16,6 +16,11 @@ impl Interval {
             start,
             end,
         }
+    }
+
+    pub(super) fn bounds(&self) -> Option<(i64, i64)> {
+        let (start, end) = (self.start?, self.end?);
+        (0 < start && start <= end).then_some((start, end))
     }
 
     pub(super) fn codex(id: &str, payload: &Value) -> Self {
@@ -53,13 +58,15 @@ fn bounds(items: &BTreeSet<Interval>) -> Option<(i64, i64)> {
     if items.len() != 1 {
         return None;
     }
-    let item = items.first()?;
-    let (start, end) = (item.start?, item.end?);
-    (0 < start && start <= end).then_some((start, end))
+    items.first()?.bounds()
 }
 
 fn order(reads: &BTreeSet<Interval>, calls: &BTreeSet<Interval>) -> Kind {
-    match (bounds(reads), bounds(calls)) {
+    compare(bounds(reads), bounds(calls))
+}
+
+pub(super) fn compare(read: Option<(i64, i64)>, call: Option<(i64, i64)>) -> Kind {
+    match (read, call) {
         (Some((_, end)), Some((start, _))) if end < start => Kind::SkillReadBeforeMcp,
         (Some((start, _)), Some((_, end))) if end < start => Kind::McpBeforeSkillRead,
         _ => Kind::Undetermined,

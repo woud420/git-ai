@@ -1,5 +1,6 @@
 //! On-demand reports from session events and locally imported Codex skill turns.
 mod observed_order;
+pub(crate) mod per_call;
 use crate::error::GitAiError;
 use crate::metrics::{attrs::attr_pos, types::MetricEventId};
 use crate::model::repository::error::PersistenceError;
@@ -25,6 +26,15 @@ impl Tool {
             agent,
             server: server.into(),
             tool: tool.into(),
+        })
+    }
+
+    fn matches(&self, filter: Option<&str>, actions: &Actions) -> bool {
+        filter.is_none_or(|name| {
+            self.tool == name
+                || actions
+                    .get(self)
+                    .is_some_and(|aliases| aliases.contains(name))
         })
     }
 
@@ -120,6 +130,18 @@ struct Call {
     success: Option<bool>,
     turn: Option<String>,
     attributed_skill: Option<String>,
+}
+
+impl Call {
+    fn outcome(&self, result: Option<&ClaudeResult>) -> Option<bool> {
+        self.success.or_else(|| result.map(|r| !r.failed))
+    }
+
+    fn turn_id<'a>(&'a self, result: Option<&'a ClaudeResult>) -> Option<&'a String> {
+        self.turn
+            .as_ref()
+            .or_else(|| result.and_then(ClaudeResult::prompt))
+    }
 }
 
 fn text<'a>(obj: &'a Value, key: &str) -> Option<&'a str> {
@@ -274,25 +296,40 @@ impl Session {
     }
 }
 
-pub(crate) fn report(since: u32, period_label: String) -> Result<Report, GitAiError> {
-    let db = MetricsDatabase::global()?
-        .lock()
-        .map_err(|_| PersistenceError::LockPoisoned { what: "metrics DB" })?;
+type Sessions = HashMap<(&'static str, String), Session>;
+type Actions = BTreeMap<Tool, BTreeSet<String>>;
+
+fn load_sessions(
+    db: &MetricsDatabase,
+    since: u32,
+    session_id: Option<&str>,
+) -> Result<(Sessions, Actions), GitAiError> {
     let mut sessions = HashMap::new();
     let mut actions = BTreeMap::new();
     db.visit_metric_history(
         since,
         None,
         &[MetricEventId::SessionEvent as u16],
+        session_id,
         |record| {
             observe(&mut sessions, &mut actions, &record);
         },
     )?;
+    for session in sessions.values_mut() {
+        session.collect_claude_order();
+        std::mem::take(&mut session.codex_reads).resolve(&mut session.turns);
+    }
+    Ok((sessions, actions))
+}
+
+pub(crate) fn report(since: u32, period_label: String) -> Result<Report, GitAiError> {
+    let db = MetricsDatabase::global()?
+        .lock()
+        .map_err(|_| PersistenceError::LockPoisoned { what: "metrics DB" })?;
+    let (sessions, actions) = load_sessions(&db, since, None)?;
     let mut calls: BTreeMap<Tool, CallCounts> = BTreeMap::new();
     let mut relationships = BTreeMap::new();
-    for ((agent, session_id), mut session) in sessions {
-        session.collect_claude_order();
-        session.codex_reads.resolve(&mut session.turns);
+    for ((agent, session_id), session) in sessions {
         for turn in session.turns.values() {
             turn.count(&mut relationships);
         }
@@ -312,7 +349,7 @@ pub(crate) fn report(since: u32, period_label: String) -> Result<Report, GitAiEr
             let counts = calls.entry(call.tool.clone()).or_default();
             counts.calls += 1;
             let result = session.results.get(&id);
-            match call.success.or_else(|| result.map(|r| !r.failed)) {
+            match call.outcome(result) {
                 Some(true) => counts.completed += 1,
                 Some(false) => counts.failed += 1,
                 None => counts.unknown += 1,
@@ -320,10 +357,7 @@ pub(crate) fn report(since: u32, period_label: String) -> Result<Report, GitAiEr
             if used.insert(call.tool.clone()) {
                 counts.sessions += 1;
             }
-            if let Some(turn) = call
-                .turn
-                .or_else(|| result.and_then(ClaudeResult::prompt).cloned())
-            {
+            if let Some(turn) = call.turn_id(result).cloned() {
                 if let Some(skill) = &call.attributed_skill {
                     turn_skills
                         .entry(turn.clone())
@@ -411,15 +445,7 @@ pub(crate) fn report(since: u32, period_label: String) -> Result<Report, GitAiEr
 
 impl Report {
     pub(crate) fn filter(&mut self, skill: Option<&str>, tool: Option<&str>) {
-        let matches_tool = |key: &Tool| {
-            tool.is_none_or(|name| {
-                key.tool == name
-                    || self
-                        .actions
-                        .get(key)
-                        .is_some_and(|actions| actions.contains(name))
-            })
-        };
+        let matches_tool = |key: &Tool| key.matches(tool, &self.actions);
         self.calls
             .retain(|row| skill.is_none() && matches_tool(&row.tool));
         self.relationships.retain(|row| {

@@ -10,6 +10,7 @@ pub(super) fn print_help() {
     eprintln!(
         "  --tool <name>                     Match an exact tool name or connector action name"
     );
+    eprintln!("  --per-call <session-id>           Show individual MCP calls and skill read order");
     eprintln!("  --skill <name>                    Show relationships for this exact skill name");
     eprintln!("  --json                            Output as JSON");
     eprintln!("  --help                            Show this help");

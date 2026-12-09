@@ -101,7 +101,7 @@ outcome. Calls without an observed outcome appear as unknown.
 Use `--tool get_issue` to select Claude's Linear tool and Codex connectors that
 advertise `get_issue` as their action name. An exact native tool name such as
 `linear.get_issue` also works. Use `--skill linear-issue` for relationships
-involving a skill. The skill filter shows relationships
+involving a skill. In the aggregate report, the skill filter shows relationships
 only. Both filters work together and with `--json`.
 
 | Relationship in JSON | Counting unit |
@@ -121,6 +121,16 @@ session's developer skill catalog, including reads with multiple file operands.
 Claude supplies timestamps on the `Skill` and MCP tool-use messages and their
 successful results. Both agents need the relevant records in the reporting
 window. Missing endpoints produce no order row. No additional hook is needed.
+
+Use `git-ai usage --mcp --per-call <session-id> --tool get_issue` to see each
+lookup alongside the successful skill reads in its turn, in chronological order.
+Each read is compared with that individual call, even when the same tool or
+skill appears several times. Overlaps, tied boundaries, conflicting timings
+and missing timings yield `undetermined` for the affected comparison.
+Claude's explicit skill attribution appears separately. Calls without a
+verified interval appear last. Add `--json` for call, turn and read IDs and
+intervals in Unix milliseconds. `--skill` keeps matching reads and calls
+with either a matching read or matching explicit attribution.
 
 Codex joins a completion's turn ID to the local skill import described above.
 Claude joins each tool use to its result by ID, then groups uses with the same

@@ -21,6 +21,10 @@ mod read;
 #[path = "unsupported.rs"]
 mod read;
 
+fn usage() -> Error {
+    Error::new("usage", "Use git-ai debug jj --help for command syntax.")
+}
+
 struct Error {
     code: &'static str,
     message: String,

@@ -120,7 +120,7 @@ impl MetricsDatabase {
     }
 
     /// Create a new database connection
-    pub(super) fn new() -> Result<Self, GitAiError> {
+    pub(crate) fn new() -> Result<Self, GitAiError> {
         Self::open_at_path_impl(&Self::database_path()?)
     }
 

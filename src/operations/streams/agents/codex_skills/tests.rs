@@ -138,34 +138,106 @@ fn codex_skills_same_session_versions_and_ambiguous_prompt() {
     })
     .unwrap();
     db.persist_skill_turns(&rows).unwrap();
-    let reader = open_with_memory_limits(&path).unwrap();
-    let mut stmt = reader
-        .prepare(
-            "SELECT content_sha256, declared_version, prompt_id FROM skill_turns ORDER BY turn_id",
-        )
-        .unwrap();
-    let values: Vec<_> = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, Option<String>>(1)?,
-                r.get::<_, Option<String>>(2)?,
-            ))
+    let session = original["session"].as_str().unwrap();
+    let skills: Vec<_> = cases
+        .iter()
+        .map(|case| {
+            let details = db
+                .codex_turn_skills(session, case["turn"].as_str().unwrap())
+                .unwrap();
+            assert_eq!(details.len(), 1);
+            details.into_iter().next().unwrap()
         })
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    assert_eq!(values.len(), 3);
+        .collect();
     assert_eq!(
-        values[0].0,
-        "89a5d265061bdc31654529ba72c2964230433bc0379fa69160387dc37603c1a7"
+        skills[0].content_sha256.as_deref(),
+        Some("89a5d265061bdc31654529ba72c2964230433bc0379fa69160387dc37603c1a7")
     );
-    assert_ne!(values[0].0, values[1].0);
-    assert_eq!(values[0].1.as_deref(), Some("1.2.0"));
-    assert_eq!(values[1].1, values[0].1);
-    assert_eq!(values[2].1, None);
-    assert_eq!(values[0].2.as_deref(), original["user_item"].as_str());
-    assert_eq!(values[2].2, None);
+    assert!(skills[1].content_sha256.is_some());
+    assert_ne!(skills[0].content_sha256, skills[1].content_sha256);
+    assert_eq!(skills[0].declared_version.as_deref(), Some("1.2.0"));
+    assert_eq!(skills[1].declared_version, skills[0].declared_version);
+    assert_eq!(skills[2].declared_version, None);
+    assert_eq!(
+        skills[0].prompt_id.as_deref(),
+        original["user_item"].as_str()
+    );
+    assert_eq!(skills[2].prompt_id, None);
+    let totals = db.codex_skill_summary(0, i64::MAX, None, None).unwrap();
+    assert_eq!(
+        (totals.total_observed_uses, totals.distinct_prompts),
+        (3, 2)
+    );
+}
+
+#[test]
+fn skill_usage_reports_match_capture_across_worktrees_and_replay() {
+    let cases = fixtures();
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = MetricsDatabase::open_at_path(&dir.path().join("metrics.db")).unwrap();
+    let project = "/repo/.git";
+    for _ in 0..2 {
+        for (case_name, case) in cases.as_object().unwrap() {
+            let workspace = if case_name == "mixed" {
+                "/topic"
+            } else {
+                "/repo"
+            };
+            let (rollout, export) = write_capture(dir.path(), std::slice::from_ref(case));
+            let rows = read_skill_turns(&rollout, &export, |_| {
+                Some((workspace.into(), project.into()))
+            })
+            .unwrap();
+            db.persist_skill_turns(&rows).unwrap();
+
+            let detail = db
+                .codex_turn_skills(
+                    case["session"].as_str().unwrap(),
+                    case["turn"].as_str().unwrap(),
+                )
+                .unwrap();
+            assert_eq!(
+                detail.len(),
+                usize::from(!case["skill_events"].as_array().unwrap().is_empty())
+            );
+            if let Some(skill) = detail.first() {
+                assert_eq!(skill.prompt_id.as_deref(), case["user_item"].as_str());
+                assert_eq!(skill.workspace, workspace);
+                assert_eq!(skill.project, project);
+                assert_eq!(
+                    skill.content_sha256.is_some(),
+                    !case["injections"].as_array().unwrap().is_empty()
+                );
+            }
+        }
+        let report = db
+            .codex_skill_summary(0, i64::MAX, None, Some(project))
+            .unwrap();
+        assert_eq!(report.total_observed_uses, 6);
+        assert_eq!(report.distinct_prompts, 6);
+        assert_eq!(report.skills.len(), 1);
+        assert_eq!(report.skills[0].distinct_turns, 6);
+        let topic = db
+            .codex_skill_summary(0, i64::MAX, Some("/topic"), None)
+            .unwrap();
+        assert_eq!(topic.total_observed_uses, 1);
+        let first_mixed_event = cases["mixed"]["skill_events"][0]["event.timestamp"]
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            topic.skills[0].last_used_ms,
+            chrono::DateTime::parse_from_rfc3339(first_mixed_event)
+                .unwrap()
+                .timestamp_millis()
+        );
+        let main = db
+            .codex_skill_summary(0, i64::MAX, Some("/repo"), None)
+            .unwrap();
+        assert_eq!(
+            main.total_observed_uses + topic.total_observed_uses,
+            report.total_observed_uses
+        );
+    }
 }
 
 #[test]

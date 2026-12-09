@@ -7,6 +7,7 @@
 //! them build on the [`DiagnosticCheckResult`] / [`CommandRecord`] /
 //! [`GitDiagnosticTarget`] types and command-running helpers defined here.
 
+use crate::operations::daemon::control_api::POLL_INTERVAL;
 use crate::process_spawn::format_posix_shell_command as format_command;
 use crate::process_timeout::run_command_with_timeout;
 use std::fs;
@@ -20,7 +21,6 @@ const SELF_CHECK_TRACE_ENV_REMOVE: &[&str] = &[
     "GIT_TRACE2_ENV_VARS",
 ];
 pub(crate) const DEBUG_CHECK_TIMEOUT: Duration = Duration::from_secs(3);
-pub(crate) const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiagnosticStatus {

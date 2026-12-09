@@ -1,6 +1,7 @@
 use crate::model::repository::streams_db::{StreamRecord, StreamsDatabase};
 use crate::model::stream_types::StreamError;
-use crate::operations::streams::agent::{Agent, StreamDescriptor, get_all_agents};
+use crate::operations::streams::agent::{Agent, StreamDescriptor};
+use crate::operations::streams::agents::get_all_agents;
 use crate::operations::streams::sweep::{DiscoveredSession, SweepStrategy};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

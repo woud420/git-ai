@@ -14,6 +14,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 const DAEMON_CONTROL_TIMEOUT: Duration = Duration::from_millis(500);
+pub(crate) const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 pub(crate) fn wait_for_daemon_family_status(
     config: &crate::operations::daemon::DaemonConfig,
@@ -36,7 +37,7 @@ pub(crate) fn wait_for_daemon_family_status(
             }
             Err(err) => last_error = Some(err),
         }
-        std::thread::sleep(crate::operations::daemon::self_check::POLL_INTERVAL);
+        std::thread::sleep(POLL_INTERVAL);
     }
 
     Err(format!(

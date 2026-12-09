@@ -360,7 +360,6 @@ impl Config {
     /// Only available when the `test-support` feature is enabled or in test mode.
     /// Must be `pub` to work with integration tests in the `tests/` directory.
     #[cfg(any(test, feature = "test-support"))]
-    #[allow(dead_code)]
     pub fn set_test_feature_flags(flags: FeatureFlags) {
         let mut override_flags = file::TEST_FEATURE_FLAGS_OVERRIDE
             .write()
@@ -372,7 +371,6 @@ impl Config {
     /// Only available when the `test-support` feature is enabled or in test mode.
     /// This should be called in test cleanup to reset to default behavior.
     #[cfg(any(test, feature = "test-support"))]
-    #[allow(dead_code)]
     pub fn clear_test_feature_flags() {
         let mut override_flags = file::TEST_FEATURE_FLAGS_OVERRIDE
             .write()

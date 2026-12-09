@@ -94,7 +94,7 @@ pub fn should_ignore_file_with_matcher(path: &str, matcher: &IgnoreMatcher) -> b
 
 /// Check if a file path should be ignored based on the provided patterns.
 /// Supports both exact matches and glob patterns (e.g., "*.lock", "**/*.generated.js").
-#[allow(dead_code)] // Kept for API compatibility; prefer should_ignore_file_with_matcher in hot paths.
+// Kept for API compatibility; prefer should_ignore_file_with_matcher in hot paths.
 pub fn should_ignore_file(path: &str, patterns: &[String]) -> bool {
     should_ignore_file_with_matcher(path, &build_ignore_matcher(patterns))
 }

@@ -1,8 +1,11 @@
+mod codex_model;
+mod copilot_model;
+
 use crate::model::stream_types::StreamError;
-use crate::operations::streams::codex_model::extract_model_from_codex_jsonl;
-use crate::operations::streams::copilot_model::extract_model_from_copilot_session_json;
 use crate::operations::streams::jsonl_scan::scan_jsonl;
 use crate::operations::streams::sweep::StreamFormat;
+use codex_model::extract_model_from_codex_jsonl;
+use copilot_model::extract_model_from_copilot_session_json;
 use std::path::{Path, PathBuf};
 
 pub fn extract_model(

@@ -1,4 +1,4 @@
-use super::{Error, args::usage};
+use super::{Error, usage};
 use std::path::Path;
 
 pub(super) enum Request<'a> {

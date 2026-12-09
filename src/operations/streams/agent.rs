@@ -291,52 +291,6 @@ pub fn file_time_fallback(meta: &std::fs::Metadata, is_first_event: bool) -> u32
     super::timestamp::file_time_fallback(meta, is_first_event)
 }
 
-const ALL_AGENT_TYPES: &[&str] = &[
-    "claude",
-    "cursor",
-    "droid",
-    "copilot",
-    "copilot-cli",
-    "gemini",
-    "continue-cli",
-    "windsurf",
-    "codex",
-    "amp",
-    "opencode",
-    "pi",
-];
-
-/// Get an agent implementation by type name.
-///
-/// Returns None for agents without sweep/read support (e.g., "human", "mock_ai").
-pub fn get_agent(agent_type: &str) -> Option<Box<dyn Agent>> {
-    match agent_type {
-        "claude" => Some(Box::new(super::agents::ClaudeAgent::new())),
-        "cursor" => Some(Box::new(super::agents::CursorAgent::new())),
-        "droid" => Some(Box::new(super::agents::DroidAgent::new())),
-        "copilot" | "github-copilot" => Some(Box::new(super::agents::CopilotAgent::new())),
-        "copilot-cli" | "github-copilot-cli" => {
-            Some(Box::new(super::agents::CopilotCliAgent::new()))
-        }
-        "gemini" => Some(Box::new(super::agents::GeminiAgent::new())),
-        "continue-cli" => Some(Box::new(super::agents::ContinueAgent::new())),
-        "windsurf" => Some(Box::new(super::agents::WindsurfAgent::new())),
-        "codex" => Some(Box::new(super::agents::CodexAgent::new())),
-        "amp" => Some(Box::new(super::agents::AmpAgent::new())),
-        "opencode" => Some(Box::new(super::agents::OpenCodeAgent::new())),
-        "pi" => Some(Box::new(super::agents::PiAgent::new())),
-        _ => None,
-    }
-}
-
-/// Get all registered agents as (type_name, agent) pairs.
-pub fn get_all_agents() -> Vec<(String, Box<dyn Agent>)> {
-    ALL_AGENT_TYPES
-        .iter()
-        .filter_map(|&name| get_agent(name).map(|agent| (name.to_string(), agent)))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,17 +312,6 @@ mod tests {
         assert!(!descriptor.shared);
         assert!(descriptor.watermark_type_resolver.is_none());
         assert!(descriptor.format_resolver.is_none());
-    }
-
-    #[test]
-    fn every_registered_agent_sweeps_on_the_default_period() {
-        for (name, agent) in get_all_agents() {
-            assert_eq!(
-                agent.sweep_strategy(),
-                SweepStrategy::Periodic(Duration::from_secs(30 * 60)),
-                "{name}"
-            );
-        }
     }
 
     #[test]

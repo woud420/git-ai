@@ -77,13 +77,11 @@ impl Attribution {
     }
 
     /// Returns the length of this attribution range
-    #[allow(dead_code)]
     pub fn len(&self) -> usize {
         self.end - self.start
     }
 
     /// Checks if this attribution is empty
-    #[allow(dead_code)]
     pub fn is_empty(&self) -> bool {
         self.start >= self.end
     }

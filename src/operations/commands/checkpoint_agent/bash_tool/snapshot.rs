@@ -7,23 +7,14 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use super::daemon_api::DaemonWatermarks;
-use super::path_filter::{build_gitignore, is_wm_covered, normalize_path, should_include_new_file};
+use super::path_filter::{
+    build_gitignore, is_wm_covered, normalize_path, should_include_new_file, system_time_to_nanos,
+};
 use super::types::{StatEntry, StatSnapshot};
 use super::{MAX_TRACKED_FILES, effective_walk_timeout_ms};
-
-// ---------------------------------------------------------------------------
-// system_time_to_nanos
-// ---------------------------------------------------------------------------
-
-/// Convert a `SystemTime` to nanoseconds since UNIX epoch for watermark comparison.
-pub(super) fn system_time_to_nanos(t: SystemTime) -> u128 {
-    t.duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos()
-}
 
 // ---------------------------------------------------------------------------
 // Snapshot

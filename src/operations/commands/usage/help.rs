@@ -2,6 +2,7 @@ pub(super) fn print_help() {
     eprintln!("git-ai usage - Show local activity statistics");
     eprintln!();
     eprintln!("Usage: git-ai usage [options]");
+    eprintln!("       git-ai usage skills --help   Codex skill frequency and turn lookup");
     eprintln!();
     eprintln!("Options:");
     eprintln!("  --period <1d|3d|7d|30d>           Time window (default: 30d)");

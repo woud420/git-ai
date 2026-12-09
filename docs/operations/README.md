@@ -91,6 +91,49 @@ recorded history and returns location, full SHA-256 and declared version when
 available. JSON timestamps are Unix milliseconds. Empty results have zero
 counts or an empty skill list.
 
+## Local MCP usage
+
+`git-ai usage --mcp --period 7d` reports observed Codex and Claude Code tool
+calls by agent, server and tool. Each session-scoped call ID counts once.
+A Claude result joins by tool-use ID. Codex completion records carry the
+outcome. Calls without an observed outcome appear as unknown.
+
+Use `--tool get_issue` to select Claude's Linear tool and Codex connectors that
+advertise `get_issue` as their action name. An exact native tool name such as
+`linear.get_issue` also works. Use `--skill linear-issue` for relationships
+involving a skill. The skill filter shows relationships
+only. Both filters work together and with `--json`.
+
+| Relationship in JSON | Counting unit |
+| --- | --- |
+| `skill_attributed_call` | Claude MCP calls carrying the named skill in `attributionSkill`. |
+| `mcp_attributed_skill_invocation` | Claude invocations of `Skill` carrying the source MCP server and tool. The source identifies a tool by name. |
+| `same_turn` | Distinct turns containing both the tool and the skill, counted once per session, turn, tool and skill identity for either agent. |
+| `skill_read_before_mcp` | Turns where the skill read finished before the MCP call began. |
+| `mcp_before_skill_read` | Turns where the MCP result arrived before the skill read began. |
+| `undetermined` | Turns with both successful operations where repeated matches, overlapping intervals, tied boundaries or incomplete timing prevent a unique order. |
+
+These three rows carry `"evidence": "observed_order"` in JSON. Each counts a
+session, turn, skill and tool pair once. Stock Codex supplies completion times
+and the command used to read the manifest. Git AI recognizes a successful,
+literal POSIX-shell `cat` of an absolute `SKILL.md` path listed in the
+session's developer skill catalog, including reads with multiple file operands.
+Claude supplies timestamps on the `Skill` and MCP tool-use messages and their
+successful results. Both agents need the relevant records in the reporting
+window. Missing endpoints produce no order row. No additional hook is needed.
+
+Codex joins a completion's turn ID to the local skill import described above.
+Claude joins each tool use to its result by ID, then groups uses with the same
+`promptId` in that session. An acknowledged skill load or an explicit skill
+attribution on an MCP call supplies skill evidence. Missing or conflicting
+prompt IDs leave that use out of the turn count. Claude's evidence comes from
+the selected reporting window. A turn can include several skills.
+
+Observed order establishes chronology. The two attributed relationship kinds
+require explicit client attribution. Their counts can overlap with the order
+and same-turn counts. Server and tool names in the output
+retain the spelling supplied by each client.
+
 ## Git transport
 
 [Standalone send-pack notes export](send-pack-notes.md) documents the opt-in,

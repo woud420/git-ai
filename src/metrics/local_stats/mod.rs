@@ -13,6 +13,7 @@ const USAGE_EVENT_IDS: &[u16] = &[
 
 mod aggregation;
 mod buckets;
+pub(crate) mod mcp;
 mod repo_summaries;
 mod tokens;
 

@@ -15,9 +15,7 @@ use crate::operations::authorship::ignore::{
 };
 use crate::operations::authorship::recovery_stores::RecoveryStores;
 use crate::operations::authorship::rewrite::DiffTreeResult;
-use crate::operations::authorship::stats::{
-    stats_for_commit_stats_from_hunks_with_merge_flag, write_stats_to_terminal,
-};
+use crate::operations::authorship::stats::{post_commit_stats_from_diff, write_stats_to_terminal};
 use crate::operations::authorship::virtual_attribution::{
     AuthorshipLogDiffContext, VirtualAttributions,
 };
@@ -292,21 +290,8 @@ where
         if skip_reason.is_none()
             && let Some(diff_text) = &stats_diff_text
         {
-            let diff_hunks =
-                crate::operations::commands::diff_parsing::parse_diff_hunks(diff_text)?;
-            let ignore_matcher = build_ignore_matcher(&ignore_patterns);
-            let diff_hunks: Vec<_> = diff_hunks
-                .into_iter()
-                .filter(|hunk| !should_ignore_file_with_matcher(&hunk.file_path, &ignore_matcher))
-                .collect();
-
-            // Stats only run when skip_reason is None, so this is not a merge commit.
-            let computed = stats_for_commit_stats_from_hunks_with_merge_flag(
-                &ignore_patterns,
-                &diff_hunks,
-                Some(&authorship_log),
-                false,
-            );
+            let (computed, diff_hunks) =
+                post_commit_stats_from_diff(diff_text, &ignore_patterns, &authorship_log);
 
             // Only the hunks are recorded, so commit metadata is never loaded.
             let artifacts = crate::operations::commands::diff_attribution::build_diff_artifacts_without_commit_metadata(

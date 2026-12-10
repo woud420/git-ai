@@ -1,9 +1,11 @@
 use crate::error::GitAiError;
 use crate::model::authorship_log::{LineRange, metadata_key};
+use crate::model::authorship_log_serialization::AuthorshipLog;
 use crate::operations::authorship::diff_base::empty_tree_for;
 use crate::operations::authorship::ignore::{
     build_ignore_matcher, should_ignore_file_with_matcher,
 };
+use crate::operations::commands::diff_parsing::{DiffHunk, MalformedHunkRecovery, parse_hunks};
 use crate::operations::git::notes_api::read_authorship;
 use crate::operations::git::repository::Repository;
 use serde::{Deserialize, Serialize};
@@ -404,6 +406,23 @@ pub fn line_range_overlap_len(range: &LineRange, added_lines: &[u32]) -> u32 {
             end_idx.saturating_sub(start_idx) as u32
         }
     }
+}
+
+pub(super) fn post_commit_stats_from_diff(
+    diff: &str,
+    ignore_patterns: &[String],
+    log: &AuthorshipLog,
+) -> (CommitStats, Vec<DiffHunk>) {
+    let mut hunks = parse_hunks(diff, MalformedHunkRecovery::NextFile);
+    let matcher = build_ignore_matcher(ignore_patterns);
+    hunks.retain(|hunk| !should_ignore_file_with_matcher(&hunk.file_path, &matcher));
+    let stats = stats_for_commit_stats_from_hunks_with_merge_flag(
+        ignore_patterns,
+        &hunks,
+        Some(log),
+        false,
+    );
+    (stats, hunks)
 }
 
 /// Stats from pre-computed diff hunks and authorship log; the caller already

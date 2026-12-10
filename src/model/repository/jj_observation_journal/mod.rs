@@ -206,7 +206,7 @@ impl JjObservationJournal {
         .map_err(|error| sql_error("open existing", error))?;
         // SQLite can satisfy READ_WRITE by silently opening a protected file read-only.
         if conn
-            .is_readonly(rusqlite::DatabaseName::Main)
+            .is_readonly(rusqlite::MAIN_DB)
             .map_err(|error| sql_error("verify writable journal", error))?
         {
             return Err(invalid("existing journal is read-only"));

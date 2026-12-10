@@ -7,12 +7,7 @@ fn jj_journal_existing_connection_is_writable_with_full_durability_and_bounded_s
     let path = directory.path().join("journal.sqlite");
     drop(JjObservationJournal::open_at_path(&path).unwrap());
     let journal = JjObservationJournal::open_existing_at_path(&path).unwrap();
-    assert!(
-        !journal
-            .conn
-            .is_readonly(rusqlite::DatabaseName::Main)
-            .unwrap()
-    );
+    assert!(!journal.conn.is_readonly(rusqlite::MAIN_DB).unwrap());
     for (pragma, expected) in [
         ("cache_size", i64::from(MEMORY_LIMIT_CACHE_SIZE_KIB)),
         ("foreign_keys", 1),

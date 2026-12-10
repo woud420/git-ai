@@ -65,10 +65,8 @@ impl JjObservationJournal {
 }
 
 pub(super) fn data_version(conn: &Connection) -> Result<u64, JournalError> {
-    conn.pragma_query_value(Some(rusqlite::DatabaseName::Main), "data_version", |row| {
-        row.get(0)
-    })
-    .map_err(|error| sql_error("read replay connection epoch", error))
+    conn.pragma_query_value(Some("main"), "data_version", |row| row.get(0))
+        .map_err(|error| sql_error("read replay connection epoch", error))
 }
 
 pub(super) fn guard_cached_write(conn: &Connection, epoch: u64) -> Result<(), JournalError> {

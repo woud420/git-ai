@@ -42,7 +42,7 @@ fn jj_journal_existing_refuses_sqlite_read_write_fallback_to_read_only() {
         rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
     )
     .unwrap();
-    let actually_readonly = control.is_readonly(rusqlite::DatabaseName::Main).unwrap();
+    let actually_readonly = control.is_readonly(rusqlite::MAIN_DB).unwrap();
     assert_eq!(readonly_snapshot(&control), before);
     let mode: String = control
         .pragma_query_value(None, "journal_mode", |row| row.get(0))

@@ -30,7 +30,7 @@ fn jj_observer_intent_refuses_sqlite_read_write_fallback_to_read_only() {
     let control =
         sqlite::open_with_flags_and_memory_limits(&fixture.path, OpenFlags::SQLITE_OPEN_READ_WRITE)
             .unwrap();
-    if !control.is_readonly(rusqlite::DatabaseName::Main).unwrap() {
+    if !control.is_readonly(rusqlite::MAIN_DB).unwrap() {
         assert_eq!(
             unsafe { libc::geteuid() },
             0,

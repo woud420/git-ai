@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::IsTerminal;
 
 use crate::model::diff_json::{Attribution, DiffLineKey, LineSide};
+use crate::model::hunk_shift::{is_hunk_header, parse_hunk_header};
 use crate::operations::commands::diff_parsing::get_diff_sections_by_file;
 use crate::operations::git::repository::Repository;
 
@@ -16,7 +17,6 @@ use crate::operations::git::repository::Repository;
 // Public entry point
 // ============================================================================
 
-#[allow(clippy::if_same_then_else)]
 pub fn format_annotated_diff(
     repo: &Repository,
     from_commit: &str,
@@ -26,7 +26,22 @@ pub fn format_annotated_diff(
     included_files: &HashSet<String>,
 ) -> Result<String, GitAiError> {
     let sections = get_diff_sections_by_file(repo, from_commit, to_commit)?;
-    let use_color = std::io::stdout().is_terminal();
+    Ok(format_sections(
+        sections,
+        attributions,
+        humans,
+        included_files,
+        std::io::stdout().is_terminal(),
+    ))
+}
+
+fn format_sections(
+    sections: Vec<(String, String)>,
+    attributions: &HashMap<DiffLineKey, Attribution>,
+    humans: &BTreeMap<String, HumanRecord>,
+    included_files: &HashSet<String>,
+    use_color: bool,
+) -> String {
     let mut result = String::new();
 
     for (file_path, section_text) in sections {
@@ -37,28 +52,34 @@ pub fn format_annotated_diff(
         let mut old_line_num = 0u32;
         let mut new_line_num = 0u32;
         let mut in_hunk = false;
+        let mut skipping_hunk = false;
 
         for line in section_text.lines() {
-            if is_diff_header_line(line, in_hunk) {
+            if is_hunk_header(line) {
+                let Some(header) = parse_hunk_header(line) else {
+                    skipping_hunk = true;
+                    continue;
+                };
+                skipping_hunk = false;
+                in_hunk = true;
+                old_line_num = header.old_start;
+                new_line_num = header.new_start;
+                result.push_str(&format_line(
+                    line,
+                    LineType::HunkHeader,
+                    use_color,
+                    None,
+                    humans,
+                ));
+            } else if skipping_hunk {
+                continue;
+            } else if is_diff_header_line(line, in_hunk) {
                 if line.starts_with("diff --git") {
                     in_hunk = false;
                 }
                 result.push_str(&format_line(
                     line,
                     LineType::DiffHeader,
-                    use_color,
-                    None,
-                    humans,
-                ));
-            } else if line.starts_with("@@ ") {
-                in_hunk = true;
-                if let Some((old_start, new_start)) = parse_hunk_header_for_line_nums(line) {
-                    old_line_num = old_start;
-                    new_line_num = new_start;
-                }
-                result.push_str(&format_line(
-                    line,
-                    LineType::HunkHeader,
                     use_color,
                     None,
                     humans,
@@ -123,7 +144,7 @@ pub fn format_annotated_diff(
         }
     }
 
-    Ok(result)
+    result
 }
 
 // ============================================================================
@@ -134,33 +155,6 @@ fn is_diff_header_line(line: &str, in_hunk: bool) -> bool {
     line.starts_with("diff --git")
         || line.starts_with("index ")
         || (!in_hunk && (line.starts_with("--- ") || line.starts_with("+++ ")))
-}
-
-fn parse_hunk_header_for_line_nums(line: &str) -> Option<(u32, u32)> {
-    // Parse @@ -old_start,old_count +new_start,new_count @@
-    let parts: Vec<&str> = line.split_whitespace().collect();
-    if parts.len() < 3 {
-        return None;
-    }
-
-    let old_part = parts[1];
-    let new_part = parts[2];
-
-    let old_str = old_part.strip_prefix('-')?;
-    let old_start = if let Some((start_str, _)) = old_str.split_once(',') {
-        start_str.parse::<u32>().ok()?
-    } else {
-        old_str.parse::<u32>().ok()?
-    };
-
-    let new_str = new_part.strip_prefix('+')?;
-    let new_start = if let Some((start_str, _)) = new_str.split_once(',') {
-        start_str.parse::<u32>().ok()?
-    } else {
-        new_str.parse::<u32>().ok()?
-    };
-
-    Some((old_start, new_start))
 }
 
 #[derive(Debug)]
@@ -302,31 +296,20 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_hunk_header_for_line_nums() {
-        let line = "@@ -10,5 +20,3 @@ context";
-        let result = parse_hunk_header_for_line_nums(line).unwrap();
-        assert_eq!(result, (10, 20));
-    }
-
-    #[test]
-    fn test_parse_hunk_header_for_line_nums_single_line() {
-        let line = "@@ -10 +20,3 @@ context";
-        let result = parse_hunk_header_for_line_nums(line).unwrap();
-        assert_eq!(result, (10, 20));
-
-        let line = "@@ -10,5 +20 @@ context";
-        let result = parse_hunk_header_for_line_nums(line).unwrap();
-        assert_eq!(result, (10, 20));
-    }
-
-    #[test]
-    fn test_parse_hunk_header_for_line_nums_invalid() {
-        let line = "not a hunk header";
-        let result = parse_hunk_header_for_line_nums(line);
-        assert!(result.is_none());
-
-        let line = "@@ invalid @@";
-        let result = parse_hunk_header_for_line_nums(line);
-        assert!(result.is_none());
+    fn malformed_hunk_is_omitted_and_rendering_resumes_at_next_header() {
+        let patch = "@@ -1 +1 @@\n+first\n@@ -3,x +3 @@\n+bad\n@@ -4 +5 @@\n+last";
+        let attribution = DiffLineKey {
+            file: "f".into(),
+            line: 5,
+            side: LineSide::New,
+        };
+        let text = format_sections(
+            vec![("f".into(), patch.into())],
+            &HashMap::from([(attribution, Attribution::Ai("agent".into()))]),
+            &BTreeMap::new(),
+            &HashSet::from(["f".into()]),
+            false,
+        );
+        assert_eq!(text, "@@ -1 +1 @@\n+first\n@@ -4 +5 @@\n+last  🤖agent\n");
     }
 }

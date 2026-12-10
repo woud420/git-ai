@@ -6,6 +6,7 @@ use super::MAX_PATHSPEC_ARGS;
 use super::core::Repository;
 use crate::clients::git_cli::{InternalGitProfile, exec_git, exec_git_with_profile};
 use crate::error::GitAiError;
+use crate::model::hunk_shift::{is_hunk_header, parse_hunk_header};
 use crate::operations::git::path_format::parse_diff_path_from_header_line;
 use std::collections::{HashMap, HashSet};
 use unicode_normalization::UnicodeNormalization;
@@ -250,22 +251,31 @@ fn parse_diff_added_lines_internal(diff_output: &str) -> ParsedDiffAddedLines {
     let mut current_file: Option<String> = None;
     let mut current_hunk: Option<ActiveDiffHunk> = None;
     let mut total_deleted: usize = 0;
+    let mut skip_file = false;
 
     for line in diff_output.lines() {
-        if let Some(path_opt) = parse_diff_path_from_header_line(line, "+++ ") {
+        if line.starts_with("diff --git ") {
+            skip_file = false;
+            current_file = None;
+            current_hunk = None;
+        } else if skip_file {
+            continue;
+        } else if current_hunk.is_none()
+            && let Some(path_opt) = parse_diff_path_from_header_line(line, "+++ ")
+        {
             current_file = path_opt;
             current_hunk = None;
-        } else if line.starts_with("@@ ") {
-            // Parse hunk header: @@ -old_start,old_count +new_start,new_count @@
-            if let Some((new_start, _new_count, old_count)) = parse_hunk_header_counts(line) {
-                // Count deleted lines for ALL hunks, including those from purely
-                // deleted files (where current_file is None because +++ /dev/null).
-                total_deleted += old_count as usize;
-                current_hunk = Some(ActiveDiffHunk {
-                    new_line: new_start,
-                    is_pure_insertion: old_count == 0,
-                });
-            }
+        } else if is_hunk_header(line) {
+            let Some(header) = parse_hunk_header(line) else {
+                skip_file = true;
+                continue;
+            };
+            // Deleted files still contribute to the count with +++ /dev/null.
+            total_deleted += header.old_count as usize;
+            current_hunk = Some(ActiveDiffHunk {
+                new_line: header.new_start,
+                is_pure_insertion: header.old_count == 0,
+            });
         } else if let Some(hunk) = current_hunk.as_mut() {
             if line.starts_with('+') {
                 if let Some(ref file) = current_file {
@@ -393,53 +403,6 @@ fn append_pathspecs(
 /// since NFC-normalised pathspecs may not match NFD entries in git's index.
 fn has_non_ascii_pathspec(paths: &HashSet<String>) -> bool {
     paths.iter().any(|s| !s.is_ascii())
-}
-
-fn parse_hunk_header_counts(line: &str) -> Option<(u32, u32, u32)> {
-    // Find the part between @@ and @@
-    let parts: Vec<&str> = line.split("@@").collect();
-    if parts.len() < 2 {
-        return None;
-    }
-
-    let hunk_info = parts[1].trim();
-
-    // Split by space to get old and new ranges
-    let ranges: Vec<&str> = hunk_info.split_whitespace().collect();
-    if ranges.len() < 2 {
-        return None;
-    }
-
-    // Parse the old file range (starts with '-')
-    let old_range = ranges
-        .iter()
-        .find(|r| r.starts_with('-'))?
-        .trim_start_matches('-');
-
-    // Parse "start,count" or just "start" for old range
-    let old_parts: Vec<&str> = old_range.split(',').collect();
-    let old_count: u32 = if old_parts.len() > 1 {
-        old_parts[1].parse().ok()?
-    } else {
-        1 // If no count specified, it's 1 line
-    };
-
-    // Parse the new file range (starts with '+')
-    let new_range = ranges
-        .iter()
-        .find(|r| r.starts_with('+'))?
-        .trim_start_matches('+');
-
-    // Parse "start,count" or just "start"
-    let new_parts: Vec<&str> = new_range.split(',').collect();
-    let start: u32 = new_parts[0].parse().ok()?;
-    let count: u32 = if new_parts.len() > 1 {
-        new_parts[1].parse().ok()?
-    } else {
-        1 // If no count specified, it's 1 line
-    };
-
-    Some((start, count, old_count))
 }
 
 #[cfg(test)]

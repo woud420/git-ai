@@ -4,7 +4,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::clients::git_cli::{exec_git_stdin, exec_git_stdin_streaming};
 use crate::error::GitAiError;
-use crate::model::hunk_shift::{DiffHunk, parse_hunk_header};
+use crate::model::hunk_shift::{is_hunk_header, parse_hunk_header};
 use crate::operations::authorship::diff_base::empty_tree_for;
 use crate::operations::git::oid::is_full_oid;
 use crate::operations::git::path_format::{parse_diff_path_from_header_line, unescape_git_path};
@@ -304,10 +304,9 @@ fn is_tree_pair_separator(line: &str) -> bool {
 /// Incremental parser for a single tree pair's diff-tree patch.
 #[derive(Default)]
 struct DiffTreeChunkParser {
-    hunks_by_file: HashMap<String, Vec<DiffHunk>>,
-    added_lines_by_file: HashMap<String, Vec<u32>>,
-    renames: Vec<(String, String)>,
+    result: DiffTreeResult,
     current_file: Option<String>,
+    skip_file: bool,
     current_rename_from: Option<String>,
     active_hunk_new_line: Option<u32>,
 }
@@ -315,15 +314,21 @@ struct DiffTreeChunkParser {
 impl DiffTreeChunkParser {
     fn feed_line(&mut self, line: &str) {
         if line.starts_with("diff --git ") {
+            self.skip_file = false;
             self.current_file = None;
             self.current_rename_from = None;
             self.active_hunk_new_line = None;
-        } else if let Some(from_path) = line.strip_prefix("rename from ") {
+            return;
+        }
+        if self.skip_file {
+            return;
+        }
+        if let Some(from_path) = line.strip_prefix("rename from ") {
             self.current_rename_from = Some(unquote_path(from_path));
             self.active_hunk_new_line = None;
         } else if let Some(to_path) = line.strip_prefix("rename to ") {
             if let Some(from_path) = self.current_rename_from.take() {
-                self.renames.push((from_path, unquote_path(to_path)));
+                self.result.renames.push((from_path, unquote_path(to_path)));
             }
         } else if self.active_hunk_new_line.is_none()
             && let Some(Some(path)) = parse_diff_path_from_header_line(line, "--- ")
@@ -332,19 +337,25 @@ impl DiffTreeChunkParser {
             // `+++ b/new` follows `--- a/old`, so the new path wins; a deleted
             // file (`+++ /dev/null`) keeps its old path.
             self.current_file = Some(path);
-        } else if line.starts_with("@@")
+        } else if is_hunk_header(line)
             && let Some(ref file) = self.current_file
-            && let Some(hunk) = parse_hunk_header(line)
         {
+            let Some(hunk) = parse_hunk_header(line) else {
+                self.result.truncated_files.insert(file.clone());
+                self.skip_file = true;
+                return;
+            };
             self.active_hunk_new_line = Some(hunk.new_start);
-            self.hunks_by_file
+            self.result
+                .hunks_by_file
                 .entry(file.clone())
                 .or_default()
                 .push(hunk);
         } else if let Some(new_line) = self.active_hunk_new_line.as_mut() {
             if line.starts_with('+') {
                 if let Some(ref file) = self.current_file {
-                    self.added_lines_by_file
+                    self.result
+                        .added_lines_by_file
                         .entry(file.clone())
                         .or_default()
                         .push(*new_line);
@@ -360,16 +371,12 @@ impl DiffTreeChunkParser {
     }
 
     fn finish(mut self) -> DiffTreeResult {
-        for lines in self.added_lines_by_file.values_mut() {
+        for lines in self.result.added_lines_by_file.values_mut() {
             lines.sort_unstable();
             lines.dedup();
         }
 
-        DiffTreeResult {
-            hunks_by_file: self.hunks_by_file,
-            added_lines_by_file: self.added_lines_by_file,
-            renames: self.renames,
-        }
+        self.result
     }
 }
 

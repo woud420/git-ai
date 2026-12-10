@@ -150,8 +150,7 @@ fn rewrite_metric_event_uses_supplied_note_and_parent_diff() {
     );
     let parent_diff = DiffTreeResult {
         hunks_by_file,
-        added_lines_by_file: HashMap::new(),
-        renames: Vec::new(),
+        ..Default::default()
     };
     let commit = metric_commit("new", &["old"], RewriteMetricOperation::Rebase)
         .with_branch("feature")

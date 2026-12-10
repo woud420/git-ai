@@ -347,3 +347,60 @@ fn test_batched_diff_tree_parser_drains_at_production_chunk_boundary() {
 
     assert_eq!(chunk_lengths, vec![DIFF_TREE_STREAM_CHUNK_SIZE, 2]);
 }
+
+#[test]
+fn malformed_hunk_limits_rewrite_attribution_to_the_proven_prefix() {
+    use crate::model::authorship_log::LineRange;
+    use crate::model::authorship_log_serialization::{AttestationEntry, AuthorshipLog};
+    use crate::operations::authorship::rewrite::shift_authorship_log;
+
+    let result = parse_diff_tree_output(
+        "\
+diff --git a/f b/f
+--- a/f
++++ b/f
+@@ -1,0 +2 @@
++first
+@@ -3,0 +5 @@
++second
+@@ -4,x +7 @@
++++ b/bogus
+@@ -6,0 +9 @@
++untrusted
+diff --git a/g b/g
+--- a/g
++++ b/g
+@@ -x +1 @@
++untrusted
+diff --git a/h b/h
+--- a/h
++++ b/h
+@@ -1,0 +2 @@
++independent
+",
+    );
+    assert_eq!(result.added_lines_by_file["f"], [2, 5]);
+    assert_eq!(result.added_lines_by_file["h"], [2]);
+    assert_eq!(result.added_lines_by_file.len(), 2);
+
+    let mut log = AuthorshipLog::new();
+    for file in ["f", "g", "h"] {
+        log.get_or_create_file(file)
+            .add_entry(AttestationEntry::new(
+                "agent".into(),
+                vec![LineRange::Range(1, 8)],
+            ));
+    }
+    shift_authorship_log(&mut log, &result);
+    assert_eq!(log.attestations.len(), 2);
+    assert_eq!(log.attestations[0].file_path, "f");
+    assert_eq!(
+        log.attestations[0].entries[0].line_ranges,
+        [LineRange::Single(1), LineRange::Range(3, 4)]
+    );
+    assert_eq!(log.attestations[1].file_path, "h");
+    assert_eq!(
+        log.attestations[1].entries[0].line_ranges,
+        [LineRange::Single(1), LineRange::Range(3, 9)]
+    );
+}

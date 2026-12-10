@@ -260,7 +260,9 @@ fn parse_diff_added_lines_internal(diff_output: &str) -> ParsedDiffAddedLines {
             current_hunk = None;
         } else if skip_file {
             continue;
-        } else if let Some(path_opt) = parse_diff_path_from_header_line(line, "+++ ") {
+        } else if current_hunk.is_none()
+            && let Some(path_opt) = parse_diff_path_from_header_line(line, "+++ ")
+        {
             current_file = path_opt;
             current_hunk = None;
         } else if is_hunk_header(line) {

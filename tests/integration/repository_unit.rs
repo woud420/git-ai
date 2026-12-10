@@ -497,3 +497,24 @@ fn malformed_hunk_stops_added_lines_for_only_that_file() {
     assert_eq!(added["b.txt"], [1]);
     assert_eq!(insertions, added);
 }
+
+#[test]
+fn added_line_that_reads_like_a_file_header_stays_in_its_file() {
+    let repo = TestRepo::new();
+    fs::write(repo.path().join("a.txt"), "one\ntwo\nthree\nfour\nfive\n").unwrap();
+    repo.stage_all_and_commit("base").unwrap();
+    fs::write(
+        repo.path().join("a.txt"),
+        "one\n++ b/decoy\ntwo\nthree\nfour\nfive\nsix\n",
+    )
+    .unwrap();
+    fs::write(repo.path().join("b.txt"), "other\n").unwrap();
+    repo.git(&["add", "."]).unwrap();
+    let diff = repo.git(&["diff", "--cached", "-U0"]).unwrap();
+    assert!(diff.contains("\n+++ b/decoy\n"), "{diff}");
+    let (added, insertions) = parse_diff_added_lines_with_insertions(&diff).unwrap();
+    assert_eq!(added["a.txt"], [2, 7]);
+    assert_eq!(added["b.txt"], [1]);
+    assert_eq!(added.len(), 2, "{added:?}");
+    assert_eq!(insertions, added);
+}

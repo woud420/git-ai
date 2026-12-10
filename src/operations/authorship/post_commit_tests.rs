@@ -1,6 +1,57 @@
 use super::*;
 
 #[test]
+fn post_commit_stats_and_estimate_stop_at_the_same_malformed_hunk() {
+    use crate::operations::commands::diff_parsing::parse_diff_hunks;
+
+    let patch = "\
+diff --git a/a.txt b/a.txt
+--- a/a.txt
++++ b/a.txt
+@@ -1 +1 @@
+-old
++first
+@@ -4,x +4 @@
+-damaged
++++ b/decoy
+@@ -8 +8 @@
+-old tail
++display only
+diff --git a/b.txt b/b.txt
+--- a/b.txt
++++ b/b.txt
+@@ -2 +2,2 @@
+-before
++second file
++another line
+";
+    let estimate =
+        estimate_stats_cost_from_added_lines(parse_diff_added_lines(patch).unwrap(), &[]);
+    assert_eq!((estimate.added_lines, estimate.deleted_lines), (3, 2));
+
+    let display = parse_diff_hunks(patch).unwrap();
+    assert!(
+        display
+            .iter()
+            .any(|hunk| hunk.file_path == "a.txt" && hunk.added_contents == ["display only"])
+    );
+
+    let (stats, hunks) = post_commit_stats_from_diff(patch, &[], &AuthorshipLog::new());
+    assert_eq!(
+        (
+            stats.git_diff_added_lines as usize,
+            stats.git_diff_deleted_lines as usize
+        ),
+        (estimate.added_lines, estimate.deleted_lines),
+    );
+    let recorded: Vec<_> = hunks
+        .iter()
+        .map(|h| (h.file_path.as_str(), h.new_start))
+        .collect();
+    assert_eq!(recorded, [("a.txt", 1), ("b.txt", 2)]);
+}
+
+#[test]
 fn parse_commit_metric_metadata_output_reads_subject_body_and_timestamps() {
     let metadata = parse_commit_metric_metadata_output(concat!(
         "Subject line",

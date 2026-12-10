@@ -162,6 +162,15 @@ pub(crate) fn get_diff_text(
 }
 
 pub(crate) fn parse_diff_hunks(diff_text: &str) -> Result<Vec<DiffHunk>, GitAiError> {
+    Ok(parse_hunks(diff_text, MalformedHunkRecovery::NextHunk))
+}
+
+pub(crate) enum MalformedHunkRecovery {
+    NextHunk,
+    NextFile,
+}
+
+pub(crate) fn parse_hunks(diff_text: &str, recovery: MalformedHunkRecovery) -> Vec<DiffHunk> {
     let mut hunks = Vec::new();
     let mut current_old_file: Option<String> = None;
     let mut current_file = String::new();
@@ -187,6 +196,10 @@ pub(crate) fn parse_diff_hunks(diff_text: &str) -> Result<Vec<DiffHunk>, GitAiEr
                 current_old_file = None;
                 current_file.clear();
             }
+            continue;
+        }
+
+        if skipping_hunk && matches!(recovery, MalformedHunkRecovery::NextFile) {
             continue;
         }
 
@@ -251,7 +264,7 @@ pub(crate) fn parse_diff_hunks(diff_text: &str) -> Result<Vec<DiffHunk>, GitAiEr
     }
 
     flush_current_hunk(&mut hunks, &mut current_hunk);
-    Ok(hunks)
+    hunks
 }
 
 /// Build a map from [`DiffLineKey`] to the line's text content.

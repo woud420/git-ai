@@ -1,3 +1,4 @@
+use crate::repos::test_file::ExpectedLineExt;
 use crate::repos::test_repo::TestRepo;
 use std::fs;
 
@@ -13,6 +14,99 @@ fn extract_json(output: &str) -> serde_json::Value {
         }
     }
     panic!("no valid JSON object found in output:\n{}", output);
+}
+
+#[derive(Clone, Copy)]
+enum MirroredNotesSync {
+    Fetch,
+    NamedPush,
+    DaemonPush,
+}
+
+fn assert_mirrored_notes_preserved(sync: MirroredNotesSync) {
+    let (local, remote) = TestRepo::new_with_remote();
+    let mut published = local.filename("published.txt");
+    published.set_contents(lines!["published AI edit".ai()]);
+    let published_oid = local.stage_all_and_commit("published").unwrap().commit_sha;
+    published.assert_committed_lines(lines!["published AI edit".ai()]);
+    let published_note = local.read_authorship_note(&published_oid).unwrap();
+    local
+        .git_og(&["push", "origin", "HEAD", "refs/notes/ai"])
+        .unwrap();
+    // Start an independent local notes history with only unpublished attribution.
+    local
+        .git_og(&["update-ref", "-d", "refs/notes/ai"])
+        .unwrap();
+
+    let mut unpublished = local.filename("unpublished.txt");
+    unpublished.set_contents(lines!["unpublished AI edit".ai()]);
+    let unpublished_oid = local
+        .stage_all_and_commit("unpublished")
+        .unwrap()
+        .commit_sha;
+    unpublished.assert_committed_lines(lines!["unpublished AI edit".ai()]);
+    let unpublished_note = local.read_authorship_note(&unpublished_oid).unwrap();
+    assert!(local.read_authorship_note(&published_oid).is_none());
+    local
+        .git_og(&[
+            "config",
+            "--add",
+            "remote.origin.fetch",
+            "+refs/notes/*:refs/notes/*",
+        ])
+        .unwrap();
+
+    match sync {
+        MirroredNotesSync::Fetch => local.git_ai(&["fetch-notes", "origin"]).unwrap(),
+        MirroredNotesSync::NamedPush => {
+            local.git_og(&["push", "origin", "HEAD"]).unwrap();
+            local
+                .git_ai(&[
+                    "push-authorship-notes",
+                    "--json",
+                    r#"{"remote_name":"origin"}"#,
+                ])
+                .unwrap()
+        }
+        MirroredNotesSync::DaemonPush => local.git(&["push", "origin", "HEAD"]).unwrap(),
+    };
+    local.sync_daemon_force();
+
+    for (oid, expected) in [
+        (&unpublished_oid, &unpublished_note),
+        (&published_oid, &published_note),
+    ] {
+        assert_eq!(
+            local.read_authorship_note(oid).as_deref().map(str::trim),
+            Some(expected.trim()),
+            "local authorship note for {oid}"
+        );
+        if !matches!(sync, MirroredNotesSync::Fetch) {
+            assert_eq!(
+                local
+                    .read_authorship_note_in_git_dir(remote.path(), oid)
+                    .as_deref()
+                    .map(str::trim),
+                Some(expected.trim()),
+                "published authorship note for {oid}"
+            );
+        }
+    }
+}
+
+#[test]
+fn mirrored_refspec_preserves_local_notes_on_fetch() {
+    assert_mirrored_notes_preserved(MirroredNotesSync::Fetch);
+}
+
+#[test]
+fn mirrored_refspec_preserves_local_notes_on_named_push() {
+    assert_mirrored_notes_preserved(MirroredNotesSync::NamedPush);
+}
+
+#[test]
+fn mirrored_refspec_preserves_local_notes_on_daemon_push() {
+    assert_mirrored_notes_preserved(MirroredNotesSync::DaemonPush);
 }
 
 #[test]

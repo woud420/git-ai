@@ -1,6 +1,6 @@
 use super::{
     ActorDaemonCoordinator, BashSessionQueryResponse, BashSnapshotQueryResponse, ControlRequest,
-    ControlResponse,
+    ControlResponse, worktree_state_key,
 };
 use crate::error::GitAiError;
 use serde_json::json;
@@ -49,7 +49,7 @@ impl ActorDaemonCoordinator {
                 .watermarks_for_family(repo_working_dir.clone())
                 .await
                 .and_then(|ws| {
-                    let worktree_key = Self::worktree_state_key(Path::new(&repo_working_dir));
+                    let worktree_key = worktree_state_key(Path::new(&repo_working_dir));
                     let worktree_wm = ws.per_worktree.get(&worktree_key).copied();
                     serde_json::to_value(json!({
                         "watermarks": ws.per_file,
@@ -114,13 +114,13 @@ impl ActorDaemonCoordinator {
                 started_at_ns,
                 command,
             } => {
-                let worktree_key = Self::worktree_state_key(Path::new(&repo_work_dir));
+                let worktree_key = worktree_state_key(Path::new(&repo_work_dir));
                 let original_cwd = original_cwd.unwrap_or_else(|| repo_work_dir.clone());
                 if let Ok(db) = self.bash_history_db()
                     && let Ok(mut db_lock) = db.lock()
                     && let Err(e) = db_lock.record_start(
                         &crate::model::repository::bash_history_db::BashCallStart {
-                            original_cwd: Self::worktree_state_key(Path::new(&original_cwd)),
+                            original_cwd: worktree_state_key(Path::new(&original_cwd)),
                             repo_work_dir: Some(worktree_key.clone()),
                             repo_discovery_error: None,
                             session_id: session_id.clone(),
@@ -168,9 +168,9 @@ impl ActorDaemonCoordinator {
                 let worktree_key = session
                     .as_ref()
                     .map(|s| s.repo_work_dir.clone())
-                    .unwrap_or_else(|| Self::worktree_state_key(Path::new(&repo_work_dir)));
+                    .unwrap_or_else(|| worktree_state_key(Path::new(&repo_work_dir)));
                 let original_cwd = original_cwd
-                    .map(|cwd| Self::worktree_state_key(Path::new(&cwd)))
+                    .map(|cwd| worktree_state_key(Path::new(&cwd)))
                     .unwrap_or_else(|| worktree_key.clone());
                 let start_trace_id = session.as_ref().map(|s| s.start_trace_id.clone());
                 let started_at_ns = session.as_ref().map(|s| s.started_at_ns);
@@ -225,12 +225,12 @@ impl ActorDaemonCoordinator {
                 let discovered_repo_work_dir = discovered_repo_work_dir
                     .as_deref()
                     .map(Path::new)
-                    .map(Self::worktree_state_key);
+                    .map(worktree_state_key);
                 if let Ok(db) = self.bash_history_db()
                     && let Ok(mut db_lock) = db.lock()
                     && let Err(e) = db_lock.record_start(
                         &crate::model::repository::bash_history_db::BashCallStart {
-                            original_cwd: Self::worktree_state_key(Path::new(&original_cwd)),
+                            original_cwd: worktree_state_key(Path::new(&original_cwd)),
                             repo_work_dir: discovered_repo_work_dir,
                             repo_discovery_error,
                             session_id,
@@ -262,12 +262,12 @@ impl ActorDaemonCoordinator {
                 let discovered_repo_work_dir = discovered_repo_work_dir
                     .as_deref()
                     .map(Path::new)
-                    .map(Self::worktree_state_key);
+                    .map(worktree_state_key);
                 if let Ok(db) = self.bash_history_db()
                     && let Ok(mut db_lock) = db.lock()
                     && let Err(e) = db_lock.record_end(
                         &crate::model::repository::bash_history_db::BashCallEnd {
-                            original_cwd: Self::worktree_state_key(Path::new(&original_cwd)),
+                            original_cwd: worktree_state_key(Path::new(&original_cwd)),
                             repo_work_dir: discovered_repo_work_dir,
                             repo_discovery_error,
                             session_id,
@@ -288,7 +288,7 @@ impl ActorDaemonCoordinator {
             }
             ControlRequest::BashSessionQuery { repo_work_dir } => {
                 let state = self.bash_sessions.lock().unwrap();
-                let repo_work_dir = Self::worktree_state_key(Path::new(&repo_work_dir));
+                let repo_work_dir = worktree_state_key(Path::new(&repo_work_dir));
                 let response = match state.query_active_for_repo(&repo_work_dir) {
                     Some((key, session)) => {
                         let data = serde_json::to_value(BashSessionQueryResponse {

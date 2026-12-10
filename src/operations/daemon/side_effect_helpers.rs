@@ -6,7 +6,6 @@ use crate::config;
 use crate::error::GitAiError;
 use crate::model::authorship_log_serialization::AuthorshipLog;
 use crate::model::checkpoint_request::CheckpointRequest;
-use crate::operations::git::cli_parser::{ParsedGitInvocation, parse_git_cli_args};
 use crate::operations::git::find_repository_in_path;
 use crate::operations::git::repository::{Repository, discover_repository_in_path_no_git_exec};
 use std::collections::HashMap;
@@ -420,42 +419,6 @@ pub fn capture_commit_file_timestamps(
         }
     }
     Ok(timestamps_by_path)
-}
-
-pub fn parsed_invocation_for_side_effect(
-    command: Option<&str>,
-    args: &[String],
-) -> ParsedGitInvocation {
-    ParsedGitInvocation {
-        global_args: Vec::new(),
-        command: command.map(ToString::to_string),
-        command_args: args.to_vec(),
-        saw_end_of_opts: false,
-        is_help: command == Some("help") || args.iter().any(|arg| arg == "-h" || arg == "--help"),
-    }
-}
-
-pub fn parsed_invocation_for_normalized_command(
-    cmd: &crate::model::domain::NormalizedCommand,
-) -> ParsedGitInvocation {
-    if !cmd.raw_argv.is_empty() {
-        return parse_git_cli_args(super::trace_invocation_args(&cmd.raw_argv));
-    }
-
-    if cmd.primary_command.is_some() || !cmd.invoked_args.is_empty() {
-        return parsed_invocation_for_side_effect(
-            cmd.primary_command.as_deref(),
-            &cmd.invoked_args,
-        );
-    }
-
-    ParsedGitInvocation {
-        global_args: Vec::new(),
-        command: None,
-        command_args: Vec::new(),
-        saw_end_of_opts: false,
-        is_help: false,
-    }
 }
 
 /// Emit a full side-effect debug trace when `GIT_AI_DEBUG_DAEMON_TRACE=1`.

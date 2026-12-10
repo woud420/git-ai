@@ -1,6 +1,6 @@
 use crate::error::GitAiError;
 use crate::model::domain::{NormalizedCommand, SemanticEvent};
-use crate::operations::daemon::side_effect_helpers::parsed_invocation_for_normalized_command;
+use crate::operations::daemon::trace_helpers::parsed_invocation_for_normalized_command;
 use crate::operations::git::cli_parser::is_dry_run;
 use crate::operations::git::find_repository_in_path;
 use crate::operations::git::oid::is_non_zero_oid;

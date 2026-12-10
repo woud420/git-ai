@@ -173,6 +173,6 @@ impl RefCursor {
 fn pending_cherry_pick_key(cmd: &NormalizedCommand) -> String {
     cmd.worktree
         .as_deref()
-        .map(crate::operations::daemon::ActorDaemonCoordinator::worktree_state_key)
+        .map(crate::operations::daemon::worktree_state_key)
         .unwrap_or_default()
 }

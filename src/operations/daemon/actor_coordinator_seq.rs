@@ -1,4 +1,5 @@
 use super::daemon_config::test_completion_log_path;
+use super::state_error::commit_skip_reason;
 use super::*;
 use crate::error::GitAiError;
 use crate::model::repository::error::PersistenceError;
@@ -426,32 +427,6 @@ fn commit_created_shas(events: &[crate::model::domain::SemanticEvent]) -> Vec<St
         .collect()
 }
 
-/// `Some("opaque_command")` when the analyzer's only event was
-/// `OpaqueCommand` -- i.e. it fell back to the no-op default because
-/// ref-change enrichment (`RefCursor::enrich_command`) produced no
-/// HEAD/branch transition for a command that HistoryAnalyzer expected one
-/// from (commit/reset/rebase/cherry-pick/merge/revert/update-ref). For a
-/// command that actually completed (exit 0) this is the reflog-cursor race
-/// documented in the daemon-trace2-ingestion spec, not a note-write or
-/// filesystem-visibility problem.
-///
-/// `pub(crate)`: also reused by `actor_coordinator_side_effects` as the
-/// fail-loud gate for exit-0 commits where enrichment still found no HEAD
-/// transition, so both sites recognize the exact same condition instead of
-/// drifting apart.
-pub(crate) fn commit_skip_reason(
-    primary_command: Option<&str>,
-    events: &[crate::model::domain::SemanticEvent],
-) -> Option<String> {
-    // Only commit-family commands can "skip" note generation; for anything else
-    // an OpaqueCommand outcome is routine (e.g. `git branch` with no enriched
-    // ref change) and stamping a reason here would let the diagnostics-focused
-    // tests flake on the very race this field exists to diagnose.
-    (primary_command == Some("commit")
-        && matches!(events, [crate::model::domain::SemanticEvent::OpaqueCommand]))
-    .then(|| "opaque_command".to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -486,44 +461,5 @@ mod tests {
         ];
         assert_eq!(commit_created_shas(&events), vec!["head1", "head2"]);
         assert!(commit_created_shas(&[SemanticEvent::OpaqueCommand]).is_empty());
-    }
-
-    #[test]
-    fn commit_skip_reason_flags_opaque_only_event_list() {
-        assert_eq!(
-            commit_skip_reason(Some("commit"), &[SemanticEvent::OpaqueCommand]),
-            Some("opaque_command".to_string())
-        );
-    }
-
-    #[test]
-    fn commit_skip_reason_is_none_when_commit_created_present_or_events_absent() {
-        let commit_created = vec![SemanticEvent::CommitCreated {
-            base: None,
-            new_head: "head1".to_string(),
-        }];
-        assert_eq!(commit_skip_reason(Some("commit"), &commit_created), None);
-        assert_eq!(commit_skip_reason(Some("commit"), &[]), None);
-        // Non-commit commands never carry a skip reason, even when opaque.
-        assert_eq!(
-            commit_skip_reason(Some("branch"), &[SemanticEvent::OpaqueCommand]),
-            None
-        );
-        assert_eq!(
-            commit_skip_reason(None, &[SemanticEvent::OpaqueCommand]),
-            None
-        );
-
-        // OpaqueCommand alongside another event should never happen in
-        // practice (HistoryAnalyzer only pushes it when `events` started
-        // empty), but the classification stays conservative if it ever did.
-        let mixed = vec![
-            SemanticEvent::OpaqueCommand,
-            SemanticEvent::CommitCreated {
-                base: None,
-                new_head: "head1".to_string(),
-            },
-        ];
-        assert_eq!(commit_skip_reason(Some("commit"), &mixed), None);
     }
 }

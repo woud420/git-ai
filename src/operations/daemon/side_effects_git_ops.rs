@@ -219,7 +219,7 @@ impl ActorDaemonCoordinator {
     pub(crate) fn handle_bisect(
         cmd: &crate::model::domain::NormalizedCommand,
     ) -> Result<(), GitAiError> {
-        let (old_head, new_head) = Self::resolve_heads_for_command(cmd);
+        let (old_head, new_head) = resolve_heads_for_command(cmd);
         let Some(worktree) = cmd.worktree.as_ref() else {
             return Ok(());
         };
@@ -241,7 +241,7 @@ impl ActorDaemonCoordinator {
         let Some(worktree) = cmd.worktree.as_ref() else {
             return Ok(());
         };
-        let (old_head, new_head) = Self::resolve_heads_for_command(cmd);
+        let (old_head, new_head) = resolve_heads_for_command(cmd);
         if old_head.is_empty() || new_head.is_empty() || old_head == new_head {
             return Ok(());
         }

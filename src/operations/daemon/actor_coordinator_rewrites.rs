@@ -221,7 +221,7 @@ impl ActorDaemonCoordinator {
             return HashMap::new();
         }
 
-        let (_, new_head) = Self::resolve_heads_for_command(command);
+        let (_, new_head) = resolve_heads_for_command(command);
         if !is_non_zero_oid(&new_head) {
             return HashMap::new();
         }

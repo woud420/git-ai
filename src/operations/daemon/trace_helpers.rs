@@ -1,4 +1,4 @@
-use crate::operations::git::cli_parser::parse_git_cli_args;
+use crate::operations::git::cli_parser::{ParsedGitInvocation, parse_git_cli_args};
 use crate::operations::git::repo_state::worktree_root_for_path;
 use serde_json::Value;
 use std::fs;
@@ -31,6 +31,14 @@ pub fn daemon_worktree_from_repo_path(repo_path: &Path) -> Option<PathBuf> {
     }
 
     None
+}
+
+/// Key of the daemon's per-worktree maps: the canonical worktree root.
+pub(crate) fn worktree_state_key(worktree: &Path) -> String {
+    let normalized = worktree_root_for_path(worktree).unwrap_or_else(|| worktree.to_path_buf());
+    crate::operations::git::canonicalize::canonicalize_or_self(&normalized)
+        .to_string_lossy()
+        .to_string()
 }
 
 pub fn rfc3339_to_unix_nanos(value: &str) -> Option<u128> {
@@ -359,6 +367,42 @@ pub fn trace_args_after_command(tokens: &[String], command: &str) -> Vec<String>
         .and_then(|idx| tokens.get(idx + 1..))
         .map(|args| args.to_vec())
         .unwrap_or_default()
+}
+
+pub fn parsed_invocation_for_side_effect(
+    command: Option<&str>,
+    args: &[String],
+) -> ParsedGitInvocation {
+    ParsedGitInvocation {
+        global_args: Vec::new(),
+        command: command.map(ToString::to_string),
+        command_args: args.to_vec(),
+        saw_end_of_opts: false,
+        is_help: command == Some("help") || args.iter().any(|arg| arg == "-h" || arg == "--help"),
+    }
+}
+
+pub fn parsed_invocation_for_normalized_command(
+    cmd: &crate::model::domain::NormalizedCommand,
+) -> ParsedGitInvocation {
+    if !cmd.raw_argv.is_empty() {
+        return parse_git_cli_args(trace_invocation_args(&cmd.raw_argv));
+    }
+
+    if cmd.primary_command.is_some() || !cmd.invoked_args.is_empty() {
+        return parsed_invocation_for_side_effect(
+            cmd.primary_command.as_deref(),
+            &cmd.invoked_args,
+        );
+    }
+
+    ParsedGitInvocation {
+        global_args: Vec::new(),
+        command: None,
+        command_args: Vec::new(),
+        saw_end_of_opts: false,
+        is_help: false,
+    }
 }
 
 #[cfg(test)]

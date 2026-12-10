@@ -49,6 +49,8 @@ pub(super) fn build_authorship_fetch_args(
     args.push("--no-write-fetch-head".to_string());
     args.push("--no-write-commit-graph".to_string());
     args.push("--no-auto-maintenance".to_string());
+    // A configured notes mirror can overwrite local notes even with an explicit refspec.
+    args.push("--refmap=".to_string());
     args.push(remote_name.to_string());
     args.push(fetch_refspec.to_string());
     args

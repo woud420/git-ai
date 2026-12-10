@@ -293,7 +293,7 @@ fn cherry_pick_span_stops_at_its_source_count_and_compacts_the_consumed_prefix()
     let key = head_key(&repo.git_dir);
     cursor.offsets.insert(key.clone(), ends[0]);
     cursor.pending_cherry_pick_source_oids.insert(
-        crate::operations::daemon::ActorDaemonCoordinator::worktree_state_key(&repo.worktree),
+        crate::operations::daemon::worktree_state_key(&repo.worktree),
         (10..14).map(oid).collect(),
     );
     let mut cmd = command_with_worktree(

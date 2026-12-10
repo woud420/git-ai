@@ -1,4 +1,4 @@
-use super::side_effect_helpers::parsed_invocation_for_normalized_command;
+use super::trace_helpers::parsed_invocation_for_normalized_command;
 use crate::model::domain::NormalizedCommand;
 use crate::operations::git::oid::is_non_zero_oid;
 

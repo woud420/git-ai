@@ -333,7 +333,7 @@ fn cherry_pick_span_starts_at_first_pick_when_expected_state_matches_second_pick
         .insert("refs/heads/intermediate".to_string(), C.to_string());
     let mut cursor = RefCursor::new(family.clone());
     cursor.pending_cherry_pick_source_oids.insert(
-        crate::operations::daemon::ActorDaemonCoordinator::worktree_state_key(&worktree),
+        crate::operations::daemon::worktree_state_key(&worktree),
         vec![A.to_string(), E.to_string()],
     );
     let mut cmd = command_with_worktree(&family, Some(worktree), &["cherry-pick", "--continue"]);
@@ -380,7 +380,7 @@ fn span_walk_does_not_reclaim_a_row_an_earlier_command_consumed() {
     // A later two-commit span that starts at the untraced row must stop
     // there: the row after it already belongs to the traced pick.
     cursor.pending_cherry_pick_source_oids.insert(
-        crate::operations::daemon::ActorDaemonCoordinator::worktree_state_key(&worktree),
+        crate::operations::daemon::worktree_state_key(&worktree),
         vec![F.to_string(), G.to_string()],
     );
     let mut later = command_with_worktree(&family, Some(worktree), &["cherry-pick", "--continue"]);

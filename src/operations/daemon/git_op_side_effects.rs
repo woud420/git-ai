@@ -1,7 +1,6 @@
 pub use super::working_log_discard::remove_working_log_attributions_for_pathspecs;
 use crate::error::GitAiError;
-use crate::operations::daemon::actor_types::ActorDaemonCoordinator;
-use crate::operations::daemon::side_effect_helpers::parsed_invocation_for_normalized_command;
+use crate::operations::daemon::trace_helpers::parsed_invocation_for_normalized_command;
 use crate::operations::git::cli_parser::{ParsedGitInvocation, summarize_rebase_args};
 use crate::operations::git::find_repository_in_path;
 use crate::operations::git::oid::is_non_zero_oid;
@@ -162,7 +161,7 @@ pub fn apply_checkout_switch_working_log_side_effect(
     };
     let repo = find_repository_in_path(&worktree.to_string_lossy())?;
     let parsed = parsed_invocation_for_normalized_command(cmd);
-    let (mut old_head, new_head) = ActorDaemonCoordinator::resolve_heads_for_command(cmd);
+    let (mut old_head, new_head) = resolve_heads_for_command(cmd);
     if is_zero_oid(&old_head) {
         old_head = "initial".to_string();
     }
@@ -250,6 +249,48 @@ pub fn is_ancestor_commit(repository: &Repository, ancestor: &str, descendant: &
     repository
         .is_ancestor(ancestor, descendant)
         .unwrap_or(false)
+}
+
+pub(crate) fn resolve_heads_for_command(
+    cmd: &crate::model::domain::NormalizedCommand,
+) -> (String, String) {
+    let old = cmd
+        .ref_changes
+        .iter()
+        .find(|change| change.reference == "HEAD")
+        .map(|change| change.old.clone())
+        .or_else(|| {
+            cmd.ref_changes
+                .iter()
+                .find(|change| change.reference.starts_with("refs/heads/"))
+                .map(|change| change.old.clone())
+        })
+        .or_else(|| {
+            cmd.ref_changes
+                .iter()
+                .find(|change| is_non_auxiliary_ref(&change.reference))
+                .map(|change| change.old.clone())
+        })
+        .unwrap_or_default();
+    let new = cmd
+        .ref_changes
+        .iter()
+        .rfind(|change| change.reference == "HEAD")
+        .map(|change| change.new.clone())
+        .or_else(|| {
+            cmd.ref_changes
+                .iter()
+                .rfind(|change| change.reference.starts_with("refs/heads/"))
+                .map(|change| change.new.clone())
+        })
+        .or_else(|| {
+            cmd.ref_changes
+                .iter()
+                .rfind(|change| is_non_auxiliary_ref(&change.reference))
+                .map(|change| change.new.clone())
+        })
+        .unwrap_or_default();
+    (old, new)
 }
 
 pub fn rebase_is_control_mode(cmd: &crate::model::domain::NormalizedCommand) -> bool {

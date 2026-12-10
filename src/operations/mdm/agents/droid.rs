@@ -39,7 +39,7 @@ fn jsonc_to_serde(val: jsonc_parser::JsonValue<'_>) -> Value {
         jsonc_parser::JsonValue::Object(obj) => {
             let map: serde_json::Map<String, Value> = obj
                 .into_iter()
-                .map(|(k, v)| (k, jsonc_to_serde(v)))
+                .map(|(k, v)| (k.into_owned(), jsonc_to_serde(v)))
                 .collect();
             Value::Object(map)
         }

@@ -19,10 +19,10 @@ use git_ai::model::working_log::AgentId;
 use git_ai::operations::commands::checkpoint_agent::bash_tool;
 use git_ai::operations::daemon::control_api::ControlRequest;
 use git_ai::operations::daemon::send_control_request_with_timeout;
-use std::fs;
+use std::fs::{self, FileTimes};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 // ---------------------------------------------------------------------------
 // Per-test isolated daemon
@@ -267,9 +267,9 @@ fn create_synthetic_repo(root: &Path, file_count: usize) {
     // mtimes ~30s newer — well outside the 2s MTIME_GRACE_WINDOW — so they
     // appear in snapshots without needing any sleep.
     let git_index = root.join(".git").join("index");
-    filetime::set_file_mtime(
+    fs::set_times(
         &git_index,
-        filetime::FileTime::from_unix_time(filetime::FileTime::now().unix_seconds() - 30, 0),
+        FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(30)),
     )
     .expect("failed to backdate .git/index");
 }
@@ -743,7 +743,7 @@ fn test_bash_tool_diff_performance() {
 
     // Touch all source files so their mtimes are newer than the backdated
     // .git/index watermark (set by create_synthetic_repo), making them visible to snapshot().
-    let now_ft = filetime::FileTime::now();
+    let now = FileTimes::new().set_modified(SystemTime::now());
     let mut dirs = vec![repo_root.clone()];
     while let Some(dir) = dirs.pop() {
         if dir.file_name().is_some_and(|n| n == ".git") {
@@ -754,7 +754,7 @@ fn test_bash_tool_diff_performance() {
             if p.is_dir() {
                 dirs.push(p);
             } else {
-                let _ = filetime::set_file_mtime(&p, now_ft);
+                let _ = fs::set_times(&p, now);
             }
         }
     }

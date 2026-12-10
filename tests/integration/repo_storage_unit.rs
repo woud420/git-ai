@@ -4,8 +4,8 @@ use git_ai::model::attribution_tracker::LineAttribution;
 use git_ai::model::working_log::{AgentId, CHECKPOINT_API_VERSION, Checkpoint, CheckpointKind};
 use git_ai::operations::git::repo_storage::{InitialAttributions, RepoStorage};
 use std::collections::HashMap;
-use std::fs;
-use std::time::SystemTime;
+use std::fs::{self, FileTimes};
+use std::time::{Duration, SystemTime};
 
 /// Helper: create a RepoStorage for a TestRepo.
 fn storage_for(repo: &TestRepo) -> RepoStorage {
@@ -130,13 +130,12 @@ fn test_persisted_working_log_reuses_an_existing_valid_blob_without_rewriting() 
     let content = "already durable";
     let sha = working_log.persist_file_version(content).unwrap();
     let blob_path = working_log.dir.join("blobs").join(&sha);
-    let original_mtime = filetime::FileTime::from_unix_time(1, 0);
-    filetime::set_file_mtime(&blob_path, original_mtime).unwrap();
+    let original_mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(1);
+    fs::set_times(&blob_path, FileTimes::new().set_modified(original_mtime)).unwrap();
 
     assert_eq!(working_log.persist_file_version(content).unwrap(), sha);
 
-    let observed_mtime =
-        filetime::FileTime::from_last_modification_time(&fs::metadata(&blob_path).unwrap());
+    let observed_mtime = fs::metadata(&blob_path).unwrap().modified().unwrap();
     assert_eq!(observed_mtime, original_mtime);
     assert_eq!(fs::read(blob_path).unwrap(), content.as_bytes());
 }

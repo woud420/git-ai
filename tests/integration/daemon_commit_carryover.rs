@@ -1,7 +1,7 @@
 use crate::repos::test_file::ExpectedLineExt;
 use crate::repos::test_repo::TestRepo;
 use git_ai::operations::daemon::DaemonConfig;
-use std::fs;
+use std::fs::{self, FileTimes};
 use std::time::{Duration, SystemTime};
 
 mod stale_checkpoint;
@@ -34,12 +34,10 @@ fn test_daemon_commit_uses_immutable_commit_content_not_next_worktree_edit() {
     .unwrap();
 
     fs::write(&file_path, "base\nnext-operation-line\n").unwrap();
-    let backdated_mtime = filetime::FileTime::from_system_time(
-        SystemTime::now()
-            .checked_sub(Duration::from_secs(60))
-            .unwrap(),
-    );
-    filetime::set_file_mtime(&file_path, backdated_mtime).unwrap();
+    let backdated_mtime = SystemTime::now()
+        .checked_sub(Duration::from_secs(60))
+        .unwrap();
+    fs::set_times(&file_path, FileTimes::new().set_modified(backdated_mtime)).unwrap();
 
     let committed_content = repo.git_og(&["show", "HEAD:race.txt"]).unwrap();
     assert_eq!(

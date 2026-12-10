@@ -61,7 +61,6 @@ git-ai = { path = ".", features = ["test-support"] }
 tempfile = "3.27"
 insta = "1.47"
 regex = "1.12"
-filetime = "0.2"
 serial_test = "4.0"
 rstest = "0.29"
 mockito = "1.6"

@@ -487,7 +487,7 @@ fn cmd_exec(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
 
-    let names: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+    let names: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
     println!("{}", names.join("\t"));
     let mut rows = stmt.query([]).map_err(|e| e.to_string())?;
     while let Some(row) = rows.next().map_err(|e| e.to_string())? {

@@ -118,11 +118,7 @@ fn open(path: &Path, write: bool, initialize: bool) -> Result<Connection, Observ
         OpenFlags::SQLITE_OPEN_READ_ONLY
     };
     let conn = sqlite::open_with_flags_and_memory_limits(path, flags).map_err(sql)?;
-    if write
-        && conn
-            .is_readonly(rusqlite::DatabaseName::Main)
-            .map_err(sql)?
-    {
+    if write && conn.is_readonly(rusqlite::MAIN_DB).map_err(sql)? {
         return Err(invalid());
     }
     conn.busy_timeout(Duration::from_millis(250)).map_err(sql)?;

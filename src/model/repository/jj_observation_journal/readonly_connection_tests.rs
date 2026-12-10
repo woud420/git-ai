@@ -7,12 +7,7 @@ fn jj_journal_readonly_connection_enforces_main_readonly_and_bounded_settings() 
     let path = directory.path().join("journal.sqlite");
     drop(JjObservationJournal::open_at_path(&path).unwrap());
     let journal = JjObservationJournal::open_read_only_at_path(&path).unwrap();
-    assert!(
-        journal
-            .conn
-            .is_readonly(rusqlite::DatabaseName::Main)
-            .unwrap()
-    );
+    assert!(journal.conn.is_readonly(rusqlite::MAIN_DB).unwrap());
     let cache: i64 = journal
         .conn
         .pragma_query_value(None, "cache_size", |row| row.get(0))

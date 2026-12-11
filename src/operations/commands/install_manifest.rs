@@ -10,7 +10,7 @@
 //! - `git-ai install-hooks` (git config keys + agent hooks, merged on top)
 
 use crate::error::GitAiError;
-use crate::operations::mdm::paths::home_dir;
+use crate::operations::mdm::paths::git_ai_home_dir;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -61,7 +61,7 @@ pub struct InstallManifest {
 
 impl InstallManifest {
     fn manifest_path() -> PathBuf {
-        home_dir().join(".git-ai").join("install-manifest.json")
+        git_ai_home_dir().join("install-manifest.json")
     }
 
     /// Load the manifest from disk, returning a default if absent or unreadable.

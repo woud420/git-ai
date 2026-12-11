@@ -81,9 +81,7 @@ impl CredentialStore {
 
     #[cfg(not(test))]
     fn default_production_path() -> PathBuf {
-        dirs::home_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join(".git-ai")
+        crate::operations::mdm::paths::git_ai_home_dir()
             .join("internal")
             .join("credentials")
     }

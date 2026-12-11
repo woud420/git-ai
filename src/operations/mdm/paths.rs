@@ -1,4 +1,5 @@
 use crate::error::GitAiError;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// Get the user's home directory
@@ -37,6 +38,20 @@ pub fn home_dir() -> PathBuf {
         }
 
         dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
+    }
+}
+
+/// git-ai's home directory: `GIT_AI_HOME` when set to an absolute path,
+/// otherwise `~/.git-ai`. Config, data and the install manifest live here; the
+/// daemon's sockets stay under `~/.git-ai` (see `DaemonConfig::from_default_paths`).
+pub fn git_ai_home_dir() -> PathBuf {
+    git_ai_home_dir_for(std::env::var_os("GIT_AI_HOME"), &home_dir())
+}
+
+fn git_ai_home_dir_for(env_value: Option<OsString>, home: &Path) -> PathBuf {
+    match env_value.map(PathBuf::from) {
+        Some(dir) if dir.is_absolute() => dir,
+        _ => home.join(".git-ai"),
     }
 }
 
@@ -249,6 +264,20 @@ mod tests {
             std::env::remove_var("CLAUDE_CONFIG_DIR");
         }
         assert_eq!(dir, home_dir().join(".claude"));
+    }
+
+    #[test]
+    fn test_git_ai_home_dir_uses_only_an_absolute_env_value() {
+        let home = Path::new("user-home");
+        let default = home.join(".git-ai");
+        assert_eq!(git_ai_home_dir_for(None, home), default);
+        assert_eq!(git_ai_home_dir_for(Some("".into()), home), default);
+        assert_eq!(git_ai_home_dir_for(Some("relative".into()), home), default);
+        let custom = std::env::temp_dir().join("custom-git-ai-home");
+        assert_eq!(
+            git_ai_home_dir_for(Some(custom.clone().into()), home),
+            custom
+        );
     }
 
     #[test]

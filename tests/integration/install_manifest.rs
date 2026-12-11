@@ -237,6 +237,46 @@ fn uninstall_removes_fenced_rc_block_from_manifest() {
     );
 }
 
+/// With `GIT_AI_HOME`, the manifest lives in the custom home and may record a
+/// regular-file binary installed elsewhere (`GIT_AI_INSTALL_DIR`). Uninstall
+/// removes that binary, and `--purge` removes the custom home, not `~/.git-ai`.
+#[test]
+fn uninstall_purge_follows_git_ai_home_and_manifest_binary_path() {
+    let repo = TestRepo::new_dedicated_daemon();
+    let home = repo.test_home_path().clone();
+    let git_ai_home = home.join("custom-git-ai-home");
+    let binary = home.join(".local").join("bin").join("git-ai");
+    fs::create_dir_all(binary.parent().unwrap()).unwrap();
+    fs::write(&binary, "fake").unwrap();
+    fs::create_dir_all(&git_ai_home).unwrap();
+    fs::write(
+        git_ai_home.join("install-manifest.json"),
+        format!(
+            r#"{{"version":1,"binary_path":"{}"}}"#,
+            binary.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+    let git_ai_home_env = git_ai_home.to_string_lossy().into_owned();
+
+    let output = repo
+        .git_ai_with_env(
+            &["uninstall", "--yes", "--purge"],
+            &[("GIT_AI_HOME", &git_ai_home_env)],
+        )
+        .expect("uninstall should succeed");
+
+    assert!(!binary.exists(), "binary should be removed:\n{output}");
+    assert!(
+        !git_ai_home.exists(),
+        "GIT_AI_HOME should be purged:\n{output}"
+    );
+    assert!(
+        home.join(".git-ai").join("config.json").exists(),
+        "~/.git-ai is not git-ai's home here and must be kept:\n{output}"
+    );
+}
+
 /// Legacy path: no manifest, bare installer lines in .zshrc.
 /// Uninstall should strip them with best-effort even without a manifest.
 #[test]

@@ -89,6 +89,7 @@ pub(super) fn ensure_isolated_process_home() {
         // HOME or PATH. The OnceLock ensures no concurrent env var writes.
         unsafe {
             std::env::set_var("HOME", &home);
+            std::env::remove_var("GIT_AI_HOME");
             std::env::set_var("GIT_AI_TEST_DB_PATH", &process_test_db);
             #[cfg(windows)]
             {

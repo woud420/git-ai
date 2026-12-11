@@ -505,10 +505,7 @@ fn run_install_script(script_content: &str, tag: &str, silent: bool) -> Result<(
         // binary and shims are in use and need to be replaced. The installer will wait
         // for the files to be released before proceeding.
         let pid = std::process::id();
-        let log_dir = dirs::home_dir()
-            .ok_or_else(|| "Could not determine home directory".to_string())?
-            .join(".git-ai")
-            .join("upgrade-logs");
+        let log_dir = crate::operations::mdm::paths::git_ai_home_dir().join("upgrade-logs");
 
         // Ensure the log directory exists
         fs::create_dir_all(&log_dir)

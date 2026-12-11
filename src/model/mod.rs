@@ -31,6 +31,7 @@ pub mod move_detection;
 pub mod repository;
 pub mod session_recovery_candidate;
 pub mod stat_snapshot;
+pub mod stream_error;
 pub mod stream_types;
 pub mod stream_watermark;
 pub mod telemetry;

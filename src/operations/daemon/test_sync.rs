@@ -1,7 +1,6 @@
-use crate::operations::git::alias_parser::parse_alias_tokens;
+use crate::operations::git::alias_parser::resolve_alias_invocation_with;
 use crate::operations::git::cli_parser::{ParsedGitInvocation, parse_git_cli_args};
 use crate::operations::git::repository::config_get_str_for_path_no_git_exec;
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 pub const TEST_SYNC_SESSION_CONFIG_KEY: &str = "git-ai.testSyncSession";
@@ -51,7 +50,12 @@ pub fn tracked_parsed_git_invocation_for_test_sync(
     }
 
     let repo_lookup = resolve_repo_lookup_for_git_invocation(&parsed, cwd);
-    resolve_alias_invocation_no_git_exec(&parsed, &repo_lookup).unwrap_or(parsed)
+    resolve_alias_invocation_with(&parsed, |key| {
+        config_get_str_for_path_no_git_exec(&repo_lookup, key)
+            .ok()
+            .flatten()
+    })
+    .unwrap_or(parsed)
 }
 
 pub fn test_sync_session_from_invocation(invocation: &ParsedGitInvocation) -> Option<String> {
@@ -132,39 +136,6 @@ fn resolve_command_base_dir_from_cwd(global_args: &[String], cwd: &Path) -> Path
     }
 
     base
-}
-
-fn resolve_alias_invocation_no_git_exec(
-    parsed_args: &ParsedGitInvocation,
-    repo_lookup: &Path,
-) -> Option<ParsedGitInvocation> {
-    let mut current = parsed_args.clone();
-    let mut seen: HashSet<String> = HashSet::new();
-
-    loop {
-        let command = match current.command.as_deref() {
-            Some(command) => command,
-            None => return Some(current),
-        };
-
-        if !seen.insert(command.to_string()) {
-            return None;
-        }
-
-        let key = format!("alias.{}", command);
-        let alias_value = match config_get_str_for_path_no_git_exec(repo_lookup, &key) {
-            Ok(Some(value)) => value,
-            _ => return Some(current),
-        };
-
-        let alias_tokens = parse_alias_tokens(&alias_value)?;
-
-        let mut expanded_args = Vec::new();
-        expanded_args.extend(current.global_args.iter().cloned());
-        expanded_args.extend(alias_tokens);
-        expanded_args.extend(current.command_args.iter().cloned());
-        current = parse_git_cli_args(&expanded_args);
-    }
 }
 
 #[cfg(test)]

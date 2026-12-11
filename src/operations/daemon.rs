@@ -58,6 +58,7 @@ pub(crate) mod cherry_pick_helpers;
 pub(crate) mod client_helpers;
 pub(crate) mod commit_editor_wait;
 pub(crate) mod control_admission;
+pub(crate) mod control_connection;
 pub(crate) mod daemon_config;
 pub(crate) mod git_op_side_effects;
 pub(crate) mod health;
@@ -102,6 +103,8 @@ pub use checkpoint_transport::{
 };
 #[doc(hidden)]
 pub use client_helpers::*;
+#[doc(hidden)]
+pub use control_connection::*;
 #[doc(hidden)]
 pub use daemon_config::*;
 #[doc(hidden)]

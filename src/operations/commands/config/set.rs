@@ -1,5 +1,5 @@
 use super::parse::{
-    parse_author_config_object, parse_bool, parse_codex_hooks_format,
+    custom_attribute_name, parse_author_config_object, parse_bool, parse_codex_hooks_format,
     parse_custom_attributes_object, parse_git_ai_hooks_object, parse_hook_command_values,
     parse_key_path, parse_notes_backend_kind, parse_value, validate_feature_flags,
     validate_prompt_storage_value,
@@ -343,13 +343,7 @@ pub(super) fn set_config_value(key: &str, value: &str, add_mode: bool) -> Result
     }
 
     if resolved.root() == "custom_attributes" {
-        if key_path.len() != 2 {
-            return Err(
-                "custom_attributes requires an attribute name (e.g., custom_attributes.team)"
-                    .to_string(),
-            );
-        }
-        let attr_name = key_path[1].trim();
+        let attr_name = custom_attribute_name(&key_path)?;
         if attr_name.is_empty() {
             return Err("custom_attributes attribute name cannot be empty".to_string());
         }

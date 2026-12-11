@@ -1,4 +1,4 @@
-use super::parse::parse_key_path;
+use super::parse::{custom_attribute_name, parse_key_path};
 use super::pattern::{log_array_removals, repository_list_mut};
 use super::spec::resolve_key;
 use crate::config::NotesBackendConfig;
@@ -198,16 +198,7 @@ pub(super) fn unset_config_value(key: &str) -> Result<(), String> {
     }
 
     if resolved.root() == "custom_attributes" {
-        if key_path.len() != 2 {
-            return Err(
-                "custom_attributes requires an attribute name (e.g., custom_attributes.team)"
-                    .to_string(),
-            );
-        }
-        // Trim to match the nested `set` path, which stores the trimmed name;
-        // otherwise an attribute set as `custom_attributes. team` (stored as
-        // `team`) could not be removed by the same dotted key.
-        let attr_name = key_path[1].trim();
+        let attr_name = custom_attribute_name(&key_path)?;
         let mut attrs = file_config
             .custom_attributes
             .ok_or_else(|| format!("Config key not found: {}", key))?;

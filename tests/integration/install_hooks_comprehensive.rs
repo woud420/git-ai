@@ -1280,7 +1280,7 @@ fn trace2_test_repo() -> (TestRepo, PathBuf, String) {
     (repo, global, target)
 }
 
-fn git_config_file(file: &Path, args: &[&str]) -> Vec<String> {
+pub(crate) fn git_config_file(file: &Path, args: &[&str]) -> Vec<String> {
     let output = Command::new(real_git_executable())
         .arg("config")
         .arg("--file")

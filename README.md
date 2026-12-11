@@ -56,7 +56,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 The installer places `git-ai` on your user path and configures supported agent
-integrations. Open a new shell if needed, enter a repository, and opt it in:
+integrations. By default it installs to `~/.git-ai/bin`, links the binary from
+`~/.local/bin`, and adds a PATH block to your shell rc files unless `git-ai` is
+already on PATH. On macOS and Linux, environment variables change that layout:
+
+- `GIT_AI_INSTALL_DIR=/absolute/dir` installs the binary there as a regular
+  file, with no `~/.local/bin` link. `git-ai upgrade` keeps using that directory.
+- `GIT_AI_NO_MODIFY_PATH=1` leaves shell rc files alone.
+- `GIT_AI_HOME=/absolute/dir` moves git-ai's config and data out of `~/.git-ai`.
+  Set it for every process that runs `git-ai`, including editors and agents.
+  The daemon socket stays in `~/.git-ai/internal/daemon`, so the
+  `trace2.eventTarget` path does not change.
+
+The installer's `git-ai install-hooks` step writes only `trace2.eventTarget` and
+`trace2.eventNesting` to your global Git config, and only when Git does not
+already read the daemon's values. It follows `[include]` files, so you can keep
+both keys in a machine-local include.
+
+Open a new shell if needed, enter a repository, and opt it in:
 
 ```bash
 git-ai config --add allowed_repositories "$PWD"
@@ -99,7 +116,8 @@ For Homebrew or Chocolatey, also follow the [package removal instructions](packa
 The default command removes agent hooks, the global Trace2 configuration, the
 daemon, installed binaries and shims, and installer-added PATH entries while
 keeping configuration and local attribution databases. `--purge` also removes
-`~/.git-ai`. Neither mode removes repository-local `.git/ai` directories.
+`~/.git-ai` (or `GIT_AI_HOME`). Neither mode removes repository-local `.git/ai`
+directories.
 
 ## Where to start
 

@@ -12,7 +12,7 @@
 use crate::error::GitAiError;
 use crate::operations::mdm::paths::git_ai_home_dir;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Fence markers written around git-ai PATH lines in shell rc files.
 /// `uninstall` removes the block between these markers (inclusive).
@@ -84,6 +84,13 @@ impl InstallManifest {
         Ok(())
     }
 
+    /// The directory install.sh put the binary in.
+    pub fn install_dir(&self) -> Option<PathBuf> {
+        Path::new(self.binary_path.as_deref()?)
+            .parent()
+            .map(Path::to_path_buf)
+    }
+
     fn default_with_version() -> Self {
         Self {
             version: MANIFEST_VERSION,
@@ -134,6 +141,20 @@ impl InstallManifest {
         }
         mf.save()
     }
+}
+
+/// `GIT_AI_INSTALL_DIR` for the install.sh run of an upgrade, so the new binary
+/// replaces the one install.sh last wrote. `None` when the variable is already
+/// set (install.sh inherits it) or no install.sh run is recorded.
+#[cfg(not(windows))]
+pub fn upgrade_install_dir_env() -> Option<(&'static str, PathBuf)> {
+    const INSTALL_DIR_ENV: &str = "GIT_AI_INSTALL_DIR";
+    if std::env::var_os(INSTALL_DIR_ENV).is_some() {
+        return None;
+    }
+    InstallManifest::load()
+        .install_dir()
+        .map(|dir| (INSTALL_DIR_ENV, dir))
 }
 
 // ─── Fence block helpers ────────────────────────────────────────────────────
@@ -244,6 +265,17 @@ mod tests {
     use super::*;
 
     // ── manifest serialisation ──────────────────────────────────────────────
+
+    #[test]
+    fn install_dir_is_the_recorded_binary_directory() {
+        let mut m = InstallManifest::default();
+        assert_eq!(m.install_dir(), None, "no install.sh run recorded");
+        m.binary_path = Some("/home/user/.local/bin/git-ai".to_string());
+        assert_eq!(
+            m.install_dir(),
+            Some(PathBuf::from("/home/user/.local/bin"))
+        );
+    }
 
     #[test]
     fn manifest_roundtrips_through_json() {

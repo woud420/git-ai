@@ -618,6 +618,8 @@ fn run_install_script(script_content: &str, tag: &str, silent: bool) -> Result<(
 
         let mut cmd = Command::new("bash");
         cmd.arg(&script_path_str).env(GIT_AI_RELEASE_ENV, tag);
+        // Reinstall into the directory install.sh last used.
+        cmd.envs(crate::operations::commands::install_manifest::upgrade_install_dir_env());
 
         if silent {
             cmd.env(GIT_AI_DAEMON_UPGRADE_ENV, "1");

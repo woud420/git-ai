@@ -17,7 +17,8 @@ For explicit offline authorship exchange, see [companion notes bundles](notes-bu
 ## Daemon
 
 The daemon starts on demand (no launchd/systemd registration). Sockets, locks,
-and internal databases live under `~/.git-ai/internal/`. `git-ai daemon`
+and internal databases live under `~/.git-ai/internal/`; `GIT_AI_HOME` moves the
+databases but not the sockets (see [install layout](install-layout.md)). `git-ai daemon`
 subcommands and `git-ai status` cover inspection; `GIT_AI_DEBUG=1` enables
 debug logging, `GIT_AI_DEBUG_PERFORMANCE=1` timing output.
 

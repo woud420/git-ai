@@ -280,51 +280,21 @@ pub(super) fn parse_branch_command_spec(args: &[String]) -> BranchCommandSpec {
     }
 
     if rename {
-        return match positionals.as_slice() {
-            [new_name] => branch_ref_name(new_name, false)
-                .map(|new_reference| BranchCommandSpec::Rename {
-                    old_reference: None,
-                    new_reference,
-                })
-                .unwrap_or(BranchCommandSpec::None),
-            [old_name, new_name] => {
-                match (
-                    branch_ref_name(old_name, false),
-                    branch_ref_name(new_name, false),
-                ) {
-                    (Some(old_reference), Some(new_reference)) => BranchCommandSpec::Rename {
-                        old_reference: Some(old_reference),
-                        new_reference,
-                    },
-                    _ => BranchCommandSpec::None,
-                }
+        return rename_or_copy_spec(&positionals, |old_reference, new_reference| {
+            BranchCommandSpec::Rename {
+                old_reference,
+                new_reference,
             }
-            _ => BranchCommandSpec::None,
-        };
+        });
     }
 
     if copy {
-        return match positionals.as_slice() {
-            [new_name] => branch_ref_name(new_name, false)
-                .map(|new_reference| BranchCommandSpec::Copy {
-                    old_reference: None,
-                    new_reference,
-                })
-                .unwrap_or(BranchCommandSpec::None),
-            [old_name, new_name] => {
-                match (
-                    branch_ref_name(old_name, false),
-                    branch_ref_name(new_name, false),
-                ) {
-                    (Some(old_reference), Some(new_reference)) => BranchCommandSpec::Copy {
-                        old_reference: Some(old_reference),
-                        new_reference,
-                    },
-                    _ => BranchCommandSpec::None,
-                }
+        return rename_or_copy_spec(&positionals, |old_reference, new_reference| {
+            BranchCommandSpec::Copy {
+                old_reference,
+                new_reference,
             }
-            _ => BranchCommandSpec::None,
-        };
+        });
     }
 
     if config_only || list_only {
@@ -336,6 +306,26 @@ pub(super) fn parse_branch_command_spec(args: &[String]) -> BranchCommandSpec {
         .and_then(|name| branch_ref_name(name, false))
         .map(|reference| BranchCommandSpec::CreateOrReset { reference })
         .unwrap_or(BranchCommandSpec::None)
+}
+
+/// `git branch -m|-c [<old>] <new>`: one name renames or copies the current branch.
+fn rename_or_copy_spec(
+    positionals: &[String],
+    spec: fn(Option<String>, String) -> BranchCommandSpec,
+) -> BranchCommandSpec {
+    match positionals {
+        [new_name] => branch_ref_name(new_name, false)
+            .map(|new_reference| spec(None, new_reference))
+            .unwrap_or(BranchCommandSpec::None),
+        [old_name, new_name] => match (
+            branch_ref_name(old_name, false),
+            branch_ref_name(new_name, false),
+        ) {
+            (Some(old_reference), Some(new_reference)) => spec(Some(old_reference), new_reference),
+            _ => BranchCommandSpec::None,
+        },
+        _ => BranchCommandSpec::None,
+    }
 }
 
 pub(super) fn branch_command_args(args: &[String]) -> &[String] {
@@ -402,4 +392,40 @@ pub(super) fn parse_branch_lifecycle_message(
     let rest = message.strip_prefix(prefix)?;
     let (old_reference, new_reference) = rest.split_once(" to ")?;
     Some((old_reference.to_string(), new_reference.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(args: &[&str]) -> String {
+        let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+        format!("{:?}", parse_branch_command_spec(&args))
+    }
+
+    #[test]
+    fn rename_and_copy_take_an_optional_old_name() {
+        for (flag, kind) in [("-m", "Rename"), ("-C", "Copy")] {
+            assert_eq!(
+                spec(&["branch", flag, "new"]),
+                format!(r#"{kind} {{ old_reference: None, new_reference: "refs/heads/new" }}"#)
+            );
+            assert_eq!(
+                spec(&["branch", flag, "old", "new"]),
+                format!(
+                    r#"{kind} {{ old_reference: Some("refs/heads/old"), new_reference: "refs/heads/new" }}"#
+                )
+            );
+            assert_eq!(spec(&["branch", flag, "old", "refs/tags/new"]), "None");
+            assert_eq!(spec(&["branch", flag, "a", "b", "c"]), "None");
+        }
+    }
+
+    #[test]
+    fn rename_wins_over_copy() {
+        assert_eq!(
+            spec(&["branch", "-c", "-m", "new"]),
+            r#"Rename { old_reference: None, new_reference: "refs/heads/new" }"#
+        );
+    }
 }

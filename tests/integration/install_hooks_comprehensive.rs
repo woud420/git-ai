@@ -3,13 +3,14 @@
 //! This module tests the git-ai install-hooks and uninstall-hooks commands,
 //! which handle installation of git hooks for various IDEs and coding agents.
 
-use crate::repos::test_repo::{DaemonTestScope, TestRepo, get_binary_path};
+use crate::repos::test_repo::{DaemonTestScope, TestRepo, get_binary_path, real_git_executable};
 use git_ai::operations::commands::install_hooks::{
     InstallResult, InstallStatus, run, run_uninstall, to_hashmap,
 };
+use git_ai::operations::daemon::DaemonConfig;
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 // ==============================================================================
@@ -1263,5 +1264,107 @@ fn install_hooks_ignores_unrelated_extension_manifest_entries() {
     assert!(
         !stdout.contains("Cline: Pending updates"),
         "an unrelated extension id must not read as a Cline install:\n{stdout}"
+    );
+}
+
+// ==============================================================================
+// Trace2 Global Config Tests
+// ==============================================================================
+
+/// A test repo, its global git config path, and the daemon trace2 target
+/// that `install-hooks` writes for it.
+fn trace2_test_repo() -> (TestRepo, PathBuf, String) {
+    let repo = TestRepo::new_with_daemon_scope(DaemonTestScope::NoDaemon);
+    let global = repo.test_home_path().join(".gitconfig");
+    let target = DaemonConfig::trace2_event_target_for_path(&repo.daemon_trace_socket_path());
+    (repo, global, target)
+}
+
+fn git_config_file(file: &Path, args: &[&str]) -> Vec<String> {
+    let output = Command::new(real_git_executable())
+        .arg("config")
+        .arg("--file")
+        .arg(file)
+        .args(args)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Upgrades re-run `install-hooks`. A correct trace2 config that comes from
+/// an included file must not be written back into the global config.
+#[test]
+fn install_hooks_leaves_include_sourced_trace2_config_untouched() {
+    let (repo, global, target) = trace2_test_repo();
+    let local = repo.test_home_path().join("local.gitconfig");
+    git_config_file(&local, &["trace2.eventTarget", &target]);
+    git_config_file(&local, &["trace2.eventNesting", "0"]);
+    git_config_file(&global, &["include.path", &local.to_string_lossy()]);
+    let before = fs::read(&global).unwrap();
+
+    repo.git_ai_without_pre_sync_for_test(&["install-hooks"])
+        .expect("install-hooks should succeed");
+
+    assert_eq!(
+        String::from_utf8_lossy(&fs::read(&global).unwrap()),
+        String::from_utf8_lossy(&before),
+        "install-hooks rewrote a global config whose include already targets the daemon"
+    );
+}
+
+#[test]
+fn install_hooks_replaces_a_foreign_trace2_target_and_keeps_other_trace2_keys() {
+    let (repo, global, target) = trace2_test_repo();
+    let foreign = repo.test_home_path().join("other-trace.json");
+    let foreign = foreign.to_string_lossy();
+    git_config_file(&global, &["trace2.eventTarget", &foreign]);
+    git_config_file(&global, &["trace2.configParams", "core.*"]);
+
+    let output = repo
+        .git_ai_without_pre_sync_for_test(&["install-hooks"])
+        .expect("install-hooks should succeed");
+
+    assert!(
+        output.contains(&format!(
+            "replacing global git config trace2.eventTarget={foreign} with {target}"
+        )),
+        "install-hooks did not report the replaced target:\n{output}"
+    );
+    assert_eq!(
+        git_config_file(&global, &["--get-all", "trace2.eventTarget"]),
+        [target]
+    );
+    assert_eq!(
+        git_config_file(&global, &["--get-all", "trace2.eventNesting"]),
+        ["0"]
+    );
+    assert_eq!(
+        git_config_file(&global, &["--get-all", "trace2.configParams"]),
+        ["core.*"]
+    );
+}
+
+#[test]
+fn install_hooks_reports_a_trace2_target_that_a_later_include_overrides() {
+    let (repo, global, target) = trace2_test_repo();
+    let local = repo.test_home_path().join("local.gitconfig");
+    let foreign = repo.test_home_path().join("other-trace.json");
+    // git-ai's value lands in the existing [trace2] section, before the include.
+    git_config_file(&global, &["trace2.configParams", "core.*"]);
+    git_config_file(&global, &["include.path", &local.to_string_lossy()]);
+    git_config_file(&local, &["trace2.eventTarget", &foreign.to_string_lossy()]);
+
+    let output = repo
+        .git_ai_without_pre_sync_for_test(&["install-hooks"])
+        .expect("a trace2 config failure is non-fatal");
+
+    assert!(
+        output.contains(&format!(
+            "trace2.eventTarget is overridden by a file included from the global git config; set it to {target} there"
+        )),
+        "install-hooks did not report the overriding include:\n{output}"
     );
 }

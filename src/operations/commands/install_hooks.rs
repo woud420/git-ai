@@ -1,10 +1,12 @@
 mod cli;
 mod installer_environment;
+mod trace2_config;
 mod uninstall;
 
+use trace2_config::configure_daemon_trace2;
+pub(crate) use trace2_config::remove_global_git_config_section;
 use uninstall::uninstall_agent_hooks;
 
-use crate::config;
 use crate::error::GitAiError;
 use crate::operations::commands::install_manifest::{InstallManifest, TRACE2_GIT_CONFIG_KEYS};
 use crate::operations::daemon::DaemonConfig;
@@ -16,7 +18,7 @@ use crate::operations::mdm::skills_installer;
 use crate::operations::mdm::spinner::{Spinner, print_diff};
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use cli::{InstallAction, InstallOptions, parse_install_action};
@@ -26,7 +28,6 @@ pub(crate) use cli::{
 
 pub(crate) const TRACE2_EVENT_TARGET_KEY: &str = "trace2.eventTarget";
 pub(crate) const TRACE2_EVENT_NESTING_KEY: &str = "trace2.eventNesting";
-const TRACE2_EVENT_NESTING_VALUE: &str = "0";
 
 /// Installation status for a tool
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,93 +198,6 @@ fn find_running_pids(process_list: &str, process_names: &[&str]) -> Vec<(u32, St
     }
 
     results
-}
-
-fn set_global_git_config_value(git_cmd: &str, key: &str, value: &str) -> Result<(), GitAiError> {
-    let mut command = Command::new(git_cmd);
-    command
-        .args(["config", "--global", key, value])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    crate::clients::git_cli::apply_internal_git_env(&mut command);
-
-    let status = command.status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(install_config_error(format!(
-            "failed to set global git config key '{}'",
-            key
-        )))
-    }
-}
-
-fn ensure_global_git_config_dirs() -> Result<(), GitAiError> {
-    if let Ok(path) = std::env::var("GIT_CONFIG_GLOBAL") {
-        let config_path = PathBuf::from(path);
-        if let Some(parent) = config_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-    }
-
-    if let Ok(home) = std::env::var("HOME") {
-        fs::create_dir_all(home)?;
-    }
-
-    Ok(())
-}
-
-pub(crate) fn remove_global_git_config_section(
-    git_cmd: &str,
-    section: &str,
-) -> Result<(), GitAiError> {
-    let mut command = Command::new(git_cmd);
-    command
-        .args(["config", "--global", "--remove-section", section])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    crate::clients::git_cli::apply_internal_git_env(&mut command);
-
-    let status = command.status()?;
-    // Exit code 128 means the section doesn't exist, which is fine.
-    if status.success() || status.code() == Some(128) {
-        Ok(())
-    } else {
-        Err(install_config_error(format!(
-            "failed to remove global git config section '{}'",
-            section
-        )))
-    }
-}
-
-fn configure_daemon_trace2(dry_run: bool) -> Result<(), GitAiError> {
-    let runtime_config = config::Config::fresh();
-
-    ensure_global_git_config_dirs()?;
-
-    let daemon_config = DaemonConfig::from_env_or_default_paths()?;
-    let event_target = daemon_config.trace2_event_target();
-
-    if dry_run {
-        return Ok(());
-    }
-
-    // Fully reset any existing trace2 config the user may have set
-    // (e.g. trace2.normalTarget, trace2.perfTarget, trace2.configParams, etc.)
-    // before writing only the keys we need.
-    remove_global_git_config_section(runtime_config.git_cmd(), "trace2")?;
-
-    set_global_git_config_value(
-        runtime_config.git_cmd(),
-        TRACE2_EVENT_TARGET_KEY,
-        &event_target,
-    )?;
-    set_global_git_config_value(
-        runtime_config.git_cmd(),
-        TRACE2_EVENT_NESTING_KEY,
-        TRACE2_EVENT_NESTING_VALUE,
-    )?;
-    Ok(())
 }
 
 fn ensure_daemon(dry_run: bool) {

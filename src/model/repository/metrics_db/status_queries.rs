@@ -128,7 +128,9 @@ impl MetricsDatabase {
         event_ids: &[u16],
     ) -> Result<Vec<MetricHistoryRecord>, GitAiError> {
         let mut records = Vec::new();
-        self.visit_metric_history(since_ts, repo_filter, event_ids, |row| records.push(row))?;
+        self.visit_metric_history(since_ts, repo_filter, event_ids, None, |row| {
+            records.push(row)
+        })?;
         Ok(records)
     }
 
@@ -137,14 +139,18 @@ impl MetricsDatabase {
         since_ts: u32,
         repo_filter: Option<&str>,
         event_ids: &[u16],
+        external_session: Option<&str>,
         mut visit: impl FnMut(MetricHistoryRecord),
     ) -> Result<(), GitAiError> {
         use crate::metrics::types::MetricEvent;
 
-        let mut stmt = self
-            .conn
-            .prepare("SELECT event_json, event_ts, event_kind FROM metrics WHERE event_ts IS NULL OR event_ts >= ?1 ORDER BY id ASC")?;
-        let rows = stmt.query_map(params![since_ts as i64], |row| {
+        let mut stmt = self.conn.prepare(
+            "SELECT event_json, event_ts, event_kind FROM metrics
+             WHERE (event_ts IS NULL OR event_ts >= ?1)
+               AND (?2 IS NULL OR external_session_id IS NULL OR external_session_id = ?2)
+             ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map(params![since_ts as i64, external_session], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, Option<i64>>(1)?,
@@ -169,6 +175,14 @@ impl MetricsDatabase {
                 continue;
             }
 
+            if let Some(session) = external_session
+                && sparse_get_string(&event.attrs, attr_pos::EXTERNAL_SESSION_ID)
+                    .flatten()
+                    .as_deref()
+                    != Some(session)
+            {
+                continue;
+            }
             let repo_url = sparse_get_string(&event.attrs, attr_pos::REPO_URL).flatten();
             let repo_matches = match repo_filter {
                 None => true,

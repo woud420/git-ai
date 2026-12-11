@@ -52,6 +52,7 @@ pub fn handle_usage(args: &[String]) {
     let mut show_mcp = false;
     let mut tool = None;
     let mut skill = None;
+    let mut per_call = None;
     let mut period = DEFAULT_PERIOD.to_string();
 
     let mut i = 0;
@@ -60,16 +61,16 @@ pub fn handle_usage(args: &[String]) {
         match arg {
             "--json" => json = true,
             "--mcp" => show_mcp = true,
-            "--skill" | "--tool" => {
+            "--skill" | "--tool" | "--per-call" => {
                 i += 1;
                 let value = args
                     .get(i)
                     .filter(|s| !s.is_empty() && !s.starts_with("--"))
                     .unwrap_or_else(|| usage_error(&format!("Missing value for {arg}.")));
-                if arg == "--skill" {
-                    skill = Some(value.as_str());
-                } else {
-                    tool = Some(value.as_str());
+                match arg {
+                    "--skill" => skill = Some(value.as_str()),
+                    "--tool" => tool = Some(value.as_str()),
+                    _ => per_call = Some(value.as_str()),
                 }
             }
             "--help" | "-h" => {
@@ -95,22 +96,19 @@ pub fn handle_usage(args: &[String]) {
         i += 1;
     }
 
-    let (days, period_label, granularity) = match resolve_period(&period) {
-        Ok(resolved) => resolved,
-        Err(e) => {
-            eprintln!("{}", e);
-            eprintln!("Run 'git-ai usage --help' for usage.");
-            std::process::exit(1);
-        }
-    };
+    let (days, period_label, granularity) =
+        resolve_period(&period).unwrap_or_else(|e| usage_error(&e));
     let since_ts = days_ago(days);
 
     if show_mcp {
-        if let Err(error) = mcp::print_report(since_ts, period_label, json, skill, tool) {
+        if let Err(error) = mcp::print_report(since_ts, period_label, json, skill, tool, per_call) {
             eprintln!("error: {error}");
             std::process::exit(1);
         }
         return;
+    }
+    if per_call.is_some() {
+        usage_error("--per-call requires --mcp.");
     }
     if skill.is_some() || tool.is_some() {
         usage_error("--skill and --tool require --mcp.");

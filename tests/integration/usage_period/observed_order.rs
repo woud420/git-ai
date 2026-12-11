@@ -174,6 +174,7 @@ fn usage_mcp_per_call_distinguishes_repeated_lookups_and_their_skill_reads() {
         )
         .unwrap();
     let report: Value = serde_json::from_str(&extract_json_object(&output)).unwrap();
+    assert!(report.get("session_id").is_none());
     let calls = report["calls"].as_array().unwrap();
     assert_eq!(calls.len(), 2);
     assert_eq!(calls[0]["call_id"], "m1");

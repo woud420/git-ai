@@ -8,7 +8,6 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Serialize)]
 pub(crate) struct Report {
     pub period_label: String,
-    pub session_id: String,
     pub calls: Vec<CallDetail>,
 }
 
@@ -145,7 +144,6 @@ pub(crate) fn report(
     });
     Ok(Report {
         period_label,
-        session_id: session_id.into(),
         calls,
     })
 }

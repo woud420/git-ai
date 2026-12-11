@@ -62,10 +62,7 @@ pub(super) fn print_report(
 }
 
 fn print_calls(report: per_call::Report) {
-    println!(
-        "MCP calls for {:?} ({})",
-        report.session_id, report.period_label
-    );
+    println!("MCP calls ({})", report.period_label);
     if report.calls.is_empty() {
         println!("No matching MCP calls recorded.");
     }

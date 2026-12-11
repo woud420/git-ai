@@ -19,6 +19,19 @@ pub(super) fn parse_key_path(key: &str) -> Vec<String> {
     key.split('.').map(|s| s.to_string()).collect()
 }
 
+/// The `<name>` of a `custom_attributes.<name>` key path. It is trimmed because
+/// `set` stores the trimmed name: an attribute set as `custom_attributes. team`
+/// is stored as `team`, and `get` and `unset` must find it by the same key.
+pub(super) fn custom_attribute_name(key_path: &[String]) -> Result<&str, String> {
+    match key_path {
+        [_, name] => Ok(name.trim()),
+        _ => Err(
+            "custom_attributes requires an attribute name (e.g., custom_attributes.team)"
+                .to_string(),
+        ),
+    }
+}
+
 pub(super) fn parse_git_ai_hooks_object(
     value: &str,
 ) -> Result<HashMap<String, Vec<String>>, String> {

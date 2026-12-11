@@ -6,12 +6,12 @@
 //! 2. Revert the global git trace2 config if it points at the git-ai daemon.
 //! 3. Shut the daemon down and remove its sockets/locks.
 //! 4. Remove installed binaries and shims (`~/.git-ai/bin`,
-//!    `~/.local/bin/git-ai`).
+//!    `~/.local/bin/git-ai`, or the manifest's binary in a custom directory).
 //! 5. Remove installer-added PATH blocks from shell rc files (fence blocks
 //!    written by install.sh ≥ 1.7; legacy bare lines are stripped with a
 //!    warning when no fence is found).
-//! 6. With `--purge`, remove the whole `~/.git-ai` data directory (config,
-//!    local databases, logs).
+//! 6. With `--purge`, remove the whole `~/.git-ai` (or `GIT_AI_HOME`) data
+//!    directory (config, local databases, logs).
 //!
 //! When `~/.git-ai/install-manifest.json` exists (written by install.sh /
 //! install-hooks ≥ 1.7) the manifest drives steps 4–5; otherwise known
@@ -24,7 +24,7 @@ use crate::operations::commands::install_hooks::{
 };
 use crate::operations::commands::install_manifest::{InstallManifest, remove_fence_block};
 use crate::operations::daemon::daemon_config::WINDOWS_PIPE_PREFIX;
-use crate::operations::mdm::paths::home_dir;
+use crate::operations::mdm::paths::{git_ai_home_dir, home_dir};
 use std::io::IsTerminal;
 use std::path::Path;
 
@@ -94,18 +94,21 @@ pub fn run_uninstall_all(args: &[String]) -> Result<(), GitAiError> {
 
     // 6. Data.
     if purge {
-        let data_dir = home_dir().join(".git-ai");
+        let data_dir = git_ai_home_dir();
         if data_dir.exists() {
             match std::fs::remove_dir_all(&data_dir) {
-                Ok(()) => report.push("~/.git-ai (config + data): removed".to_string()),
-                Err(e) => report.push(format!("~/.git-ai: FAILED ({})", e)),
+                Ok(()) => report.push(format!(
+                    "{} (config + data): removed",
+                    display_home(&data_dir)
+                )),
+                Err(e) => report.push(format!("{}: FAILED ({})", display_home(&data_dir), e)),
             }
         }
     } else {
-        report.push(
-            "~/.git-ai (config + local databases): kept — remove with `git-ai uninstall --purge`"
-                .to_string(),
-        );
+        report.push(format!(
+            "{} (config + local databases): kept — remove with `git-ai uninstall --purge`",
+            display_home(&git_ai_home_dir())
+        ));
     }
 
     println!("\ngit-ai uninstall summary:");
@@ -213,6 +216,7 @@ fn shutdown_daemon_best_effort() -> String {
 fn remove_binaries(manifest: &InstallManifest) -> Vec<String> {
     let mut report = Vec::new();
     let home = home_dir();
+    let bin_dir = git_ai_home_dir().join("bin");
 
     // ~/.local/bin/git-ai symlink (only when it points into ~/.git-ai).
     // Check manifest symlinks first, then fall back to the well-known path.
@@ -236,7 +240,7 @@ fn remove_binaries(manifest: &InstallManifest) -> Vec<String> {
     };
     for link in &check_symlinks {
         if let Ok(target) = std::fs::read_link(link)
-            && target.to_string_lossy().contains(".git-ai")
+            && (target.starts_with(&bin_dir) || target.to_string_lossy().contains(".git-ai"))
         {
             match std::fs::remove_file(link) {
                 Ok(()) => report.push(format!("{}: symlink removed", link.display())),
@@ -245,10 +249,23 @@ fn remove_binaries(manifest: &InstallManifest) -> Vec<String> {
         }
     }
 
+    // A binary install.sh wrote to GIT_AI_INSTALL_DIR. Same hardening as the
+    // symlinks: only a `git-ai` file inside $HOME.
+    if let Some(binary) = manifest.binary_path.as_deref().map(Path::new)
+        && !binary.starts_with(&bin_dir)
+        && binary.starts_with(&home)
+        && binary.file_name() == Some(std::ffi::OsStr::new("git-ai"))
+        && binary.is_file()
+    {
+        match std::fs::remove_file(binary) {
+            Ok(()) => report.push(format!("{}: removed", display_home(binary))),
+            Err(e) => report.push(format!("{}: FAILED ({})", display_home(binary), e)),
+        }
+    }
+
     // ~/.git-ai/bin — the installed binary and git shim. On Unix the currently
     // running binary can be unlinked; on Windows deletion of a running exe
     // fails, so leave instructions instead.
-    let bin_dir = home.join(".git-ai").join("bin");
     if bin_dir.exists() {
         #[cfg(windows)]
         {
@@ -259,8 +276,11 @@ fn remove_binaries(manifest: &InstallManifest) -> Vec<String> {
         }
         #[cfg(not(windows))]
         match std::fs::remove_dir_all(&bin_dir) {
-            Ok(()) => report.push("~/.git-ai/bin (binary + git shim): removed".to_string()),
-            Err(e) => report.push(format!("~/.git-ai/bin: FAILED ({})", e)),
+            Ok(()) => report.push(format!(
+                "{} (binary + git shim): removed",
+                display_home(&bin_dir)
+            )),
+            Err(e) => report.push(format!("{}: FAILED ({})", display_home(&bin_dir), e)),
         }
     }
     report

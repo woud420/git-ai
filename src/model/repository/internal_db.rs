@@ -3,7 +3,6 @@
 
 use crate::error::GitAiError;
 use crate::model::repository::error::PersistenceError;
-use dirs;
 use rusqlite::Connection;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -160,8 +159,9 @@ impl InternalDatabase {
             return Ok(PathBuf::from(test_path));
         }
 
-        let home = dirs::home_dir().ok_or_else(PersistenceError::home_dir_not_found)?;
-        Ok(home.join(".git-ai").join("internal").join("db"))
+        let internal_dir =
+            crate::config::internal_dir_path().ok_or_else(PersistenceError::home_dir_not_found)?;
+        Ok(internal_dir.join("db"))
     }
 
     /// Initialize schema and handle migrations

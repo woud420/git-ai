@@ -189,6 +189,9 @@ impl DaemonConfig {
         Self::from_internal_dir(internal_dir)
     }
 
+    /// Daemon state follows `GIT_AI_HOME`, but the lock and sockets stay under
+    /// `~/.git-ai`: `trace2.eventTarget` in the user's Git config names the
+    /// socket, and processes started without `GIT_AI_HOME` must still reach it.
     pub fn from_default_paths() -> Result<Self, GitAiError> {
         let internal_dir = config::internal_dir_path().ok_or_else(|| PersistenceError::Io {
             operation: "locate daemon state directory",
@@ -196,7 +199,10 @@ impl DaemonConfig {
             kind: std::io::ErrorKind::NotFound,
             message: "Unable to determine ~/.git-ai/internal path".to_string(),
         })?;
-        Ok(Self::from_internal_dir(internal_dir))
+        Ok(Self {
+            internal_dir,
+            ..Self::from_home(&crate::operations::mdm::paths::home_dir())
+        })
     }
 
     pub fn from_env_or_default_paths() -> Result<Self, GitAiError> {

@@ -94,6 +94,8 @@ pub(super) fn database_path_from_test_overrides(
     metrics_db_path.or_else(|| daemon_home.map(default_database_path))
 }
 
+/// Metrics database for an isolated test daemon home.
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn default_database_path(home: PathBuf) -> PathBuf {
     home.join(".git-ai").join("internal").join("metrics-db")
 }
@@ -178,8 +180,9 @@ impl MetricsDatabase {
             return Ok(test_path);
         }
 
-        let home = dirs::home_dir().ok_or_else(PersistenceError::home_dir_not_found)?;
-        Ok(default_database_path(home))
+        let internal_dir =
+            crate::config::internal_dir_path().ok_or_else(PersistenceError::home_dir_not_found)?;
+        Ok(internal_dir.join("metrics-db"))
     }
 
     /// Initialize schema and handle migrations

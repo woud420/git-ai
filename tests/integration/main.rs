@@ -90,6 +90,7 @@ mod ignore_unit;
 mod initial_attributions;
 mod install_hooks_comprehensive;
 mod install_manifest;
+mod install_script;
 mod internal_git_locale;
 mod internal_machine_commands;
 mod internal_spawn_safety;

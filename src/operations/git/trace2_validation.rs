@@ -64,10 +64,10 @@ pub fn check_trace2_global_config(target: &GitDiagnosticTarget) -> DiagnosticChe
         }
     };
 
-    let target_matches = event_targets.iter().any(|value| value == &expected_target);
-    let nesting_matches = event_nesting
-        .iter()
-        .any(|value| value == TRACE2_EVENT_NESTING_VALUE);
+    // Git uses the last value, which may come from an included file.
+    let target_matches = event_targets.last() == Some(&expected_target);
+    let nesting_matches =
+        event_nesting.last().map(String::as_str) == Some(TRACE2_EVENT_NESTING_VALUE);
 
     if target_matches && nesting_matches {
         return DiagnosticCheckResult::passed(
@@ -98,8 +98,7 @@ pub fn check_trace2_global_config(target: &GitDiagnosticTarget) -> DiagnosticChe
 pub fn run_trace2_file_self_check(target: &GitDiagnosticTarget) -> DiagnosticCheckResult {
     let mut commands = Vec::new();
     let deadline = Instant::now() + DEBUG_CHECK_TIMEOUT;
-    let trace_dir = crate::operations::mdm::paths::home_dir()
-        .join(".git-ai")
+    let trace_dir = crate::operations::mdm::paths::git_ai_home_dir()
         .join("internal")
         .join("daemon");
     let trace_path = trace_dir.join(format!(
@@ -364,7 +363,7 @@ fn read_global_git_config_values(
     global_config_values(
         commands,
         git_program,
-        &["config", "--global", "--get-all", key],
+        &["config", "--global", "--includes", "--get-all", key],
         &format!("read global {}", key),
     )
 }
@@ -504,6 +503,56 @@ mod tests {
         let err = read(&mut commands, "x.y").unwrap_err();
         assert!(err.starts_with("failed to read x: status="), "{err}");
         assert_eq!(commands.len(), 3, "every lookup is recorded");
+    }
+
+    /// The check reads the global config the way Git's trace2 setup does:
+    /// includes are followed and the last value wins.
+    #[cfg(unix)]
+    #[test]
+    fn test_check_trace2_global_config_follows_includes_and_uses_the_last_value() {
+        use crate::operations::daemon::self_check::DiagnosticStatus;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let global = dir.path().join("global");
+        let local = dir.path().join("local");
+        let git = dir.path().join("git");
+        fs::write(
+            &git,
+            format!(
+                "#!/bin/sh\nGIT_CONFIG_GLOBAL='{}' GIT_TRACE2_EVENT=0 exec git \"$@\"\n",
+                global.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+        let target = GitDiagnosticTarget::new("test", git.to_string_lossy());
+        let expected = crate::operations::daemon::DaemonConfig::from_env_or_default_paths()
+            .unwrap()
+            .trace2_event_target();
+        let include = format!("[include]\n\tpath = {}\n", local.display());
+        fs::write(
+            &local,
+            format!("[trace2]\n\teventTarget = {expected}\n\teventNesting = 0\n"),
+        )
+        .unwrap();
+
+        fs::write(&global, &include).unwrap();
+        assert_eq!(
+            check_trace2_global_config(&target).status,
+            DiagnosticStatus::Passed
+        );
+
+        let elsewhere = dir.path().join("elsewhere.json");
+        let overridden = format!(
+            "{include}[trace2]\n\teventTarget = {}\n",
+            elsewhere.display()
+        );
+        fs::write(&global, overridden).unwrap();
+        assert_eq!(
+            check_trace2_global_config(&target).status,
+            DiagnosticStatus::Failed
+        );
     }
 
     #[test]

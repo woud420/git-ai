@@ -56,7 +56,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 The installer places `git-ai` on your user path and configures supported agent
-integrations. Open a new shell if needed, enter a repository, and opt it in:
+integrations ([layout options](docs/operations/install-layout.md)). Open a new shell if needed, enter a repository, and opt it in:
 
 ```bash
 git-ai config --add allowed_repositories "$PWD"

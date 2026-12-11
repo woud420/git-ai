@@ -241,11 +241,9 @@ impl BashHistoryDatabase {
         if let Ok(test_path) = std::env::var("GIT_AI_TEST_BASH_CHECKPOINT_DB_PATH") {
             return Ok(PathBuf::from(test_path));
         }
-        let home = dirs::home_dir().ok_or_else(PersistenceError::home_dir_not_found)?;
-        Ok(home
-            .join(".git-ai")
-            .join("internal")
-            .join("bash-checkpoints-db"))
+        let internal_dir =
+            crate::config::internal_dir_path().ok_or_else(PersistenceError::home_dir_not_found)?;
+        Ok(internal_dir.join("bash-checkpoints-db"))
     }
 
     fn initialize_schema(&mut self) -> Result<(), GitAiError> {

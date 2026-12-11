@@ -1,7 +1,7 @@
 use crate::config;
 use crate::operations::commands::git_hook_handlers::ENV_SKIP_MANAGED_HOOKS;
 #[cfg(feature = "test-support")]
-use crate::operations::git::alias_parser::parse_alias_tokens;
+use crate::operations::git::alias_parser::resolve_alias_invocation_with;
 use crate::operations::git::cli_parser::{ParsedGitInvocation, parse_git_cli_args};
 use crate::operations::git::find_repository;
 #[cfg(feature = "test-support")]
@@ -94,36 +94,9 @@ pub fn resolve_alias_invocation(
     parsed_args: &ParsedGitInvocation,
     repository: &Repository,
 ) -> Option<ParsedGitInvocation> {
-    use std::collections::HashSet;
-
-    let mut current = parsed_args.clone();
-    let mut seen: HashSet<String> = HashSet::new();
-
-    loop {
-        let command = match current.command.as_deref() {
-            Some(command) => command,
-            None => return Some(current),
-        };
-
-        if !seen.insert(command.to_string()) {
-            return None;
-        }
-
-        let key = format!("alias.{}", command);
-        let alias_value = match repository.config_get_str(&key) {
-            Ok(Some(value)) => value,
-            _ => return Some(current),
-        };
-
-        let alias_tokens = parse_alias_tokens(&alias_value)?;
-
-        let mut expanded_args = Vec::new();
-        expanded_args.extend(current.global_args.iter().cloned());
-        expanded_args.extend(alias_tokens);
-        expanded_args.extend(current.command_args.iter().cloned());
-
-        current = parse_git_cli_args(&expanded_args);
-    }
+    resolve_alias_invocation_with(parsed_args, |key| {
+        repository.config_get_str(key).ok().flatten()
+    })
 }
 
 /// In async (wrapper-to-daemon) mode, after a successful `git commit`, poll for

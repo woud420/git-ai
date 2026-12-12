@@ -13,7 +13,7 @@ shlex = "1.3"
 serde_yaml_ng = "0.10"
 serde_json_canonicalizer = "0.3"
 ciborium = "0.2"
-capnp = { version = "=0.27.2", features = ["unaligned"] }
+capnp = { version = "=0.28.4", features = ["unaligned"] }
 sha2 = "0.11"
 blake2 = "0.11.0"
 imara-diff = "0.2"

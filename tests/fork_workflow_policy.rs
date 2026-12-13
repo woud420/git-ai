@@ -1083,7 +1083,7 @@ fn design_and_execution_records_have_one_lifecycle_status() {
         ("docs/decisions/2026-09-04-reject-lite-mode.md", "accepted"),
         (
             "docs/decisions/2026-09-04-durable-token-usage-design.md",
-            "proposed",
+            "accepted",
         ),
         ("specs/runaway-memory-plan.md", "accepted"),
     ] {

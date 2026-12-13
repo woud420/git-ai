@@ -55,6 +55,13 @@ fn git_ai_home_dir_for(env_value: Option<OsString>, home: &Path) -> PathBuf {
     }
 }
 
+/// Whether git-ai's home is `~/.git-ai`, which belongs to git-ai alone. A
+/// custom `GIT_AI_HOME` can be a directory that other programs use too, such
+/// as `~/.local`, so code that deletes there must take only what git-ai created.
+pub fn owns_git_ai_home() -> bool {
+    git_ai_home_dir() == home_dir().join(".git-ai")
+}
+
 /// Claude config directory, respecting the CLAUDE_CONFIG_DIR env var.
 /// Falls back to ~/.claude when unset.
 pub fn claude_config_dir() -> PathBuf {

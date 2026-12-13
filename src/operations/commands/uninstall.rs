@@ -13,6 +13,9 @@
 //! 6. With `--purge`, remove the whole `~/.git-ai` (or `GIT_AI_HOME`) data
 //!    directory (config, local databases, logs).
 //!
+//! A custom `GIT_AI_HOME` may be shared with other programs, so steps 4 and 6
+//! never delete files there that git-ai did not create.
+//!
 //! When `~/.git-ai/install-manifest.json` exists (written by install.sh /
 //! install-hooks ≥ 1.7) the manifest drives steps 4–5; otherwise known
 //! locations are used as a fallback for legacy installs.
@@ -24,9 +27,19 @@ use crate::operations::commands::install_hooks::{
 };
 use crate::operations::commands::install_manifest::{InstallManifest, remove_fence_block};
 use crate::operations::daemon::daemon_config::WINDOWS_PIPE_PREFIX;
-use crate::operations::mdm::paths::{git_ai_home_dir, home_dir};
+use crate::operations::mdm::paths::{git_ai_home_dir, home_dir, owns_git_ai_home};
 use std::io::IsTerminal;
 use std::path::Path;
+
+/// What git-ai keeps directly under its home, apart from `bin` and `skills`,
+/// which are removed before the purge unless they hold someone else's files.
+const HOME_DATA_ENTRIES: &[&str] = &[
+    "config.json",
+    "install-manifest.json",
+    "internal",
+    "tmp",
+    "upgrade-logs",
+];
 
 pub fn run_uninstall_all(args: &[String]) -> Result<(), GitAiError> {
     let mut purge = false;
@@ -94,16 +107,7 @@ pub fn run_uninstall_all(args: &[String]) -> Result<(), GitAiError> {
 
     // 6. Data.
     if purge {
-        let data_dir = git_ai_home_dir();
-        if data_dir.exists() {
-            match std::fs::remove_dir_all(&data_dir) {
-                Ok(()) => report.push(format!(
-                    "{} (config + data): removed",
-                    display_home(&data_dir)
-                )),
-                Err(e) => report.push(format!("{}: FAILED ({})", display_home(&data_dir), e)),
-            }
-        }
+        report.extend(purge_home(&git_ai_home_dir()));
     } else {
         report.push(format!(
             "{} (config + local databases): kept — remove with `git-ai uninstall --purge`",
@@ -129,7 +133,8 @@ fn confirm(purge: bool) -> bool {
     }
     if purge {
         println!(
-            "This removes all git-ai integrations AND deletes ~/.git-ai (config, local attribution databases)."
+            "This removes all git-ai integrations AND deletes {} (config, local attribution databases).",
+            display_home(&git_ai_home_dir())
         );
     } else {
         println!("This removes all git-ai integrations (hooks, git config, daemon, binaries).");
@@ -263,27 +268,70 @@ fn remove_binaries(manifest: &InstallManifest) -> Vec<String> {
         }
     }
 
-    // ~/.git-ai/bin — the installed binary and git shim. On Unix the currently
-    // running binary can be unlinked; on Windows deletion of a running exe
-    // fails, so leave instructions instead.
-    if bin_dir.exists() {
+    // ~/.git-ai/bin — the installed binary and git shim; in a custom home, only
+    // the binary. On Unix the currently running binary can be unlinked; on
+    // Windows deletion of a running exe fails, so leave instructions instead.
+    let installed = if owns_git_ai_home() {
+        bin_dir
+    } else {
+        bin_dir.join(format!("git-ai{}", std::env::consts::EXE_SUFFIX))
+    };
+    if installed.exists() {
         #[cfg(windows)]
         {
             report.push(format!(
                 "{}: remove manually after this process exits (Windows cannot delete a running executable)",
-                bin_dir.display()
+                installed.display()
             ));
         }
         #[cfg(not(windows))]
-        match std::fs::remove_dir_all(&bin_dir) {
-            Ok(()) => report.push(format!(
-                "{} (binary + git shim): removed",
-                display_home(&bin_dir)
-            )),
-            Err(e) => report.push(format!("{}: FAILED ({})", display_home(&bin_dir), e)),
+        match remove_installed(&installed) {
+            Ok(()) => report.push(format!("{}: removed", display_home(&installed))),
+            Err(e) => report.push(format!("{}: FAILED ({})", display_home(&installed), e)),
         }
     }
     report
+}
+
+/// Remove git-ai's `bin` directory, or a single binary together with its
+/// directory if that leaves it empty.
+#[cfg(not(windows))]
+fn remove_installed(path: &Path) -> std::io::Result<()> {
+    if path.is_dir() {
+        return std::fs::remove_dir_all(path);
+    }
+    std::fs::remove_file(path)?;
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::remove_dir(dir);
+    }
+    Ok(())
+}
+
+/// Delete git-ai's home. A custom home that also holds other files is kept, and
+/// the report says what to delete by hand.
+fn purge_home(dir: &Path) -> Option<String> {
+    if !dir.exists() {
+        return None;
+    }
+    let name = display_home(dir);
+    if !owns_git_ai_home() && !holds_only_git_ai_data(dir) {
+        return Some(format!(
+            "{name}: kept — it also holds files git-ai did not create. To delete git-ai's data, remove these from it: {}",
+            HOME_DATA_ENTRIES.join(", ")
+        ));
+    }
+    Some(match std::fs::remove_dir_all(dir) {
+        Ok(()) => format!("{name} (config + data): removed"),
+        Err(e) => format!("{name}: FAILED ({e})"),
+    })
+}
+
+fn holds_only_git_ai_data(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|mut entries| {
+        entries.all(|entry| {
+            entry.is_ok_and(|e| HOME_DATA_ENTRIES.iter().any(|name| e.file_name() == *name))
+        })
+    })
 }
 
 /// Strip installer-added PATH blocks from shell rc files.

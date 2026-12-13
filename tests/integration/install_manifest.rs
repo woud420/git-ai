@@ -277,6 +277,66 @@ fn uninstall_purge_follows_git_ai_home_and_manifest_binary_path() {
     );
 }
 
+/// `GIT_AI_HOME` can be a directory that other programs use too. Uninstall may
+/// take only git-ai's own files out of it, with or without `--purge`.
+#[test]
+fn uninstall_keeps_files_git_ai_did_not_create_in_a_shared_home() {
+    for (shared_home, args) in [
+        (".local", &["uninstall", "--yes"][..]),
+        (".local", &["uninstall", "--yes", "--purge"][..]),
+        ("", &["uninstall", "--yes"][..]),
+        ("", &["uninstall", "--yes", "--purge"][..]),
+    ] {
+        let repo = TestRepo::new_dedicated_daemon();
+        let git_ai_home = repo.test_home_path().join(shared_home);
+        let unrelated = [
+            git_ai_home.join("bin").join("other-tool"),
+            git_ai_home.join("share").join("notes.txt"),
+            git_ai_home.join("skills").join("my-skill").join("SKILL.md"),
+        ];
+        let binary = git_ai_home.join("bin").join("git-ai");
+        for file in unrelated.iter().chain([&binary]) {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "content").unwrap();
+        }
+
+        let output = repo
+            .git_ai_with_env(args, &[("GIT_AI_HOME", &git_ai_home.to_string_lossy())])
+            .expect("uninstall should succeed");
+
+        for file in &unrelated {
+            assert!(
+                file.exists(),
+                "{args:?} with GIT_AI_HOME=~/{shared_home} deleted {}:\n{output}",
+                file.display()
+            );
+        }
+        // Windows cannot delete a running executable, so uninstall only says
+        // to remove it there.
+        assert_eq!(binary.exists(), cfg!(windows), "{output}");
+    }
+}
+
+/// install-hooks replaces git-ai's skills on every run, but other skills in a
+/// shared `GIT_AI_HOME` are the user's.
+#[test]
+fn install_hooks_keeps_other_skills_in_a_shared_home() {
+    let repo = TestRepo::new_dedicated_daemon();
+    let git_ai_home = repo.test_home_path().join(".local");
+    let own_skill = git_ai_home.join("skills").join("my-skill").join("SKILL.md");
+    fs::create_dir_all(own_skill.parent().unwrap()).unwrap();
+    fs::write(&own_skill, "mine").unwrap();
+
+    let output = repo
+        .git_ai_with_env(
+            &["install-hooks"],
+            &[("GIT_AI_HOME", &git_ai_home.to_string_lossy())],
+        )
+        .expect("install-hooks should succeed");
+
+    assert!(own_skill.exists(), "deleted the user's skill:\n{output}");
+}
+
 /// Legacy path: no manifest, bare installer lines in .zshrc.
 /// Uninstall should strip them with best-effort even without a manifest.
 #[test]

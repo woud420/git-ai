@@ -140,8 +140,9 @@ impl NotesDatabase {
             return Ok(PathBuf::from(test_path));
         }
 
-        let home = dirs::home_dir().ok_or_else(PersistenceError::home_dir_not_found)?;
-        Ok(home.join(".git-ai").join("internal").join("notes-db"))
+        let internal_dir =
+            crate::config::internal_dir_path().ok_or_else(PersistenceError::home_dir_not_found)?;
+        Ok(internal_dir.join("notes-db"))
     }
 
     /// Apply schema migrations until the DB is at `SCHEMA_VERSION`.

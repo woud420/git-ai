@@ -10,9 +10,10 @@
 //! - `git-ai install-hooks` (git config keys + agent hooks, merged on top)
 
 use crate::error::GitAiError;
-use crate::operations::mdm::paths::home_dir;
+use crate::operations::mdm::paths::git_ai_home_dir;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
 /// Fence markers written around git-ai PATH lines in shell rc files.
 /// `uninstall` removes the block between these markers (inclusive).
@@ -61,7 +62,7 @@ pub struct InstallManifest {
 
 impl InstallManifest {
     fn manifest_path() -> PathBuf {
-        home_dir().join(".git-ai").join("install-manifest.json")
+        git_ai_home_dir().join("install-manifest.json")
     }
 
     /// Load the manifest from disk, returning a default if absent or unreadable.
@@ -82,6 +83,24 @@ impl InstallManifest {
         let json = serde_json::to_string_pretty(self)?;
         std::fs::write(&path, json)?;
         Ok(())
+    }
+
+    /// install.sh variables that repeat the recorded run: the same install
+    /// directory, and no shell rc edits if that run made none. Empty when no
+    /// install.sh run is recorded.
+    pub fn install_env(&self) -> Vec<(&'static str, OsString)> {
+        let Some(dir) = self
+            .binary_path
+            .as_deref()
+            .and_then(|p| Path::new(p).parent())
+        else {
+            return Vec::new();
+        };
+        let mut env = vec![("GIT_AI_INSTALL_DIR", dir.into())];
+        if self.rc_files.is_empty() {
+            env.push(("GIT_AI_NO_MODIFY_PATH", "1".into()));
+        }
+        env
     }
 
     fn default_with_version() -> Self {
@@ -134,6 +153,16 @@ impl InstallManifest {
         }
         mf.save()
     }
+}
+
+/// Environment for the install.sh run of an upgrade, so that it keeps the
+/// layout install.sh last wrote. Variables that are already set are left out:
+/// install.sh inherits them.
+#[cfg(not(windows))]
+pub fn upgrade_install_env() -> Vec<(&'static str, OsString)> {
+    let mut env = InstallManifest::load().install_env();
+    env.retain(|(name, _)| std::env::var_os(name).is_none());
+    env
 }
 
 // ─── Fence block helpers ────────────────────────────────────────────────────
@@ -244,6 +273,22 @@ mod tests {
     use super::*;
 
     // ── manifest serialisation ──────────────────────────────────────────────
+
+    #[test]
+    fn install_env_repeats_the_recorded_install() {
+        let mut m = InstallManifest::default();
+        assert!(m.install_env().is_empty(), "no install.sh run recorded");
+
+        m.binary_path = Some("/home/user/.local/bin/git-ai".to_string());
+        let install_dir = ("GIT_AI_INSTALL_DIR", "/home/user/.local/bin".into());
+        assert_eq!(
+            m.install_env(),
+            [install_dir.clone(), ("GIT_AI_NO_MODIFY_PATH", "1".into())]
+        );
+
+        m.add_rc_file("/home/user/.zshrc");
+        assert_eq!(m.install_env(), [install_dir]);
+    }
 
     #[test]
     fn manifest_roundtrips_through_json() {

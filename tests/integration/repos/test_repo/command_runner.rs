@@ -115,10 +115,11 @@ pub(crate) fn run_raw_git_plumbing(
         .to_string()
 }
 
-/// Variables that point an agent's config or transcript directory away from
-/// `$HOME`. A developer may have them exported, and an inherited value would
-/// let a test read or rewrite the real directory.
-const AGENT_DIR_OVERRIDE_VARS: [&str; 7] = [
+/// Variables that point git-ai's home or an agent's config or transcript
+/// directory away from `$HOME`. A developer may have them exported, and an
+/// inherited value would let a test read or rewrite the real directory.
+const AGENT_DIR_OVERRIDE_VARS: [&str; 8] = [
+    "GIT_AI_HOME",
     "CLAUDE_CONFIG_DIR",
     "CODEX_HOME",
     "GEMINI_CLI_HOME",

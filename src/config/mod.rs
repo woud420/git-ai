@@ -9,7 +9,7 @@ use glob::Pattern;
 use serde::Serialize;
 
 use crate::feature_flags::FeatureFlags;
-use crate::operations::mdm::paths::home_dir;
+use crate::operations::mdm::paths::git_ai_home_dir;
 
 mod author;
 mod budgets;
@@ -435,9 +435,9 @@ pub(crate) fn author_config_file_fingerprint(path: &Path) -> Option<AuthorConfig
     })
 }
 
-/// Returns the path to the git-ai base directory (~/.git-ai)
+/// Returns the path to the git-ai base directory (`GIT_AI_HOME` or ~/.git-ai)
 pub fn git_ai_dir_path() -> Option<PathBuf> {
-    Some(home_dir().join(".git-ai"))
+    Some(git_ai_home_dir())
 }
 
 /// Returns the path to the internal state directory (~/.git-ai/internal)

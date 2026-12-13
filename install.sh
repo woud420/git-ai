@@ -444,8 +444,20 @@ if is_wsl_environment "$OS" "$WSL_KERNEL_RELEASE" "${WSL_INTEROP:-}"; then
     fi
 fi
 
-# Install into the user's bin directory ~/.git-ai/bin
-INSTALL_DIR="$HOME/.git-ai/bin"
+# git-ai's home (config, data, install manifest): GIT_AI_HOME or ~/.git-ai.
+GIT_AI_HOME="${GIT_AI_HOME:-$HOME/.git-ai}"
+GIT_AI_HOME="${GIT_AI_HOME%/}"
+# The binary goes to $GIT_AI_HOME/bin with a ~/.local/bin symlink, or to
+# GIT_AI_INSTALL_DIR as a regular file with no symlink.
+DEFAULT_INSTALL_DIR="$GIT_AI_HOME/bin"
+INSTALL_DIR="${GIT_AI_INSTALL_DIR:-$DEFAULT_INSTALL_DIR}"
+INSTALL_DIR="${INSTALL_DIR%/}"
+for dir in "$GIT_AI_HOME" "$INSTALL_DIR"; do
+    case "$dir" in
+        /*) ;;
+        *) error "GIT_AI_HOME and GIT_AI_INSTALL_DIR must be absolute paths" ;;
+    esac
+done
 
 # Create directory if it doesn't exist
 mkdir -p "$INSTALL_DIR"
@@ -485,14 +497,17 @@ if [ "$OS" = "macos" ]; then
     xattr -d com.apple.quarantine "${INSTALL_DIR}/git-ai" 2>/dev/null || true
 fi
 
-# Create ~/.local/bin/git-ai symlink for systems where ~/.local/bin is already on PATH
+# Create ~/.local/bin/git-ai symlink for systems where ~/.local/bin is already on PATH.
+# A custom GIT_AI_INSTALL_DIR gets no symlink.
 LOCAL_BIN_DIR="$HOME/.local/bin"
 SYMLINK_CREATED=false
-if mkdir -p "$LOCAL_BIN_DIR" 2>/dev/null && ln -sf "${INSTALL_DIR}/git-ai" "${LOCAL_BIN_DIR}/git-ai" 2>/dev/null; then
-    success "Created symlink at ${LOCAL_BIN_DIR}/git-ai"
-    SYMLINK_CREATED=true
-else
-    warn "Failed to create ~/.local/bin/git-ai symlink. This is non-fatal."
+if [ "$INSTALL_DIR" = "$DEFAULT_INSTALL_DIR" ] && [ "$INSTALL_DIR" != "$LOCAL_BIN_DIR" ]; then
+    if mkdir -p "$LOCAL_BIN_DIR" 2>/dev/null && ln -sf "${INSTALL_DIR}/git-ai" "${LOCAL_BIN_DIR}/git-ai" 2>/dev/null; then
+        success "Created symlink at ${LOCAL_BIN_DIR}/git-ai"
+        SYMLINK_CREATED=true
+    else
+        warn "Failed to create ~/.local/bin/git-ai symlink. This is non-fatal."
+    fi
 fi
 
 success "Successfully installed git-ai into ${INSTALL_DIR}"
@@ -513,7 +528,7 @@ fi
 # Write the base install manifest (binary_path + symlinks) BEFORE running
 # install-hooks so the binary can load/merge/save its own fields (git_config_keys,
 # agent_hooks) on top without any python dependency.
-MANIFEST_PATH="$HOME/.git-ai/install-manifest.json"
+MANIFEST_PATH="$GIT_AI_HOME/install-manifest.json"
 SYMLINKS_JSON="[]"
 if [ "$SYMLINK_CREATED" = "true" ]; then
     SYMLINKS_JSON="[\"${LOCAL_BIN_DIR}/git-ai\"]"
@@ -532,6 +547,22 @@ fi
 # Add to PATH in all detected shell configurations using fenced blocks.
 # The fence markers (# >>> git-ai >>> / # <<< git-ai <<<) let `git-ai uninstall`
 # remove the block exactly without touching the rest of the file.
+# Skipped when git-ai is already on PATH, or entirely with GIT_AI_NO_MODIFY_PATH=1.
+path_contains() {
+    case ":${PATH:-}:" in
+        *":$1:"*) return 0 ;;
+    esac
+    return 1
+}
+MODIFY_PATH=true
+PATH_SKIP_REASON=""
+if [ "${GIT_AI_NO_MODIFY_PATH:-}" = "1" ]; then
+    MODIFY_PATH=false
+    PATH_SKIP_REASON="GIT_AI_NO_MODIFY_PATH=1: shell config files were not changed. Make sure $INSTALL_DIR is on PATH."
+elif path_contains "$INSTALL_DIR" || { [ "$SYMLINK_CREATED" = "true" ] && path_contains "$LOCAL_BIN_DIR"; }; then
+    MODIFY_PATH=false
+    PATH_SKIP_REASON="git-ai is already on PATH: shell config files were not changed."
+fi
 FENCE_OPEN="# >>> git-ai >>>"
 FENCE_CLOSE="# <<< git-ai <<<"
 SHELLS_CONFIGURED=""
@@ -545,6 +576,10 @@ _rc_first=true
 
 while IFS='|' read -r shell_name config_file; do
     [ -z "$shell_name" ] && continue
+    # Without rc edits, only record files that already carry the PATH block.
+    if [ "$MODIFY_PATH" = "false" ] && ! grep -qsF "$INSTALL_DIR" "$config_file"; then
+        continue
+    fi
 
     # Generate shell-appropriate PATH command
     if [ "$shell_name" = "fish" ]; then
@@ -616,7 +651,10 @@ if [ -n "$SHELLS_ALREADY_CONFIGURED" ]; then
     done
 fi
 
-if [ -z "$SHELLS_CONFIGURED" ] && [ -z "$SHELLS_ALREADY_CONFIGURED" ]; then
+if [ "$MODIFY_PATH" = "false" ]; then
+    echo ""
+    echo "$PATH_SKIP_REASON"
+elif [ -z "$SHELLS_CONFIGURED" ] && [ -z "$SHELLS_ALREADY_CONFIGURED" ]; then
     echo ""
     echo "Could not detect any shell config files."
     echo "Please add the following line to your shell config and restart:"
@@ -625,7 +663,8 @@ fi
 
 # Fix file ownership when running as root for a different user (MDM deployments)
 if [ "$(id -u)" = "0" ] && [ -n "$INSTALL_USER" ]; then
-    chown -R "$INSTALL_USER" "$HOME/.git-ai" 2>/dev/null || true
+    chown -R "$INSTALL_USER" "$GIT_AI_HOME" "$HOME/.git-ai" 2>/dev/null || true
+    chown "$INSTALL_USER" "${INSTALL_DIR}/git-ai" 2>/dev/null || true
     if [ -n "$CREATED_SHELL_PATHS" ]; then
         printf '%b' "$CREATED_SHELL_PATHS" | while IFS= read -r created_path; do
             [ -z "$created_path" ] && continue

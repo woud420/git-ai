@@ -2,10 +2,10 @@ use crate::config::skills_dir_path;
 use crate::error::GitAiError;
 use crate::model::repository::error::PersistenceError;
 use crate::operations::mdm::file_ops::write_atomic;
-use crate::operations::mdm::paths::claude_config_dir;
+use crate::operations::mdm::paths::{claude_config_dir, owns_git_ai_home};
 use std::collections::HashSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// One file bundled with an embedded skill.
 struct EmbeddedSkillFile {
@@ -187,7 +187,8 @@ fn remove_skill_link(link_path: &PathBuf) -> Result<(), GitAiError> {
 }
 
 /// Install all embedded skills to ~/.git-ai/skills/
-/// This nukes the entire skills directory and recreates it fresh each time.
+/// This nukes the installed skills (see `remove_installed_skills`) and recreates
+/// them fresh each time.
 ///
 /// Creates the standard skills structure:
 /// ~/.git-ai/skills/
@@ -217,9 +218,8 @@ fn install(
         return Ok(SkillsInstallResult { changed: true });
     }
 
-    // Nuke the skills directory if it exists
     if skills_base.exists() {
-        fs::remove_dir_all(skills_base)?;
+        remove_installed_skills(skills_base)?;
     }
 
     // Create fresh skills directory
@@ -260,6 +260,23 @@ fn install(
     Ok(SkillsInstallResult { changed: true })
 }
 
+/// Remove ~/.git-ai/skills/ as a whole. A custom home's skills directory may
+/// hold other skills, so there remove only the embedded ones, and the directory
+/// if that leaves it empty.
+fn remove_installed_skills(skills_base: &Path) -> std::io::Result<()> {
+    if owns_git_ai_home() {
+        return fs::remove_dir_all(skills_base);
+    }
+    for skill in EMBEDDED_SKILLS {
+        let skill_dir = skills_base.join(skill.name);
+        if skill_dir.exists() {
+            fs::remove_dir_all(skill_dir)?;
+        }
+    }
+    let _ = fs::remove_dir(skills_base);
+    Ok(())
+}
+
 /// Uninstall all skills by removing ~/.git-ai/skills/ and linked skill directories
 pub fn uninstall_skills(dry_run: bool, _verbose: bool) -> Result<SkillsInstallResult, GitAiError> {
     uninstall(&SkillsPaths::current()?, dry_run)
@@ -289,8 +306,7 @@ fn uninstall(paths: &SkillsPaths, dry_run: bool) -> Result<SkillsInstallResult, 
         }
     }
 
-    // Nuke the entire skills directory
-    fs::remove_dir_all(skills_base)?;
+    remove_installed_skills(skills_base)?;
 
     Ok(SkillsInstallResult { changed: true })
 }

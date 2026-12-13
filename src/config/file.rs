@@ -16,7 +16,7 @@ use glob::Pattern;
 use serde::{Deserialize, Serialize};
 
 use crate::feature_flags::FeatureFlags;
-use crate::operations::mdm::paths::home_dir;
+use crate::operations::mdm::paths::git_ai_home_dir;
 
 use super::author::AuthorConfig;
 use super::notes_backend::{NotesBackendConfig, NotesBackendKind};
@@ -257,7 +257,7 @@ pub(crate) fn parse_file_config_bytes(data: &[u8]) -> Result<FileConfig, serde_j
 }
 
 pub fn config_file_path() -> Option<PathBuf> {
-    Some(home_dir().join(".git-ai").join("config.json"))
+    Some(git_ai_home_dir().join("config.json"))
 }
 
 /// Load the raw file config

@@ -12,6 +12,7 @@
 use crate::error::GitAiError;
 use crate::operations::mdm::paths::git_ai_home_dir;
 use serde::{Deserialize, Serialize};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// Fence markers written around git-ai PATH lines in shell rc files.
@@ -84,11 +85,22 @@ impl InstallManifest {
         Ok(())
     }
 
-    /// The directory install.sh put the binary in.
-    pub fn install_dir(&self) -> Option<PathBuf> {
-        Path::new(self.binary_path.as_deref()?)
-            .parent()
-            .map(Path::to_path_buf)
+    /// install.sh variables that repeat the recorded run: the same install
+    /// directory, and no shell rc edits if that run made none. Empty when no
+    /// install.sh run is recorded.
+    pub fn install_env(&self) -> Vec<(&'static str, OsString)> {
+        let Some(dir) = self
+            .binary_path
+            .as_deref()
+            .and_then(|p| Path::new(p).parent())
+        else {
+            return Vec::new();
+        };
+        let mut env = vec![("GIT_AI_INSTALL_DIR", dir.into())];
+        if self.rc_files.is_empty() {
+            env.push(("GIT_AI_NO_MODIFY_PATH", "1".into()));
+        }
+        env
     }
 
     fn default_with_version() -> Self {
@@ -143,18 +155,14 @@ impl InstallManifest {
     }
 }
 
-/// `GIT_AI_INSTALL_DIR` for the install.sh run of an upgrade, so the new binary
-/// replaces the one install.sh last wrote. `None` when the variable is already
-/// set (install.sh inherits it) or no install.sh run is recorded.
+/// Environment for the install.sh run of an upgrade, so that it keeps the
+/// layout install.sh last wrote. Variables that are already set are left out:
+/// install.sh inherits them.
 #[cfg(not(windows))]
-pub fn upgrade_install_dir_env() -> Option<(&'static str, PathBuf)> {
-    const INSTALL_DIR_ENV: &str = "GIT_AI_INSTALL_DIR";
-    if std::env::var_os(INSTALL_DIR_ENV).is_some() {
-        return None;
-    }
-    InstallManifest::load()
-        .install_dir()
-        .map(|dir| (INSTALL_DIR_ENV, dir))
+pub fn upgrade_install_env() -> Vec<(&'static str, OsString)> {
+    let mut env = InstallManifest::load().install_env();
+    env.retain(|(name, _)| std::env::var_os(name).is_none());
+    env
 }
 
 // ─── Fence block helpers ────────────────────────────────────────────────────
@@ -267,14 +275,19 @@ mod tests {
     // ── manifest serialisation ──────────────────────────────────────────────
 
     #[test]
-    fn install_dir_is_the_recorded_binary_directory() {
+    fn install_env_repeats_the_recorded_install() {
         let mut m = InstallManifest::default();
-        assert_eq!(m.install_dir(), None, "no install.sh run recorded");
+        assert!(m.install_env().is_empty(), "no install.sh run recorded");
+
         m.binary_path = Some("/home/user/.local/bin/git-ai".to_string());
+        let install_dir = ("GIT_AI_INSTALL_DIR", "/home/user/.local/bin".into());
         assert_eq!(
-            m.install_dir(),
-            Some(PathBuf::from("/home/user/.local/bin"))
+            m.install_env(),
+            [install_dir.clone(), ("GIT_AI_NO_MODIFY_PATH", "1".into())]
         );
+
+        m.add_rc_file("/home/user/.zshrc");
+        assert_eq!(m.install_env(), [install_dir]);
     }
 
     #[test]

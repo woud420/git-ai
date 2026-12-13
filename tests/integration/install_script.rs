@@ -1,6 +1,6 @@
 //! End-to-end runs of install.sh with a local binary in an isolated home. A
 //! second run stands in for `git-ai upgrade`, which re-runs install.sh with
-//! the install directory recorded in the manifest.
+//! the environment the manifest gives (`InstallManifest::install_env`).
 #![cfg(unix)]
 
 use crate::install_hooks_comprehensive::git_config_file;
@@ -99,17 +99,15 @@ fn install_sh_with_custom_install_dir_and_home_leaves_dotfiles_alone_across_upgr
     let dotfiles = [&global, &local, &home.join(".zshrc"), &home.join(".bashrc")];
     let before = read_all(&dotfiles);
 
-    let mut install_dir_env = install_dir.clone();
-    for run in ["install", "upgrade"] {
-        let output = run_install_sh(
-            root,
-            &home,
-            &[&install_dir],
-            &[
-                ("GIT_AI_HOME", git_ai_home.as_os_str()),
-                ("GIT_AI_INSTALL_DIR", install_dir_env.as_os_str()),
-            ],
-        );
+    let mut install_env = vec![("GIT_AI_INSTALL_DIR", install_dir.clone().into_os_string())];
+    // The daemon also upgrades, and its PATH may lack the install directory.
+    for (run, path_dirs) in [("install", &[install_dir.as_path()][..]), ("upgrade", &[])] {
+        let envs: Vec<_> = install_env
+            .iter()
+            .map(|(name, value)| (*name, value.as_os_str()))
+            .chain([("GIT_AI_HOME", git_ai_home.as_os_str())])
+            .collect();
+        let output = run_install_sh(root, &home, path_dirs, &envs);
 
         assert!(
             fs::symlink_metadata(&binary).unwrap().is_file(),
@@ -139,8 +137,7 @@ fn install_sh_with_custom_install_dir_and_home_leaves_dotfiles_alone_across_upgr
             "{run}: Claude Code hook must run {hook}:\n{settings}"
         );
 
-        // `git-ai upgrade` passes the manifest's directory to install.sh.
-        install_dir_env = manifest.install_dir().unwrap();
+        install_env = manifest.install_env();
     }
 }
 

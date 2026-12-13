@@ -8,14 +8,22 @@ variables change that layout:
 | Variable | Effect |
 | --- | --- |
 | `GIT_AI_INSTALL_DIR=/absolute/dir` | Installs the binary there as a regular file, with no `~/.local/bin` link. `git-ai upgrade` reuses the directory recorded in the install manifest. |
-| `GIT_AI_NO_MODIFY_PATH=1` | Leaves shell rc files alone. |
+| `GIT_AI_NO_MODIFY_PATH=1` | Leaves shell rc files alone. `git-ai upgrade` also leaves them alone if the last install did. |
 | `GIT_AI_HOME=/absolute/dir` | Moves git-ai's config, data and install manifest out of `~/.git-ai`. It also changes the default install directory to `$GIT_AI_HOME/bin`. |
 
 ## GIT_AI_HOME
 
 Set `GIT_AI_HOME` for every process that runs `git-ai`, including shells,
-editors and agents. A process without it uses `~/.git-ai`. `git-ai uninstall
---purge` removes the home that the current process resolves.
+editors and agents. A process without it uses `~/.git-ai`. This includes the
+background daemon, which installs automatic updates: started without
+`GIT_AI_HOME`, it finds no install manifest there and reinstalls to the default
+layout.
+
+Use a directory that only git-ai uses. `git-ai uninstall` acts on the home that
+the current process resolves. In a custom home it deletes git-ai's binary and
+skills but no other files in `bin` and `skills`. `--purge` deletes the home only
+if it holds nothing but git-ai's data. Otherwise it keeps the directory and
+lists what to remove.
 
 The daemon's lock and sockets stay in `~/.git-ai/internal/daemon` even when
 `GIT_AI_HOME` is set. As a result, the `trace2.eventTarget` path never depends

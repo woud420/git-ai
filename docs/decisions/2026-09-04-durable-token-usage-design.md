@@ -1,7 +1,7 @@
 # Fork-Native Durable Token-Usage Ingestion
 
 **Date:** 2026-09-04  
-Status: proposed — the design is not implemented or accepted as current behavior.
+Status: accepted — adopted on 2026-12-13; not implemented yet. ENG-1045 to ENG-1050 track the work.
 **Tracks:** ENG-323, ENG-278
 
 ## Decision
@@ -172,22 +172,37 @@ privacy review.
 
 ## Ordered Implementation Issues
 
-After this decision is accepted, create the following focused Linear children
-under ENG-323. Creating them is deliberately separate from merging this design
-so reviewers can adjust boundaries without leaving stale tracker work.
+These focused Linear children of ENG-323 were created when the design was
+accepted.
 
-| Order | Proposed issue | Depends on | Minimum `TestRepo` acceptance evidence |
+| Order | Issue | Depends on | Minimum `TestRepo` acceptance evidence |
 | --- | --- | --- | --- |
-| 1 | Parse Claude and Codex token records into a canonical entry model | None | Sanitized transcripts prove append, partial record, malformed record, cumulative delta, reset epoch, and stable identities |
-| 2 | Add durable token sources, entries, and buckets to the metrics DB | 1 | Faulted batch writes and daemon restarts prove atomic cursor/state/dedupe/replacement behavior and schema migration |
-| 3 | Add bounded token-usage reingestion | 2 and ENG-317's lifecycle contract | Interrupted multi-source backfill resumes with bounded batches and equals a clean run without duplicate totals |
-| 4 | Run durable token ingestion in the daemon | 2 | Notification/sweep pressure proves fixed bounds, priority, coalescing, backoff, restart, sync/await, and prompt shutdown with no trace-path I/O |
-| 5 | Cut `git-ai usage` over to durable token buckets | 2, 3, 4, and ENG-314 | Legacy/durable comparison fixtures reconcile exactly, pricing/catalog rounding is stable, and the release path reads one source only |
-| 6 | Enforce token retention and local-only privacy boundaries | 2 and 4 | Clock-controlled pruning stays bounded; disallowed/revoked repos are skipped; upload batches contain no token rows |
+| 1 | ENG-1045: Parse Claude and Codex token records into a canonical entry model | None | Sanitized transcripts prove append, partial record, malformed record, cumulative delta, reset epoch, and stable identities |
+| 2 | ENG-1046: Add durable token sources, entries, and buckets to the metrics DB | 1 | Faulted batch writes and daemon restarts prove atomic cursor/state/dedupe/replacement behavior and schema migration |
+| 3 | ENG-1047: Add bounded token-usage reingestion | 2 | Interrupted multi-source backfill resumes with bounded batches and equals a clean run without duplicate totals |
+| 4 | ENG-1048: Run durable token ingestion in the daemon | 2 | Notification/sweep pressure proves fixed bounds, priority, coalescing, backoff, restart, sync/await, and prompt shutdown with no trace-path I/O |
+| 5 | ENG-1050: Cut `git-ai usage` over to durable token buckets | 2, 3, 4, and ENG-314 | Legacy/durable comparison fixtures reconcile exactly, pricing/catalog rounding is stable, and the release path reads one source only |
+| 6 | ENG-1049: Enforce token retention and local-only privacy boundaries | 2 and 4 | Clock-controlled pruning stays bounded; disallowed/revoked repos are skipped; upload batches contain no token rows |
 
 Issues 3 and 4 may proceed in parallel after storage lands. Issue 5 is the
 cutover gate. Issue 6 may be developed alongside the worker but must land
 before cutover.
+
+### Notes at Acceptance
+
+Checking the design against `main` on 2026-12-13 found three points that the
+issues cover:
+
+- **Backfill lifecycle (ENG-1047).** ENG-317 shipped `git-ai reingest`, which
+  marks stored events for upload again. It has no progress, cancellation, or
+  resume to reuse, so token backfill builds its own.
+- **Replay after pruning (ENG-1049).** Entries are deleted after 90 days, but
+  their buckets remain for 365. Replaying a transcript in between must not add
+  its usage to those buckets a second time.
+- **Sweep logs (ENG-1048).** Upstream
+  [#2229](https://github.com/git-ai-project/git-ai/pull/2229) logs session IDs
+  and transcript paths. Daemon logs can be uploaded, so the fork logs counts
+  only.
 
 ## Alternatives Rejected
 

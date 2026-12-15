@@ -84,6 +84,7 @@ pub(crate) mod side_effects_git_ops;
 pub(crate) mod socket_health;
 pub(crate) mod socket_listeners;
 pub(crate) mod state_error;
+mod stranded_working_log;
 mod switch_discard;
 pub(crate) mod trace_connection;
 pub(crate) mod trace_helpers;

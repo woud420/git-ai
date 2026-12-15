@@ -431,6 +431,251 @@ crate::worktree_test_wrappers! {
     }
 }
 
+// ── Branch moved by another worktree ────────────────────────────────────────
+//
+// `git update-ref` run in one worktree can move a branch that another worktree
+// has checked out. Git then logs the move for the branch, but not in the HEAD
+// log of the worktree that holds the uncommitted edits.
+
+/// A repository whose `feature` branch is checked out in a linked worktree.
+struct LinkedFeature {
+    repo: crate::repos::test_repo::TestRepo,
+    worktrees: tempfile::TempDir,
+    feature: PathBuf,
+}
+
+impl LinkedFeature {
+    fn new() -> Self {
+        let repo = crate::repos::test_repo::TestRepo::new();
+        repo.filename("seed.txt")
+            .set_contents(crate::lines!["seed".human()]);
+        repo.stage_all_and_commit("initial").unwrap();
+        let worktrees = tempfile::tempdir().unwrap();
+        let feature = worktrees.path().join("feature");
+        repo.git(&[
+            "worktree",
+            "add",
+            "-b",
+            "feature",
+            feature.to_str().unwrap(),
+        ])
+        .unwrap();
+        Self {
+            repo,
+            worktrees,
+            feature,
+        }
+    }
+
+    fn ai_edit(&self, worktree: &Path, file: &str) {
+        fs::write(worktree.join(file), "AI line\n").unwrap();
+        self.repo
+            .git_ai_from_working_dir(worktree, &["checkpoint", "mock_ai", file])
+            .unwrap();
+        self.repo.sync_daemon();
+    }
+
+    fn feature_tip(&self) -> String {
+        let tip = self.repo.git(&["rev-parse", "refs/heads/feature"]).unwrap();
+        tip.trim().to_string()
+    }
+
+    /// Creates a commit with the given parents and moves `feature` to it from
+    /// the main worktree.
+    fn move_feature_to_child_of(&self, parents: &[&str]) {
+        let mut args = vec!["commit-tree", "refs/heads/feature^{tree}", "-m", "moved"];
+        args.extend(parents.iter().flat_map(|parent| ["-p", *parent]));
+        let destination = self.repo.git(&args).unwrap();
+        self.repo
+            .git(&["update-ref", "refs/heads/feature", destination.trim()])
+            .unwrap();
+        self.repo.sync_daemon();
+    }
+
+    fn fast_forward_feature(&self) {
+        self.move_feature_to_child_of(&[&self.feature_tip()]);
+    }
+
+    fn commit_all(&self, worktree: &Path, extra_args: &[&str]) {
+        self.repo
+            .git_from_working_dir(worktree, &["add", "-A"])
+            .unwrap();
+        let mut args = vec!["commit", "-m", "result"];
+        args.extend(extra_args);
+        self.repo.git_from_working_dir(worktree, &args).unwrap();
+    }
+
+    /// Consumes `worktree`: dropping its `TestRepo` deletes the directory.
+    fn assert_committed(&self, worktree: &Path, files: &[(&str, bool)]) {
+        let worktree = crate::repos::test_repo::TestRepo::new_at_path(worktree);
+        for (file, ai) in files {
+            let expected = if *ai {
+                "AI line".ai()
+            } else {
+                "AI line".unattributed_human()
+            };
+            worktree
+                .filename(file)
+                .assert_committed_lines(crate::lines![expected]);
+        }
+    }
+}
+
+#[test]
+fn branch_fast_forwarded_by_other_worktree_keeps_pending_ai() {
+    let fixture = LinkedFeature::new();
+    fixture.ai_edit(&fixture.feature, "ai.txt");
+    fixture.fast_forward_feature();
+    fixture.commit_all(&fixture.feature, &[]);
+    fixture.assert_committed(&fixture.feature, &[("ai.txt", true)]);
+}
+
+#[test]
+fn branch_fast_forwarded_by_other_worktree_keeps_pending_ai_for_amend() {
+    let fixture = LinkedFeature::new();
+    fixture.ai_edit(&fixture.feature, "ai.txt");
+    fixture.fast_forward_feature();
+    fixture.commit_all(&fixture.feature, &["--amend"]);
+    fixture.assert_committed(&fixture.feature, &[("ai.txt", true)]);
+}
+
+#[test]
+fn branch_fast_forwarded_by_other_worktree_keeps_pending_ai_after_next_checkpoint() {
+    let fixture = LinkedFeature::new();
+    fixture.ai_edit(&fixture.feature, "before.txt");
+    fixture.fast_forward_feature();
+    fixture.ai_edit(&fixture.feature, "after.txt");
+    fixture.commit_all(&fixture.feature, &[]);
+    fixture.assert_committed(
+        &fixture.feature,
+        &[("before.txt", true), ("after.txt", true)],
+    );
+}
+
+#[test]
+fn branch_fast_forwarded_by_other_worktree_keeps_pending_ai_after_status() {
+    let fixture = LinkedFeature::new();
+    fixture.ai_edit(&fixture.feature, "ai.txt");
+    fixture.fast_forward_feature();
+    // `status` creates an empty working log for the new tip.
+    fixture
+        .repo
+        .git_ai_from_working_dir(&fixture.feature, &["status", "--json"])
+        .unwrap();
+    fixture.commit_all(&fixture.feature, &[]);
+    fixture.assert_committed(&fixture.feature, &[("ai.txt", true)]);
+}
+
+#[test]
+fn branch_fast_forwarded_twice_by_other_worktree_keeps_pending_ai() {
+    let fixture = LinkedFeature::new();
+    fixture.ai_edit(&fixture.feature, "ai.txt");
+    fixture.fast_forward_feature();
+    fixture.fast_forward_feature();
+    fixture.commit_all(&fixture.feature, &[]);
+    fixture.assert_committed(&fixture.feature, &[("ai.txt", true)]);
+}
+
+#[test]
+fn checkpoint_between_moves_by_other_worktree_keeps_all_pending_ai() {
+    let fixture = LinkedFeature::new();
+    fixture.ai_edit(&fixture.feature, "before.txt");
+    fixture.fast_forward_feature();
+    fixture.ai_edit(&fixture.feature, "between.txt");
+    fixture.fast_forward_feature();
+    fixture.commit_all(&fixture.feature, &[]);
+    fixture.assert_committed(
+        &fixture.feature,
+        &[("before.txt", true), ("between.txt", true)],
+    );
+}
+
+#[test]
+fn main_worktree_branch_fast_forwarded_by_linked_worktree_keeps_pending_ai() {
+    let fixture = LinkedFeature::new();
+    let main = fixture.repo.path().to_path_buf();
+    fixture.ai_edit(&main, "ai.txt");
+    let branch = fixture.repo.git(&["symbolic-ref", "HEAD"]).unwrap();
+    let destination = fixture
+        .repo
+        .git(&["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "moved"])
+        .unwrap();
+    fixture
+        .repo
+        .git_from_working_dir(
+            &fixture.feature,
+            &["update-ref", branch.trim(), destination.trim()],
+        )
+        .unwrap();
+    fixture.commit_all(&main, &[]);
+    fixture.assert_committed(&main, &[("ai.txt", true)]);
+}
+
+#[test]
+fn branch_move_by_other_worktree_leaves_unmoved_worktrees_alone() {
+    let fixture = LinkedFeature::new();
+    let other = fixture.worktrees.path().join("other");
+    let detached = fixture.worktrees.path().join("detached");
+    fixture
+        .repo
+        .git(&["worktree", "add", "-b", "other", other.to_str().unwrap()])
+        .unwrap();
+    fixture
+        .repo
+        .git(&["worktree", "add", "--detach", detached.to_str().unwrap()])
+        .unwrap();
+    let worktrees = [
+        (&fixture.feature, "feature.txt"),
+        (&other, "other.txt"),
+        (&detached, "detached.txt"),
+    ];
+    for (worktree, file) in worktrees {
+        fixture.ai_edit(worktree, file);
+    }
+
+    fixture.fast_forward_feature();
+
+    for (worktree, file) in worktrees {
+        // The unattested file shows that no worktree receives another's log.
+        fs::write(worktree.join("unknown.txt"), "AI line\n").unwrap();
+        fixture.commit_all(worktree, &[]);
+        fixture.assert_committed(worktree, &[(file, true), ("unknown.txt", false)]);
+    }
+}
+
+#[test]
+fn branch_moved_to_unrelated_commit_by_other_worktree_drops_pending_ai() {
+    let fixture = LinkedFeature::new();
+    fixture.ai_edit(&fixture.feature, "ai.txt");
+    fixture.move_feature_to_child_of(&[]);
+    fixture.commit_all(&fixture.feature, &[]);
+    fixture.assert_committed(&fixture.feature, &[("ai.txt", false)]);
+}
+
+#[test]
+fn branch_rewritten_then_fast_forwarded_by_other_worktree_drops_pending_ai() {
+    let fixture = LinkedFeature::new();
+    let original = fixture.feature_tip();
+    fixture.ai_edit(&fixture.feature, "ai.txt");
+    fixture.move_feature_to_child_of(&[]);
+    // The final tip descends from the original one, but the branch did not get
+    // there by fast-forwards alone.
+    fixture.move_feature_to_child_of(&[&fixture.feature_tip(), &original]);
+    fixture.commit_all(&fixture.feature, &[]);
+    fixture.assert_committed(&fixture.feature, &[("ai.txt", false)]);
+}
+
+#[test]
+fn branch_moves_by_other_worktree_beyond_recovery_limit_drop_pending_ai() {
+    let fixture = LinkedFeature::new();
+    fixture.ai_edit(&fixture.feature, "ai.txt");
+    for _ in 0..5 {
+        fixture.fast_forward_feature();
+    }
+    fixture.commit_all(&fixture.feature, &[]);
+    fixture.assert_committed(&fixture.feature, &[("ai.txt", false)]);
+}
+
 // ── Linked-worktree checkpoint routing ──────────────────────────────────────
 //
 // These tests reproduce the bug where an agent whose CWD is the *main* repo

@@ -138,6 +138,12 @@ impl RefCursor {
                     self.command_start_hints.insert(key.clone(), offset);
                     self.initialize_reflog_cursor(&key, seed)?;
                 }
+            } else if cmd.primary_command.as_deref() == Some("commit") {
+                // Git had already written this commit's HEAD entry when the
+                // offset was captured. The offset cannot seed the cursor, but
+                // as a hint it selects the latest matching entry, not an older
+                // commit with the same message.
+                self.command_start_hints.insert(key, offset);
             }
         }
 
@@ -321,6 +327,10 @@ impl RefCursor {
         state: &FamilyState,
     ) -> Result<(), GitAiError> {
         let args = command_args(cmd);
+        if is_commit_dry_run(&args) {
+            // It writes no entry, so any match belongs to another commit.
+            return Ok(());
+        }
         let amend = args.iter().any(|arg| arg == "--amend");
         let prefixes = if amend {
             &["commit (amend):"] as &[&str]

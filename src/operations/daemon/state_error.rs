@@ -72,11 +72,7 @@ pub(crate) fn commit_enrichment_unrecoverable_error(
     }
     commit_skip_reason(cmd.primary_command.as_deref(), events)?;
     let command_args = crate::operations::daemon::analyzers::command_args(cmd);
-    if crate::operations::git::cli_parser::is_dry_run(&command_args)
-        || command_args
-            .iter()
-            .any(|arg| matches!(arg.as_str(), "--short" | "--porcelain" | "--long"))
-    {
+    if crate::operations::git::cli_parser::is_commit_dry_run(&command_args) {
         return None;
     }
     // Collection is opt-in per repository: a note was never going to be

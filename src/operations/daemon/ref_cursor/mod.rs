@@ -5,7 +5,7 @@ use crate::operations::daemon::analyzers::{
 };
 use crate::operations::daemon::parsed_invocation_for_normalized_command;
 use crate::operations::git::cli_parser::{
-    explicit_rebase_branch_arg, parse_git_cli_args, summarize_rebase_args,
+    explicit_rebase_branch_arg, is_commit_dry_run, parse_git_cli_args, summarize_rebase_args,
 };
 use crate::operations::git::oid::{
     is_full_oid as is_valid_git_oid, is_non_zero_oid as valid_non_zero_oid,

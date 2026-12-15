@@ -822,6 +822,141 @@ fn mv_carryover_amend_follows_rename() {
     }
 }
 
+fn amend_all(repo: &TestRepo) {
+    repo.git(&["add", "-A"]).unwrap();
+    repo.git(&["commit", "--amend", "--no-edit"]).unwrap();
+    repo.sync_daemon_force();
+}
+
+/// The amended commit created the file, so its parent has no old path at all.
+/// Known human lines stand between the untracked lines and the AI line, because
+/// attribution recovery may claim untracked lines right next to an AI edit.
+#[test]
+fn mv_carryover_amend_follows_rename_of_a_file_the_commit_created() {
+    let original = format!("{TRACKED}h1\nh2\nh3\n");
+    for edit_first in [true, false] {
+        for pre_edit in [true, false] {
+            let repo = TestRepo::new();
+            repo.git(&["commit", "--allow-empty", "-m", "parent"])
+                .unwrap();
+            write(&repo, "old.txt", TRACKED);
+            repo.git_ai(&["checkpoint", "human", "old.txt"]).unwrap();
+            write(&repo, "old.txt", &original);
+            repo.git_ai(&["checkpoint", "mock_known_human", "old.txt"])
+                .unwrap();
+            commit_all(&repo, "create the file");
+            let edited = if edit_first { "old.txt" } else { "new.txt" };
+            if !edit_first {
+                filesystem_move(&repo, "old.txt", "new.txt");
+            }
+            if pre_edit {
+                repo.git_ai(&["checkpoint", "human", edited]).unwrap();
+            }
+            write(&repo, edited, &format!("{original}by AI\n"));
+            repo.git_ai(&["checkpoint", "mock_ai", edited]).unwrap();
+            if edit_first {
+                filesystem_move(&repo, "old.txt", "new.txt");
+            }
+            amend_all(&repo);
+            println!("edit_first={edit_first} pre_edit={pre_edit}");
+            repo.filename("new.txt")
+                .assert_committed_lines(tracked_lines_and([
+                    "h1".human(),
+                    "h2".human(),
+                    "h3".human(),
+                    "by AI".ai(),
+                ]));
+        }
+    }
+}
+
+/// Lines the original commit already credited keep their authors, and a whole
+/// file claim made at the new name adds only the line that changed.
+#[test]
+fn mv_carryover_amend_rename_keeps_authors_of_the_original_commit() {
+    for (ai_edit_after, pre_edit) in [(false, false), (true, true), (true, false)] {
+        let repo = TestRepo::new();
+        repo.git(&["commit", "--allow-empty", "-m", "parent"])
+            .unwrap();
+        write(&repo, "old.txt", "by human\n");
+        repo.git_ai(&["checkpoint", "mock_known_human", "old.txt"])
+            .unwrap();
+        let original = "by human\nby AI\nalso AI\n";
+        ai_edit(&repo, "old.txt", original);
+        commit_all(&repo, "create");
+        filesystem_move(&repo, "old.txt", "new.txt");
+        let mut expected = lines!["by human".human(), "by AI".ai(), "also AI".ai()];
+        if ai_edit_after {
+            if pre_edit {
+                repo.git_ai(&["checkpoint", "human", "new.txt"]).unwrap();
+            }
+            write(&repo, "new.txt", &format!("{original}later AI\n"));
+            repo.git_ai(&["checkpoint", "mock_ai", "new.txt"]).unwrap();
+            expected.push("later AI".ai());
+        }
+        amend_all(&repo);
+        println!("ai_edit_after={ai_edit_after} pre_edit={pre_edit}");
+        repo.filename("new.txt").assert_committed_lines(expected);
+    }
+}
+
+/// The original commit renames a file of its parent. The amend edits it again,
+/// either in place or after another rename.
+#[test]
+fn mv_carryover_amend_of_a_commit_that_renamed_the_file() {
+    for last_name in ["middle.txt", "new.txt"] {
+        let repo = TestRepo::new();
+        track(&repo, &["old.txt"]);
+        ai_edit(&repo, "old.txt", &format!("{TRACKED}by AI\n"));
+        filesystem_move(&repo, "old.txt", "middle.txt");
+        commit_all(&repo, "rename");
+        ai_edit(
+            &repo,
+            "middle.txt",
+            &format!("{TRACKED}by AI\namended AI\n"),
+        );
+        if last_name != "middle.txt" {
+            filesystem_move(&repo, "middle.txt", last_name);
+        }
+        amend_all(&repo);
+        println!("last_name={last_name}");
+        assert_eq!(head_status(&repo, last_name), 'R');
+        repo.filename(last_name)
+            .assert_committed_lines(tracked_lines_and(["by AI".ai(), "amended AI".ai()]));
+    }
+}
+
+/// One agent command moves and edits the file, so a single checkpoint sees the
+/// old path deleted and the new path as a whole new file.
+#[test]
+fn mv_carryover_move_and_edit_in_one_checkpoint_credits_only_the_edit() {
+    for amend in [false, true] {
+        let repo = TestRepo::new();
+        track(&repo, &["old.txt"]);
+        if amend {
+            write(&repo, "old.txt", &format!("{TRACKED}by human\n"));
+            repo.git_ai(&["checkpoint", "mock_known_human", "old.txt"])
+                .unwrap();
+            commit_all(&repo, "commit to amend");
+        }
+        let content = fs::read_to_string(repo.path().join("old.txt")).unwrap();
+        filesystem_move(&repo, "old.txt", "new.txt");
+        write(&repo, "new.txt", &format!("{content}by AI\n"));
+        repo.git_ai(&["checkpoint", "mock_ai", "old.txt", "new.txt"])
+            .unwrap();
+        let mut expected = tracked_lines();
+        if amend {
+            amend_all(&repo);
+            expected.push("by human".human());
+        } else {
+            commit_all(&repo, "move and edit");
+        }
+        expected.push("by AI".ai());
+        println!("amend={amend}");
+        repo.filename("new.txt").assert_committed_lines(expected);
+    }
+}
+
 #[test]
 fn mv_carryover_commit_git_process_count_is_constant_for_renamed_files() {
     let temp = tempfile::tempdir().unwrap();

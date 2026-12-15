@@ -429,11 +429,19 @@ pub(crate) fn post_commit_amend_with_recovery_timestamps_detailed(
     for file_path in initial_attributions_for_pathspecs.files.keys() {
         pathspecs.insert(file_path.clone());
     }
-    let pathspecs_vec: Vec<String> = pathspecs.iter().cloned().collect();
+    // The working log and the blame below belong to the original commit, so
+    // evidence follows the renames made since then, not since the parent.
+    let moves = CommitRenames::detect(repo, original_commit, amended_commit, None);
+    let original_paths: HashSet<String> = pathspecs
+        .iter()
+        .map(|path| moves.parent_path(path).to_string())
+        .collect();
+    let pathspecs_vec: Vec<String> = original_paths.into_iter().collect();
     let observed_snapshot = working_log.observed_file_snapshot()?;
     let mut final_state_snapshot =
         commit_tree_snapshot_for_files(repo, amended_commit, &pathspecs)?;
     final_state_snapshot.extend(observed_snapshot);
+    moves.restore_moved_sources(repo, original_commit, &mut final_state_snapshot)?;
 
     // Resolve parent of the amended commit for diff base
     let parent_sha = repo
@@ -442,7 +450,6 @@ pub(crate) fn post_commit_amend_with_recovery_timestamps_detailed(
         .next()
         .map_or_else(|| "initial".to_string(), |parent| parent.id());
     let renames = CommitRenames::detect(repo, &parent_sha, amended_commit, None);
-    renames.fill_moved_sources(&mut final_state_snapshot);
 
     // Check if original commit has existing authorship data. Read through
     // notes_api so the HTTP notes backend is honored (the note may only exist
@@ -471,7 +478,7 @@ pub(crate) fn post_commit_amend_with_recovery_timestamps_detailed(
         .await
     })?;
 
-    renames.follow(
+    moves.follow(
         repo,
         amended_commit,
         PendingEvidence {

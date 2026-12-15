@@ -7,7 +7,7 @@ use super::types::VirtualAttributions;
 use crate::error::GitAiError;
 use crate::model::attribution_tracker::{LineAttribution, line_attributions_to_attributions};
 use crate::model::hunk_shift::{DiffHunk, apply_hunk_shifts_to_line_attributions};
-use crate::model::working_log::{Checkpoint, InitialAttributions};
+use crate::model::working_log::{Checkpoint, InitialAttributions, WorkingLogEntry};
 use crate::operations::authorship::diff_base::is_empty_tree;
 use crate::operations::authorship::rewrite::DiffTreeResult;
 use crate::operations::git::repository::Repository;
@@ -65,23 +65,34 @@ impl CommitRenames {
         )
     }
 
-    /// Where the file now at `path` lives in the commit's parent.
+    /// Where the file now at `path` lives in the commit the renames start from.
     pub(crate) fn parent_path<'a>(&'a self, path: &'a str) -> &'a str {
         self.0
             .get(&nfc(path))
             .map_or(path, |rename| rename.source.as_str())
     }
 
-    /// Gives each old path that `snapshot` has no content for the content that
-    /// moved, so claims on the old path can be projected onto it.
-    pub(crate) fn fill_moved_sources(&self, snapshot: &mut HashMap<String, String>) {
-        for rename in self.0.values() {
-            if snapshot.get(&rename.source).is_none_or(String::is_empty)
-                && let Some(content) = snapshot.get(&rename.destination).cloned()
-            {
-                snapshot.insert(rename.source.clone(), content);
-            }
-        }
+    /// Gives each old path that `snapshot` has no content for the content it
+    /// had in `base`, which is what `base`'s own claims describe.
+    pub(crate) fn restore_moved_sources(
+        &self,
+        repo: &Repository,
+        base: &str,
+        snapshot: &mut HashMap<String, String>,
+    ) -> Result<(), GitAiError> {
+        let missing: Vec<(String, String)> = self
+            .0
+            .values()
+            .filter(|rename| snapshot.get(&rename.source).is_none_or(String::is_empty))
+            .map(|rename| (base.to_string(), rename.source.clone()))
+            .collect();
+        let contents = batch_file_contents(repo, &missing)?;
+        snapshot.extend(
+            contents
+                .into_iter()
+                .map(|((_, source), content)| (source, content)),
+        );
+        Ok(())
     }
 
     /// Re-keys evidence recorded under a renamed file's old path to its new
@@ -115,10 +126,7 @@ impl CommitRenames {
             .0
             .values()
             .filter_map(|rename| Some((rename, recorded.get(&nfc(&rename.source))?)))
-            .filter(|(_, source)| {
-                let claims = pending.attributions.get(*source);
-                claims.is_some_and(|(_, lines)| !lines.is_empty())
-            })
+            .filter(|(_, source)| pending.attributions.contains_key(*source))
             .collect();
         let requests: Vec<(String, String)> = candidates
             .iter()
@@ -139,7 +147,7 @@ impl CommitRenames {
             else {
                 continue;
             };
-            let Some((source_chars, source_lines)) = pending.attributions.remove(source) else {
+            let Some((_, source_lines)) = pending.attributions.remove(source) else {
                 continue;
             };
             pending.file_contents.remove(source);
@@ -164,24 +172,32 @@ impl CommitRenames {
                 .filter(|_| recency.destination_is_newer(&nfc(source), &destination_key))
                 .filter(|content| share_most_lines(content, committed_content))
                 .cloned();
-            let evidence = if let Some(content) = edited_after_move {
+            let source_is_committed =
+                !recency.claimed.contains_key(&nfc(source)) && !initial.files.contains_key(source);
+            let (content, lines) = if let Some(content) = edited_after_move {
                 let claims = pending
                     .attributions
                     .get(&destination)
                     .map_or(&[][..], |(_, lines)| lines);
                 let lines = continue_claims(&source_content, &source_lines, &content, claims);
-                let chars = line_attributions_to_attributions(&lines, &content, 0);
-                pending.file_contents.insert(destination.clone(), content);
-                (chars, lines)
+                (content, lines)
+            } else if source_is_committed {
+                // Nothing is pending on either path: the claims come from the
+                // commit being amended, and cover only lines that survived.
+                overwritten.insert(destination_key);
+                observed.insert(destination.clone(), committed_content.clone());
+                let lines = continue_claims(&source_content, &source_lines, committed_content, &[]);
+                (committed_content.clone(), lines)
             } else {
                 overwritten.insert(destination_key);
                 observed.insert(destination.clone(), source_observed);
-                pending
-                    .file_contents
-                    .insert(destination.clone(), source_content);
-                (source_chars, source_lines)
+                (source_content, source_lines)
             };
-            pending.attributions.insert(destination.clone(), evidence);
+            let chars = line_attributions_to_attributions(&lines, &content, 0);
+            pending
+                .attributions
+                .insert(destination.clone(), (chars, lines));
+            pending.file_contents.insert(destination.clone(), content);
 
             move_key(&mut initial.files, source, &destination);
             move_key(&mut initial.file_blobs, source, &destination);
@@ -215,7 +231,7 @@ impl CheckpointRecency {
         for (index, checkpoint) in checkpoints.iter().enumerate() {
             for entry in &checkpoint.entries {
                 let path = nfc(&entry.file);
-                if !entry.line_attributions.is_empty() || !entry.attributions.is_empty() {
+                if has_claims(entry) {
                     claimed.insert(path.clone(), index);
                 }
                 seen.insert(path, index);
@@ -229,6 +245,11 @@ impl CheckpointRecency {
     fn destination_is_newer(&self, source: &str, destination: &str) -> bool {
         self.seen.get(destination) > self.claimed.get(source)
     }
+}
+
+/// A deletion leaves one zero-length attribution, which claims nothing.
+fn has_claims(entry: &WorkingLogEntry) -> bool {
+    !entry.line_attributions.is_empty() || entry.attributions.iter().any(|a| a.start < a.end)
 }
 
 /// Claims for a file that was edited again after its move. Lines kept from the

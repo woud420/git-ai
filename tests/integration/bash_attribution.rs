@@ -472,7 +472,7 @@ fn commit_then_ai_checkpoint(repo: &TestRepo, file_path: &Path) {
         .unwrap();
 }
 
-fn codex_bash_call(repo: &TestRepo, shell_effect: impl FnOnce()) {
+pub(crate) fn codex_bash_call(repo: &TestRepo, shell_effect: impl FnOnce()) {
     let root = repo.canonical_path();
     let (session, tool, command) = ("right-after-session", "right-after-tool", "edit files");
     checkpoint_codex(
@@ -568,7 +568,7 @@ fn test_bash_call_keeps_ai_credit_when_only_the_mtime_moved() {
     assert_only_ai_lines(&repo, "example.txt", &["ai edit"]);
 }
 
-fn assert_only_ai_lines(repo: &TestRepo, file_name: &str, ai_lines: &[&str]) {
+pub(crate) fn assert_only_ai_lines(repo: &TestRepo, file_name: &str, ai_lines: &[&str]) {
     let content = fs::read_to_string(repo.path().join(file_name)).unwrap();
     let expected = content
         .lines()

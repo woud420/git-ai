@@ -19,8 +19,11 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const GITHUB_COPILOT_PRE_TOOL_CMD: &str = "checkpoint github-copilot --hook-input stdin";
-const GITHUB_COPILOT_POST_TOOL_CMD: &str = "checkpoint github-copilot --hook-input stdin";
+const GITHUB_COPILOT_CHECKPOINT_CMD: &str = "checkpoint github-copilot --hook-input stdin";
+
+/// Each hook event with the older PascalCase spelling that Copilot still accepts.
+const TOOL_EVENTS: [(&str, &str); 2] =
+    [("preToolUse", "PreToolUse"), ("postToolUse", "PostToolUse")];
 
 pub struct GitHubCopilotInstaller;
 
@@ -66,12 +69,6 @@ impl GitHubCopilotInstaller {
         })
     }
 
-    fn hook_has_desired_command(hook: &Value, desired_hook: &Value) -> bool {
-        ["type", "command", "powershell"]
-            .iter()
-            .all(|field| hook.get(*field) == desired_hook.get(*field))
-    }
-
     fn merge_checkpoint_hook(existing_hook: &Value, desired_hook: &Value) -> Value {
         let mut updated_hook = existing_hook.clone();
         let Some(updated_hook) = updated_hook.as_object_mut() else {
@@ -85,6 +82,80 @@ impl GitHubCopilotInstaller {
         }
 
         Value::Object(updated_hook.clone())
+    }
+
+    fn event_hooks<'a>(hooks: &'a Value, event: &str) -> &'a [Value] {
+        hooks
+            .get(event)
+            .and_then(Value::as_array)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Orders the two spellings of one event as (the one git-ai goes under, the
+    /// other). VS Code keeps only one spelling per file, so git-ai joins the
+    /// user's own hooks instead of adding a key that could replace them.
+    fn order_spellings<'a>(hooks: &Value, current: &'a str, legacy: &'a str) -> (&'a str, &'a str) {
+        let has = |event, ours: bool| {
+            Self::event_hooks(hooks, event)
+                .iter()
+                .any(|hook| Self::is_github_copilot_checkpoint_hook(hook) == ours)
+        };
+        let already_on_legacy = has(legacy, true) && !has(current, true);
+        if has(legacy, false) && (!has(current, false) || already_on_legacy) {
+            (legacy, current)
+        } else {
+            (current, legacy)
+        }
+    }
+
+    /// Leaves exactly one up-to-date git-ai hook per event in `config`, whichever
+    /// spelling older installs used, and every other hook as it was.
+    fn merge_checkpoint_hooks(config: &mut Value, desired_hook: &Value) {
+        if !config.is_object() {
+            *config = json!({});
+        }
+        // Copilot CLI rejected files without a version before 1.0.5.
+        if config.get("version").is_none() {
+            config["version"] = json!(1);
+        }
+        let hooks = &mut config["hooks"];
+        if !hooks.is_object() {
+            *hooks = json!({});
+        }
+
+        for (current, legacy) in TOOL_EVENTS {
+            let (target, other) = Self::order_spellings(hooks, current, legacy);
+            let mut target_hooks = Self::event_hooks(hooks, target).to_vec();
+
+            if let Some(other_hooks) = hooks.get_mut(other).and_then(Value::as_array_mut) {
+                let (ours, theirs): (Vec<_>, Vec<_>) = std::mem::take(other_hooks)
+                    .into_iter()
+                    .partition(Self::is_github_copilot_checkpoint_hook);
+                *other_hooks = theirs;
+                if other_hooks.is_empty()
+                    && let Some(hooks) = hooks.as_object_mut()
+                {
+                    hooks.remove(other);
+                }
+                // Move rather than recreate, to keep fields such as `timeoutSec`.
+                target_hooks.extend(ours.into_iter().map(|mut hook| {
+                    // The spellings match different tool names (`Edit` or `edit`),
+                    // so a moved matcher could stop the hook from ever running.
+                    if let Some(hook) = hook.as_object_mut() {
+                        hook.remove("matcher");
+                    }
+                    hook
+                }));
+            }
+
+            upsert_singleton_hook(
+                &mut target_hooks,
+                desired_hook.clone(),
+                Self::is_github_copilot_checkpoint_hook,
+                |existing, desired| *existing = Self::merge_checkpoint_hook(existing, &desired),
+            );
+            hooks[target] = Value::Array(target_hooks);
+        }
     }
 }
 
@@ -145,26 +216,18 @@ impl HookInstaller for GitHubCopilotInstaller {
         let content = fs::read_to_string(&hooks_path)?;
         let existing: Value = serde_json::from_str(&content).unwrap_or_else(|_| json!({}));
 
-        let pre_desired = Self::checkpoint_hook(&params.binary_path, GITHUB_COPILOT_PRE_TOOL_CMD);
-        let post_desired = Self::checkpoint_hook(&params.binary_path, GITHUB_COPILOT_POST_TOOL_CMD);
-
-        let installed = |hook_name| {
-            has_flat_hook(
-                &existing,
-                hook_name,
-                Self::is_github_copilot_checkpoint_hook,
-            )
-        };
-        let up_to_date = |hook_name, desired: &Value| {
-            has_flat_hook(&existing, hook_name, |hook| {
-                Self::hook_has_desired_command(hook, desired)
+        let installed = TOOL_EVENTS.iter().any(|(current, legacy)| {
+            [current, legacy].into_iter().any(|event| {
+                has_flat_hook(&existing, event, Self::is_github_copilot_checkpoint_hook)
             })
-        };
+        });
+        let mut merged = existing.clone();
+        Self::merge_checkpoint_hooks(
+            &mut merged,
+            &Self::checkpoint_hook(&params.binary_path, GITHUB_COPILOT_CHECKPOINT_CMD),
+        );
 
-        Ok(HookCheckResult::installed(
-            installed("PreToolUse") || installed("PostToolUse"),
-            up_to_date("PreToolUse", &pre_desired) && up_to_date("PostToolUse", &post_desired),
-        ))
+        Ok(HookCheckResult::installed(installed, merged == existing))
     }
 
     fn install_hooks(
@@ -172,58 +235,15 @@ impl HookInstaller for GitHubCopilotInstaller {
         params: &HookInstallerParams,
         dry_run: bool,
     ) -> Result<Option<String>, GitAiError> {
-        let desired_hooks = [
-            (
-                "PreToolUse",
-                Self::checkpoint_hook(&params.binary_path, GITHUB_COPILOT_PRE_TOOL_CMD),
-            ),
-            (
-                "PostToolUse",
-                Self::checkpoint_hook(&params.binary_path, GITHUB_COPILOT_POST_TOOL_CMD),
-            ),
-        ];
+        let desired_hook =
+            Self::checkpoint_hook(&params.binary_path, GITHUB_COPILOT_CHECKPOINT_CMD);
 
         let diff = edit_settings_json(
             &Self::hooks_path(),
             dry_run,
             MissingBehavior::TreatAsEmpty,
             parse_json,
-            |merged| {
-                if !merged.is_object() {
-                    *merged = json!({});
-                }
-                let mut hooks_obj = match merged.get("hooks") {
-                    Some(hooks) if hooks.is_object() => hooks.clone(),
-                    _ => json!({}),
-                };
-
-                for (hook_name, desired_hook) in desired_hooks {
-                    let mut existing_hooks = hooks_obj
-                        .get(hook_name)
-                        .and_then(|v| v.as_array())
-                        .cloned()
-                        .unwrap_or_default();
-
-                    upsert_singleton_hook(
-                        &mut existing_hooks,
-                        desired_hook,
-                        Self::is_github_copilot_checkpoint_hook,
-                        |existing, desired| {
-                            if !Self::hook_has_desired_command(existing, &desired) {
-                                *existing = Self::merge_checkpoint_hook(existing, &desired);
-                            }
-                        },
-                    );
-
-                    if let Some(obj) = hooks_obj.as_object_mut() {
-                        obj.insert(hook_name.to_string(), Value::Array(existing_hooks));
-                    }
-                }
-
-                if let Some(root) = merged.as_object_mut() {
-                    root.insert("hooks".to_string(), hooks_obj);
-                }
-            },
+            |merged| Self::merge_checkpoint_hooks(merged, &desired_hook),
         )?;
 
         if !dry_run {
@@ -248,7 +268,7 @@ impl HookInstaller for GitHubCopilotInstaller {
             MissingBehavior::NoOp,
             parse_json,
             |merged| {
-                for hook_name in ["PreToolUse", "PostToolUse"] {
+                for hook_name in TOOL_EVENTS.into_iter().flat_map(<[&str; 2]>::from) {
                     if let Some(hooks) = merged
                         .get_mut("hooks")
                         .and_then(|hooks| hooks.get_mut(hook_name))

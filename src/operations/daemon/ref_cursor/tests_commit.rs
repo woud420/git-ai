@@ -336,6 +336,17 @@ fn cold_commit_with_offset_at_eof_selects_the_latest_matching_entry() {
 }
 
 #[test]
+fn commit_whose_message_looks_like_a_dry_run_option_claims_its_entry() {
+    assert_eq!(
+        enrich_cold_with_offset_at_eof(
+            &["commit", "-m", "--short"],
+            &[(A, B, "commit: other"), (B, C, "commit: --short")],
+        ),
+        vec![ref_change("HEAD", B, C)]
+    );
+}
+
+#[test]
 fn cold_dry_run_commit_claims_no_older_entry() {
     for flag in ["--dry-run", "--short", "--porcelain", "--long", "-z"] {
         for args in [

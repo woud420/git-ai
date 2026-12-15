@@ -512,24 +512,61 @@ pub fn is_dry_run(args: &[String]) -> bool {
     args.iter().any(|arg| arg == "--dry-run")
 }
 
+/// `git commit` options that take the next argument as their value.
+const COMMIT_VALUE_OPTIONS: &[&str] = &[
+    "author",
+    "cleanup",
+    "date",
+    "file",
+    "fixup",
+    "inter-hunk-context",
+    "message",
+    "pathspec-from-file",
+    "reedit-message",
+    "reuse-message",
+    "squash",
+    "template",
+    "trailer",
+    "unified",
+];
+
 /// Whether `git commit` with these arguments only reports what it would commit.
 /// The output formats `--short`, `--porcelain`, `--long` and `--null` imply
-/// `--dry-run`. Like Git, this accepts abbreviated names and lets a later
-/// `--no-` form cancel an earlier option.
+/// `--dry-run`. Like Git, this accepts abbreviated names, lets a later `--no-`
+/// form cancel an earlier option, and never reads an option's value as an option.
 pub fn is_commit_dry_run(args: &[String]) -> bool {
     let (mut dry_run, mut format, mut null) = (false, false, false);
-    for arg in args.iter().take_while(|arg| *arg != "--") {
-        let (name, enabled) = match arg.strip_prefix("--no-") {
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            break;
+        }
+        let Some(long) = arg.strip_prefix("--") else {
+            let cluster = arg.strip_prefix('-').unwrap_or_default();
+            // The first option with a value ends the cluster: `-am` takes the
+            // next argument, while `-mz` and `-uno` carry their value.
+            let value_at = cluster.find(['m', 'F', 'C', 'c', 't', 'U', 'S', 'u']);
+            null |= cluster[..value_at.unwrap_or(cluster.len())].contains('z');
+            if cluster.ends_with(['m', 'F', 'C', 'c', 't', 'U'])
+                && value_at == Some(cluster.len() - 1)
+            {
+                args.next();
+            }
+            continue;
+        };
+        let (name, enabled) = match long.strip_prefix("no-") {
             Some(name) => (name, false),
-            None => (arg.strip_prefix("--").unwrap_or_default(), true),
+            None => (long, true),
         };
         let names = |option: &str| !name.is_empty() && option.starts_with(name);
         if names("dry-run") {
             dry_run = enabled;
         } else if ["short", "porcelain", "long"].into_iter().any(names) {
             format = enabled;
-        } else if arg == "-z" || names("null") {
+        } else if names("null") {
             null = enabled;
+        } else if enabled && COMMIT_VALUE_OPTIONS.iter().copied().any(names) {
+            args.next();
         }
     }
     dry_run || format || null

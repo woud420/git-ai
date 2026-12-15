@@ -5,8 +5,8 @@ use crate::model::attribution_tracker::{
 use crate::model::authorship_log_serialization::generate_session_id;
 #[cfg(not(any(test, feature = "test-support")))]
 use crate::model::authorship_log_serialization::generate_short_hash;
-use crate::model::checkpoint_request::CheckpointRequest;
 pub use crate::model::checkpoint_request::PreparedPathRole;
+use crate::model::checkpoint_request::{CheckpointRequest, EXPLICIT_EDIT_CAPTURED_AT_MS};
 use crate::model::imara_diff_utils::{
     LineChangeTag, compute_line_changes, content_eq_ignoring_line_endings,
 };
@@ -30,18 +30,15 @@ pub struct FileLineStats {
     pub deletions_sloc: u32,
 }
 
-/// Latest checkpoint state needed to process a file in the next checkpoint.
-#[derive(Debug, Clone)]
-struct PreviousFileState {
-    blob_sha: String,
-    attributions: Vec<Attribution>,
-}
-
 use super::state_error::state_error as checkpoint_error;
 mod head_contents;
 mod known_human_checkpoint_filter;
+mod previous_file_state;
 use head_contents::read_head_contents;
 use known_human_checkpoint_filter::filter_same_content_known_human_files;
+use previous_file_state::{
+    PreviousFileState, build_previous_file_state_maps, reclaim_known_human_edits,
+};
 
 use crate::model::working_log::AgentId;
 
@@ -115,7 +112,7 @@ pub fn execute_resolved_checkpoint_from_daemon(
     repo: &Repository,
     author: &str,
     kind: CheckpointKind,
-    checkpoint_request: CheckpointRequest,
+    mut checkpoint_request: CheckpointRequest,
     mut resolved: ResolvedCheckpointExecution,
 ) -> Result<(), GitAiError> {
     let checkpoint_start = Instant::now();
@@ -225,6 +222,14 @@ pub fn execute_resolved_checkpoint_from_daemon(
         let checkpoint_create_start = Instant::now();
         let mut checkpoint = Checkpoint::new(kind, combined_hash, author.to_string(), entries);
         checkpoint.timestamp = (resolved.ts / 1000) as u64;
+        let captured_secs = checkpoint_request.explicit_edit_captured_secs();
+        checkpoint_request
+            .metadata
+            .remove(EXPLICIT_EDIT_CAPTURED_AT_MS);
+        if kind == CheckpointKind::KnownHuman {
+            // A queued checkpoint can be applied long after the edit it saw.
+            checkpoint.timestamp = captured_secs.unwrap_or(checkpoint.timestamp);
+        }
         checkpoint.line_stats = compute_line_stats(&file_stats);
         checkpoint.trace_id = Some(trace_id);
         checkpoint.delivery_id = checkpoint_request.delivery_id.clone();
@@ -392,44 +397,6 @@ fn save_current_file_states(
 #[doc(hidden)]
 pub fn is_ai_author_id(author_id: &str) -> bool {
     author_id != "human" && !author_id.starts_with("h_")
-}
-
-fn working_log_entry_has_non_human_attribution(entry: &WorkingLogEntry) -> bool {
-    entry
-        .line_attributions
-        .iter()
-        .any(|attr| is_ai_author_id(&attr.author_id))
-        || entry
-            .attributions
-            .iter()
-            .any(|attr| is_ai_author_id(&attr.author_id))
-}
-
-fn build_previous_file_state_maps(
-    previous_checkpoints: &[Checkpoint],
-    initial_attributions: &HashMap<String, Vec<LineAttribution>>,
-) -> (HashMap<String, PreviousFileState>, HashSet<String>) {
-    let mut previous_file_state_by_file: HashMap<String, PreviousFileState> = HashMap::new();
-    let mut ai_touched_files: HashSet<String> = initial_attributions.keys().cloned().collect();
-
-    // Keep only the latest entry for each file.
-    for checkpoint in previous_checkpoints {
-        for entry in &checkpoint.entries {
-            previous_file_state_by_file.insert(
-                entry.file.clone(),
-                PreviousFileState {
-                    blob_sha: entry.blob_sha.clone(),
-                    attributions: entry.attributions.clone(),
-                },
-            );
-
-            if checkpoint.kind.is_ai() || working_log_entry_has_non_human_attribution(entry) {
-                ai_touched_files.insert(entry.file.clone());
-            }
-        }
-    }
-
-    (previous_file_state_by_file, ai_touched_files)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -688,8 +655,16 @@ async fn get_checkpoint_entries(
     );
 
     let precompute_start = Instant::now();
-    let (previous_file_state_by_file, ai_touched_files) =
+    let (mut previous_file_state_by_file, ai_touched_files) =
         build_previous_file_state_maps(previous_checkpoints, &initial_attributions);
+    reclaim_known_human_edits(
+        &mut previous_file_state_by_file,
+        checkpoint_request,
+        file_content_hashes,
+        previous_checkpoints,
+        working_log,
+        &initial_snapshot_contents,
+    );
     tracing::debug!(
         "[BENCHMARK] Precomputing previous state maps took {:?}",
         precompute_start.elapsed()

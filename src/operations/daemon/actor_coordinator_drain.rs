@@ -1,6 +1,8 @@
 use super::*;
 use crate::error::GitAiError;
-use crate::model::checkpoint_request::{CheckpointRequest, PreparedPathRole};
+use crate::model::checkpoint_request::{
+    CheckpointRequest, EXPLICIT_EDIT_CAPTURED_AT_MS, PreparedPathRole,
+};
 use crate::model::repository::error::PersistenceError;
 use crate::model::working_log::CheckpointKind;
 use std::path::Path;
@@ -366,6 +368,18 @@ impl ActorDaemonCoordinator {
                                 continue;
                             }
                         }
+                    }
+
+                    // While a pre-edit is pending, KnownHuman checkpoints for its files
+                    // are dropped above. One already recorded came before the agent's
+                    // edit, so the agent must not take it over.
+                    if checkpoint_kind.is_ai()
+                        && request.metadata.contains_key(EXPLICIT_EDIT_CAPTURED_AT_MS)
+                        && checkpoint_file_paths
+                            .iter()
+                            .any(|f| self.file_has_pending_ai_edit(family, f))
+                    {
+                        request.metadata.remove(EXPLICIT_EDIT_CAPTURED_AT_MS);
                     }
 
                     // Recompute file paths after potential KnownHuman filtering so

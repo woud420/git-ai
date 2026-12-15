@@ -87,6 +87,12 @@ pub struct StreamSource {
     pub external_parent_session_id: Option<String>,
 }
 
+/// Metadata key for when, in Unix milliseconds, the CLI received a report of an
+/// edit the sender saw happen in the files it names: a known-human checkpoint,
+/// or an `agent-v1` edit. The daemon uses it to recognize two reports of the
+/// same edit and drops it before storing the checkpoint.
+pub const EXPLICIT_EDIT_CAPTURED_AT_MS: &str = "explicit_edit_captured_at_ms";
+
 /// A fully-resolved checkpoint request sent from the CLI to the daemon.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CheckpointRequest {
@@ -102,4 +108,15 @@ pub struct CheckpointRequest {
     /// `Checkpoint` so at-least-once outbox replay can deduplicate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_id: Option<String>,
+}
+
+impl CheckpointRequest {
+    pub fn explicit_edit_captured_secs(&self) -> Option<u64> {
+        let millis: u64 = self
+            .metadata
+            .get(EXPLICIT_EDIT_CAPTURED_AT_MS)?
+            .parse()
+            .ok()?;
+        Some(millis / 1000)
+    }
 }

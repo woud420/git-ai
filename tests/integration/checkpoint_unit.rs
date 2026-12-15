@@ -1,5 +1,6 @@
 use crate::repos::test_file::ExpectedLineExt;
 use crate::repos::test_repo::TestRepo;
+use git_ai::model::checkpoint_request::EXPLICIT_EDIT_CAPTURED_AT_MS;
 use git_ai::model::working_log::{AgentId, Checkpoint, CheckpointKind, WorkingLogEntry};
 use git_ai::operations::commands::checkpoint_agent::orchestrator::{
     BaseCommit, CheckpointFile, CheckpointRequest,
@@ -1575,4 +1576,140 @@ fn test_scoped_checkpoint_records_file_deletion() {
         "AI checkpoint should record 3 deleted lines, got {}",
         ai_checkpoint.line_stats.deletions
     );
+}
+
+/// Applies a checkpoint of `content` for `file` at `applied_secs`, as reported
+/// by its sender at `reported_secs`, and returns the file's latest checkpoint.
+fn apply_reported_edit(
+    repo: &TestRepo,
+    kind: CheckpointKind,
+    file: &str,
+    content: &str,
+    reported_secs: Option<u64>,
+    applied_secs: u64,
+) -> Checkpoint {
+    let gitai_repo = find_repository_in_path(repo.path().to_str().unwrap()).unwrap();
+    let base_commit = gitai_repo.head().unwrap().target().unwrap();
+    let request = CheckpointRequest {
+        trace_id: "reported-edit".to_string(),
+        checkpoint_kind: kind,
+        agent_id: kind.is_ai().then(|| AgentId {
+            tool: "mock_ai".to_string(),
+            id: "reported-edit".to_string(),
+            model: "test".to_string(),
+        }),
+        files: Vec::new(),
+        path_role: PreparedPathRole::Edited,
+        stream_source: None,
+        metadata: reported_secs
+            .map(|secs| {
+                (
+                    EXPLICIT_EDIT_CAPTURED_AT_MS.to_string(),
+                    (secs * 1000).to_string(),
+                )
+            })
+            .into_iter()
+            .collect(),
+        delivery_id: None,
+    };
+    let resolved = ResolvedCheckpointExecution {
+        base_commit: base_commit.clone(),
+        ts: u128::from(applied_secs) * 1000,
+        files: vec![file.to_string()],
+        dirty_files: HashMap::from([(file.to_string(), Arc::from(content))]),
+    };
+    execute_resolved_checkpoint_from_daemon(&gitai_repo, "Person", kind, request, resolved)
+        .unwrap();
+
+    let working_log = gitai_repo
+        .storage
+        .working_log_for_base_commit(&base_commit)
+        .unwrap();
+    let checkpoints = working_log.read_all_checkpoints().unwrap();
+    checkpoints
+        .into_iter()
+        .rfind(|checkpoint| checkpoint.entries.iter().any(|entry| entry.file == file))
+        .unwrap()
+}
+
+/// Queued checkpoints can be applied together long after they were sent, so the
+/// limit applies to when the two reports were made, whichever came first.
+#[test]
+fn test_known_human_reclaim_window_is_measured_between_the_reports() {
+    let (repo, _, _) = setup_repo_with_base_commit();
+    let human_at = 1_000;
+    for (agent_at, reclaimed) in [
+        (Some(1_000), true),
+        (Some(1_003), true),
+        (Some(1_004), false),
+        (Some(997), true),
+        (Some(996), false),
+        (None, false),
+    ] {
+        let file = format!("{agent_at:?}.txt");
+        let human = apply_reported_edit(
+            &repo,
+            CheckpointKind::KnownHuman,
+            &file,
+            "edit\n",
+            Some(human_at),
+            5_000,
+        );
+        assert_eq!(human.timestamp, human_at);
+
+        let agent = apply_reported_edit(
+            &repo,
+            CheckpointKind::AiAgent,
+            &file,
+            "edit\n",
+            agent_at,
+            5_001,
+        );
+        assert_eq!(
+            agent.kind.is_ai(),
+            reclaimed,
+            "agent reported at {agent_at:?}"
+        );
+        assert_eq!(agent.agent_metadata, None, "the report time is not stored");
+    }
+}
+
+/// Anything recorded for the file after the known-human checkpoint ends its
+/// claim to be the agent's edit, even if the content is back to what it was.
+#[test]
+fn test_known_human_is_not_reclaimed_past_a_later_checkpoint() {
+    let (repo, _, _) = setup_repo_with_base_commit();
+    let apply =
+        |kind, content| apply_reported_edit(&repo, kind, "f.txt", content, Some(1_000), 1_000);
+    apply(CheckpointKind::KnownHuman, "edit\n");
+    apply(CheckpointKind::Human, "edit\nmore\n");
+    apply(CheckpointKind::Human, "edit\n");
+
+    let latest = apply(CheckpointKind::AiAgent, "edit\n");
+
+    assert_eq!(latest.kind, CheckpointKind::Human);
+}
+
+/// With the earlier content gone, the person's older line cannot be told from
+/// the agent's, so the human credit stays.
+#[test]
+fn test_known_human_is_not_reclaimed_when_the_earlier_content_is_unreadable() {
+    let (repo, _, _) = setup_repo_with_base_commit();
+    let apply =
+        |kind, content| apply_reported_edit(&repo, kind, "f.txt", content, Some(1_000), 1_000);
+    let earlier = apply(CheckpointKind::KnownHuman, "older human line\n");
+    let recorded = apply(CheckpointKind::KnownHuman, "older human line\nedit\n");
+    let working_log = repo.current_working_logs();
+    std::fs::remove_file(
+        working_log
+            .dir
+            .join("blobs")
+            .join(&earlier.entries[0].blob_sha),
+    )
+    .unwrap();
+
+    let latest = apply(CheckpointKind::AiAgent, "older human line\nedit\n");
+
+    assert_eq!(latest.kind, CheckpointKind::KnownHuman);
+    assert_eq!(latest.entries[0].blob_sha, recorded.entries[0].blob_sha);
 }

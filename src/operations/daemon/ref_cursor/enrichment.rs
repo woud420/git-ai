@@ -7,6 +7,7 @@ impl RefCursor {
         state: &FamilyState,
     ) -> Result<HashMap<String, String>, GitAiError> {
         cmd.ref_changes.clear();
+        cmd.merge_fast_forward = false;
         self.initialize_from_command_reflog_start_offsets(cmd)?;
         let command_start_refs =
             refs_at_reflog_start_offsets(&self.family, &cmd.reflog_start_offsets)?;
@@ -64,12 +65,7 @@ impl RefCursor {
                     ..self.head_expected_transition(cmd, state)
                 },
             ),
-            "merge" => self.consume_head_transition_for_command(
-                cmd,
-                state,
-                &["merge"],
-                self.head_expected_transition(cmd, state),
-            ),
+            "merge" => self.enrich_merge(cmd, state, &command_start_refs),
             "cherry-pick" => self.enrich_cherry_pick(cmd, state),
             "rebase" => self.consume_rebase_transition(cmd, state),
             "pull" => self.consume_pull_transition(cmd, state),

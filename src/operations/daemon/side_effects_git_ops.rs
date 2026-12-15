@@ -233,7 +233,7 @@ impl ActorDaemonCoordinator {
         repo.storage.rename_working_log(&old_head, &new_head)
     }
 
-    /// For pull events whose HEAD moved fast-forward, migrate the working log
+    /// For pulls and merges whose HEAD moved fast-forward, migrate the working log
     /// from old to new head.
     pub(crate) fn handle_pull_fast_forward_working_log(
         cmd: &crate::model::domain::NormalizedCommand,

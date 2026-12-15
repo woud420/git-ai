@@ -555,6 +555,7 @@ impl CiContext {
         // Check if the fork has notes
         let mut ls_remote_args = repo.global_args_for_exec();
         ls_remote_args.push("ls-remote".to_string());
+        ls_remote_args.push("--".to_string());
         ls_remote_args.push(fork_url.to_string());
         ls_remote_args.push("refs/notes/ai".to_string());
 
@@ -584,6 +585,7 @@ impl CiContext {
         fetch_args.push("--no-write-fetch-head".to_string());
         fetch_args.push("--no-write-commit-graph".to_string());
         fetch_args.push("--no-auto-maintenance".to_string());
+        fetch_args.push("--".to_string());
         fetch_args.push(fork_url.to_string());
         fetch_args.push(fetch_refspec);
 

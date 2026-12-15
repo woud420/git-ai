@@ -467,6 +467,7 @@ impl ActorDaemonCoordinator {
                 }
                 crate::model::domain::SemanticEvent::CommitAmended { old_head, new_head } => {
                     self.handle_commit_amended(
+                        cmd,
                         &worktree,
                         old_head,
                         new_head,

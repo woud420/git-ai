@@ -34,10 +34,12 @@ mod reflog_io;
 mod span_clamping;
 mod stash_update_ref;
 mod types;
+mod unseen_moves;
 
 pub use types::RefCursor;
 
 pub(crate) use reflog_io::capture_reflog_start_offsets_for_worktree;
+pub(crate) use unseen_moves::branch_tips_unseen_by_head;
 
 // Re-export the module-private items so every submodule's `use super::*;` can
 // see the shared types and free functions defined in sibling modules.
@@ -64,6 +66,8 @@ mod tests_reflog_rebase;
 mod tests_reset_update_ref;
 #[cfg(test)]
 mod tests_span_walk;
+#[cfg(test)]
+mod tests_unseen_moves;
 
 #[cfg(test)]
 mod tests_continuation;

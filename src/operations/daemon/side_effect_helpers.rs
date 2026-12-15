@@ -272,6 +272,7 @@ pub fn apply_checkpoint_side_effect(mut request: CheckpointRequest) -> Result<()
         return Ok(());
     };
 
+    super::stranded_working_log::recover(&repo, &resolved.base_commit, None)?;
     crate::operations::daemon::checkpoint::execute_resolved_checkpoint_from_daemon(
         &repo,
         &author,

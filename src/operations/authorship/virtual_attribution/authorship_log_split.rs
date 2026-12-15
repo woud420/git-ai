@@ -1,12 +1,12 @@
 use super::carryover_merge::diff_hunks_between_contents;
 use super::log_split_stages::{
-    append_committed_attestations, collect_commit_and_workdir_hunks, extend_pathspecs_for_renames,
-    fill_committed_gaps, filter_committed_overlap_from_unstaged, resolve_rename_map,
+    append_committed_attestations, collect_commit_and_workdir_hunks, fill_committed_gaps,
+    filter_committed_overlap_from_unstaged,
 };
 use super::types::{AuthorshipLogDiffContext, VirtualAttributions};
 use crate::error::GitAiError;
 use crate::model::attribution_tracker::LineAttribution;
-use crate::model::authorship_log::{LineRange, is_ai_author_id};
+use crate::model::authorship_log::LineRange;
 use crate::model::hunk_shift::apply_hunk_shifts_to_line_attributions;
 use crate::model::repository::error::PersistenceError;
 use crate::model::working_log::InitialAttributions;
@@ -16,13 +16,16 @@ use unicode_normalization::UnicodeNormalization;
 impl VirtualAttributions {
     /// As [`Self::to_authorship_log_and_initial_working_log`], but accepts a
     /// pre-computed parent→commit `DiffTreeResult` so a batched caller (e.g. the
-    /// rebase conflict-resolution driver) can supply renames + committed hunks
-    /// from a single batched `diff-tree` instead of this method spawning its own
-    /// per-commit `git diff` / `git diff-tree`.
+    /// rebase conflict-resolution driver) can supply committed hunks from a
+    /// single batched `diff-tree` instead of this method spawning its own
+    /// per-commit `git diff`.
     ///
     /// When the context has no precomputed diff, it may override the diff base
-    /// used only for committed-hunk and rename classification. Other
-    /// reconciliation still uses `parent_sha`.
+    /// used only for committed-hunk classification. Other reconciliation still
+    /// uses `parent_sha`.
+    ///
+    /// Evidence is looked up by the path it has in the commit. Callers follow
+    /// renames first (see `CommitRenames::follow`).
     pub(crate) fn to_authorship_log_and_initial_working_log_with_precomputed_diff(
         &self,
         repo: &crate::operations::git::repository::Repository,
@@ -48,29 +51,13 @@ impl VirtualAttributions {
         let mut initial_sessions: BTreeMap<String, SessionRecord> = BTreeMap::new();
         let mut initial_file_contents: HashMap<String, String> = HashMap::new();
 
-        // Detect renames so we can look up committed hunks by new path when
-        // the working log references the old path. A batched caller may supply
-        // the parent→commit diff (renames included); otherwise spawn per-commit.
-        //
         // The persisted working-log base can be an older ref tip on daemon
         // fast-forward paths. Diff classification must still be bounded to the
         // finalized commit, while carryover reconciliation below continues to
         // use the original working-log base.
-        let precomputed_parent_diff = diff_context.precomputed_parent_diff;
         let fallback_diff_base = diff_context
             .fallback_committed_diff_base
             .unwrap_or(parent_sha);
-        let rename_map = resolve_rename_map(
-            repo,
-            parent_sha,
-            fallback_diff_base,
-            precomputed_parent_diff,
-            commit_sha,
-        );
-
-        // Extend pathspecs with renamed-to paths so diff_added_lines doesn't filter them out.
-        let extended_pathspecs = extend_pathspecs_for_renames(pathspecs, &rename_map);
-        let effective_pathspecs = extended_pathspecs.as_deref();
 
         // Collect committed hunks (commit coordinates) and unstaged hunks (workdir coordinates).
         // All git spawns happen here, before the per-file loop.
@@ -79,7 +66,7 @@ impl VirtualAttributions {
             parent_sha,
             fallback_diff_base,
             commit_sha,
-            effective_pathspecs,
+            pathspecs,
             final_state_snapshot,
             diff_context,
         )?;
@@ -151,32 +138,14 @@ impl VirtualAttributions {
 
             // Expand this file's ranges to sorted Vecs for binary_search, so the
             // per-line loop below does not rescan every range for every line.
-            let unstaged_lookup = hunks.unstaged.get(&nfc_file_path).or_else(|| {
-                rename_map
-                    .get(&nfc_file_path)
-                    .and_then(|np| hunks.unstaged.get(np))
-            });
-            let unstaged_lines = sorted_lines(unstaged_lookup);
-
-            let pending_ranges = pending_hunks.get(&nfc_file_path).or_else(|| {
-                rename_map
-                    .get(&nfc_file_path)
-                    .and_then(|path| pending_hunks.get(path))
-            });
-            let pending_lines = sorted_lines(pending_ranges);
-
-            // Committed hunks for this file are keyed by new path after renames.
-            let file_committed_hunks = hunks.committed.get(&nfc_file_path).or_else(|| {
-                rename_map
-                    .get(&nfc_file_path)
-                    .and_then(|np| hunks.committed.get(np))
-            });
+            let unstaged_lines = sorted_lines(hunks.unstaged.get(&nfc_file_path));
+            let pending_lines = sorted_lines(pending_hunks.get(&nfc_file_path));
+            let file_committed_hunks = hunks.committed.get(&nfc_file_path);
             let committed_lines = sorted_lines(file_committed_hunks);
 
             // Classify each workdir line as committed or uncommitted.
             let mut committed_lines_map: HashMap<String, Vec<u32>> = HashMap::new();
             let mut uncommitted_lines_map: HashMap<String, Vec<u32>> = HashMap::new();
-            let is_renamed_file = rename_map.contains_key(&nfc_file_path);
 
             for line_attr in line_attrs {
                 for workdir_line_num in line_attr.start_line..=line_attr.end_line {
@@ -201,14 +170,6 @@ impl VirtualAttributions {
                                 .entry(line_attr.author_id.clone())
                                 .or_default()
                                 .push(commit_line_num);
-                        } else if is_renamed_file && is_ai_author_id(&line_attr.author_id) {
-                            // For renamed files, git blame attributes ALL lines to
-                            // this commit.  Include AI lines even outside committed
-                            // hunks so they have an attestation entry.
-                            committed_lines_map
-                                .entry(line_attr.author_id.clone())
-                                .or_default()
-                                .push(commit_line_num);
                         }
                     }
                 }
@@ -226,11 +187,10 @@ impl VirtualAttributions {
 
             // Emit attestation entries.  Attestation path uses NFC (diff-key space).
             if !committed_lines_map.is_empty() {
-                let attestation_path = rename_map.get(&nfc_file_path).unwrap_or(&nfc_file_path);
                 append_committed_attestations(
                     &mut authorship_log,
                     committed_lines_map,
-                    attestation_path,
+                    &nfc_file_path,
                 );
             }
 
@@ -241,10 +201,8 @@ impl VirtualAttributions {
                     &mut initial_humans,
                     &mut initial_sessions,
                 );
-                let initial_path = rename_map.get(file_path).unwrap_or(file_path);
-                initial_files.insert(initial_path.clone(), uncommitted_attrs);
+                initial_files.insert(file_path.clone(), uncommitted_attrs);
                 self.record_initial_file(
-                    initial_path,
                     file_path,
                     &nfc_file_path,
                     hunks.carryover_snapshot.as_ref(),

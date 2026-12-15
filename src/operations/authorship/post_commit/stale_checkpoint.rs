@@ -5,7 +5,7 @@ use crate::model::imara_diff_utils::content_eq_ignoring_line_endings;
 use crate::model::working_log::{Checkpoint, InitialAttributions, WorkingLogEntry};
 use crate::operations::authorship::checkpoint_history::historical_attributions;
 use crate::operations::authorship::virtual_attribution::{
-    VirtualAttributions, diff_hunks_between_contents,
+    CommitRenames, VirtualAttributions, diff_hunks_between_contents,
 };
 use crate::operations::git::repo_storage::PersistedWorkingLog;
 use crate::operations::git::repository::{Repository, batch_read_paths_at_treeishes};
@@ -18,6 +18,7 @@ pub(super) struct CheckpointEvidence<'a> {
     pub initial: &'a InitialAttributions,
     pub attribution_metadata: &'a VirtualAttributions,
     pub observed: &'a HashMap<String, String>,
+    pub renames: &'a CommitRenames,
 }
 
 impl CheckpointEvidence<'_> {
@@ -49,7 +50,7 @@ impl CheckpointEvidence<'_> {
             .iter()
             .flat_map(|path| {
                 [
-                    (parent.to_owned(), (*path).clone()),
+                    (parent.to_owned(), self.renames.parent_path(path).to_owned()),
                     (commit.to_owned(), (*path).clone()),
                 ]
             })
@@ -80,7 +81,7 @@ impl CheckpointEvidence<'_> {
                 continue;
             }
             let parent_content = contents
-                .get(&(parent.to_owned(), (*path).clone()))
+                .get(&(parent.to_owned(), self.renames.parent_path(path).to_owned()))
                 .map(String::as_str)
                 .unwrap_or_default();
             let committed_lines: HashSet<_> = ranges.iter().flat_map(LineRange::expand).collect();

@@ -4,6 +4,7 @@ use crate::model::imara_diff_utils::{
     content_eq_ignoring_line_endings, normalize_line_endings, split_lines_with_terminators,
 };
 use crate::operations::authorship::diff_base::empty_tree_for;
+use crate::operations::git::path_format::unescape_git_path;
 use crate::operations::git::repository::{Repository, batch_read_paths_at_treeishes};
 use std::collections::{HashMap, HashSet};
 
@@ -59,7 +60,7 @@ pub(super) fn detect_renames_in_commit(
             // Format: :old_mode new_mode old_hash new_hash Rxx\told_path\tnew_path
             let parts: Vec<&str> = line.split('\t').collect();
             if parts.len() == 3 {
-                renames.insert(parts[1].to_string(), parts[2].to_string());
+                renames.insert(unescape_git_path(parts[1]), unescape_git_path(parts[2]));
             }
         }
     }

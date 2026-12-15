@@ -1,4 +1,5 @@
 use super::carryover_merge::{checkout_merge_rebased_content, merged_carryover_content_pure};
+use super::commit_renames::CommitRenames;
 use super::diff_utils::batch_file_contents;
 use crate::error::GitAiError;
 use crate::operations::git::repository::Repository;
@@ -51,7 +52,12 @@ pub(super) fn build_carryover_snapshot(
     commit_sha: &str,
     pathspecs: Option<&HashSet<String>>,
     observed_snapshot: &HashMap<String, String>,
+    renames: Option<&CommitRenames>,
 ) -> Result<HashMap<String, String>, GitAiError> {
+    let parent_request = |path: &str| {
+        let parent_path = renames.map_or(path, |renames| renames.parent_path(path));
+        (parent_sha.to_string(), parent_path.to_string())
+    };
     let file_paths: HashSet<String> = match pathspecs {
         Some(paths) => paths.iter().cloned().collect(),
         None => observed_snapshot.keys().cloned().collect(),
@@ -64,7 +70,7 @@ pub(super) fn build_carryover_snapshot(
     for file_path in &file_paths {
         requests.push((commit_sha.to_string(), file_path.clone()));
         if parent_sha != "initial" && observed_snapshot.contains_key(file_path) {
-            requests.push((parent_sha.to_string(), file_path.clone()));
+            requests.push(parent_request(file_path));
         }
     }
     let contents = batch_file_contents(repo, &requests)?;
@@ -80,7 +86,7 @@ pub(super) fn build_carryover_snapshot(
                 String::new()
             } else {
                 contents
-                    .get(&(parent_sha.to_string(), file_path.clone()))
+                    .get(&parent_request(&file_path))
                     .cloned()
                     .unwrap_or_default()
             };

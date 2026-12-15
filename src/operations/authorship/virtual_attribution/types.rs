@@ -1,3 +1,4 @@
+use super::commit_renames::CommitRenames;
 use crate::model::attribution_tracker::{Attribution, LineAttribution};
 use crate::model::authorship_log::{HumanRecord, PromptRecord, SessionRecord};
 use crate::model::authorship_log_serialization::AuthorshipLog;
@@ -32,6 +33,8 @@ pub(crate) struct AuthorshipLogDiffContext<'a> {
     /// The `-U0` diff from `fallback_committed_diff_base` to the commit with
     /// no pathspec, when the caller already has it for its own use.
     pub committed_diff_text: Option<&'a str>,
+    /// The commit's renames, when the caller re-keyed its evidence to follow them.
+    pub renames: Option<&'a CommitRenames>,
 }
 
 impl VirtualAttributions {

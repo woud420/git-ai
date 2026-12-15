@@ -2,7 +2,7 @@ use super::attestation::committed_hunks_from_diff_result;
 use super::carryover_snapshot::build_carryover_snapshot;
 use super::diff_utils::{
     collect_committed_hunks, collect_unstaged_hunks, collect_unstaged_hunks_from_snapshot,
-    committed_hunks_from_added_lines, detect_renames_in_commit,
+    committed_hunks_from_added_lines,
 };
 use super::types::{AuthorshipLogDiffContext, VirtualAttributions};
 use crate::error::GitAiError;
@@ -13,7 +13,6 @@ use crate::model::authorship_log::{
 use crate::model::authorship_log_serialization::{AttestationEntry, AuthorshipLog};
 use crate::model::working_log::CheckpointKind;
 use crate::operations::git::repository::{Repository, added_lines_if_pathspecs_cover};
-use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Output of the pre-loop hunk collection phase.
@@ -26,47 +25,6 @@ pub(super) struct CommitAndWorkdirHunks {
 }
 
 // ── free helpers ──────────────────────────────────────────────────────────────
-
-/// Build the rename map (old_path → new_path) for a single commit.
-///
-/// When a precomputed diff is available its rename pairs are used directly.
-/// Otherwise `detect_renames_in_commit` is called; errors are swallowed
-/// (unwrap_or_default) so a rename-detection failure only loses rename
-/// awareness rather than aborting the whole note.
-pub(super) fn resolve_rename_map(
-    repo: &Repository,
-    parent_sha: &str,
-    fallback_diff_base: &str,
-    precomputed: Option<&crate::operations::authorship::rewrite::DiffTreeResult>,
-    commit_sha: &str,
-) -> HashMap<String, String> {
-    if let Some(diff) = precomputed {
-        diff.renames.iter().cloned().collect()
-    } else if parent_sha != "initial" {
-        detect_renames_in_commit(repo, fallback_diff_base, commit_sha).unwrap_or_default()
-    } else {
-        HashMap::new()
-    }
-}
-
-/// Extend `pathspecs` with the renamed-to paths so downstream diff commands
-/// don't filter them out.  Returns `Cow::Borrowed` when no extension is needed.
-pub(super) fn extend_pathspecs_for_renames<'a>(
-    pathspecs: Option<&'a HashSet<String>>,
-    rename_map: &HashMap<String, String>,
-) -> Option<Cow<'a, HashSet<String>>> {
-    if rename_map.is_empty() {
-        return pathspecs.map(Cow::Borrowed);
-    }
-    let ps_ref = pathspecs?;
-    let mut ps = ps_ref.clone();
-    for (old_path, new_path) in rename_map {
-        if ps.contains(old_path) {
-            ps.insert(new_path.clone());
-        }
-    }
-    Some(Cow::Owned(ps))
-}
 
 /// Collect all hunk data needed before the per-file attribution loop.
 ///
@@ -99,6 +57,7 @@ pub(super) fn collect_commit_and_workdir_hunks(
             commit_sha,
             effective_pathspecs,
             snapshot,
+            diff_context.renames,
         )?)
     } else {
         None
@@ -222,8 +181,7 @@ pub(super) fn fill_committed_gaps(
 /// Emit attestation entries from `committed_lines_map` into `authorship_log`.
 ///
 /// Skips the legacy "human" sentinel.  Uses `LineRange::compress_lines` for
-/// range encoding.  `attestation_path` must be pre-computed by the caller as
-/// `rename_map.get(&nfc_file_path).unwrap_or(&nfc_file_path)`.
+/// range encoding.  `attestation_path` must be NFC.
 pub(super) fn append_committed_attestations(
     authorship_log: &mut AuthorshipLog,
     committed_lines_map: HashMap<String, Vec<u32>>,
@@ -299,28 +257,24 @@ impl VirtualAttributions {
     /// Record the initial file content for the working-log.
     ///
     /// Lookup order follows the NFC/raw asymmetry documented in the module:
-    /// snapshot uses `initial_path`-then-raw; `self.file_contents` uses raw-then-NFC.
+    /// the snapshot uses the raw path; `self.file_contents` uses raw-then-NFC.
     pub(super) fn record_initial_file(
         &self,
-        initial_path: &str,
         file_path: &str,
         nfc_file_path: &str,
         carryover_snapshot: Option<&HashMap<String, String>>,
         initial_file_contents: &mut HashMap<String, String>,
     ) {
         if let Some(snapshot) = carryover_snapshot {
-            if let Some(content) = snapshot
-                .get(initial_path)
-                .or_else(|| snapshot.get(file_path))
-            {
-                initial_file_contents.insert(initial_path.to_owned(), content.clone());
+            if let Some(content) = snapshot.get(file_path) {
+                initial_file_contents.insert(file_path.to_owned(), content.clone());
             }
         } else if let Some(content) = self
             .file_contents
             .get(file_path)
             .or_else(|| self.file_contents.get(nfc_file_path))
         {
-            initial_file_contents.insert(initial_path.to_owned(), content.clone());
+            initial_file_contents.insert(file_path.to_owned(), content.clone());
         }
     }
 

@@ -429,3 +429,42 @@ fn slow_family_side_effect_does_not_stall_other_families() {
     repo.filename("a-second.txt")
         .assert_committed_lines(lines!["second".unattributed_human()]);
 }
+
+#[test]
+#[cfg(not(windows))]
+fn first_commit_in_a_repository_seen_only_through_read_only_polls_is_attributed() {
+    // The readiness probe registers the fixture's own repository, so use
+    // another one that this daemon has never seen.
+    let repo = TestRepo::new_dedicated_daemon();
+    let other = tempfile::tempdir().expect("create unseen repository directory");
+    let unseen = other.path().join("unseen");
+    initialize_family_repo(&repo, &unseen);
+
+    let harness = WorkdirRaceHarness::new(&repo, repo.daemon_trace_socket_path());
+    harness.run_traced_git(&unseen, &["config", "--get", "user.name"]);
+    fs::write(unseen.join("base.txt"), "base\n").unwrap();
+    harness.run_traced_git(&unseen, &["add", "base.txt"]);
+    harness.run_traced_git(&unseen, &["commit", "-m", "base"]);
+    harness.run_traced_git(&unseen, &["reflog", "show"]);
+
+    fs::write(unseen.join("ai.txt"), "ai line\n").unwrap();
+    family_b_git_ai(&repo, &unseen, &["checkpoint", "mock_ai", "ai.txt"]);
+    harness.run_traced_git(&unseen, &["add", "ai.txt"]);
+    harness.run_traced_git(&unseen, &["commit", "-m", "ai edit"]);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !family_b_note_exists(&repo, &unseen) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the commit in the unseen repository never got its note"
+        );
+        thread::sleep(Duration::from_millis(25));
+    }
+    let blame = family_git_ai_command(&repo, &unseen, &["blame", "ai.txt"])
+        .output()
+        .expect("run blame in the unseen repository");
+    assert!(blame.status.success(), "blame failed: {blame:?}");
+    TestFile::assert_committed_blame_output(
+        &String::from_utf8_lossy(&blame.stdout),
+        lines!["ai line".ai()],
+    );
+}

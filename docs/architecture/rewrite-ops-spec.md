@@ -224,6 +224,28 @@ additional operation-time evidence before broader support can be claimed.
 Pathspec reset (`git reset -- path`) only unstages; it does not move HEAD and
 needs no committed-record migration.
 
+### Branch moved from another worktree
+
+`git update-ref` in one worktree can move a branch that another worktree has
+checked out. The pending working log of that other worktree then stays under the
+old tip. Handling of `update-ref` does not look for such worktrees, because that
+work would grow with their number.
+
+Instead, the affected worktree repairs its own log just before it applies a
+checkpoint, commit, or amend, and only if it has no pending attribution for the
+commit it starts from:
+
+1. Read the end (64 KiB) of the worktree's HEAD log and of its branch's log.
+   Git logs the move only for the branch, so the HEAD log shows a gap.
+2. Follow the branch log back, without a break, to the HEAD tip before the gap.
+3. Take the newest of those tips that has pending attribution, at most four
+   moves back, and require each move since then to be a fast-forward. This needs
+   at most four `merge-base --is-ancestor` calls.
+4. Move that working log to the current base.
+
+If any step fails, nothing moves (I4). Disabled reflogs, a rewrite, or more than
+four moves since the last checkpoint therefore leave the edits unattributed.
+
 ### Orphan branches with pending checkpoints
 
 Successful `git checkout --orphan <branch>` and `git switch --orphan <branch>`

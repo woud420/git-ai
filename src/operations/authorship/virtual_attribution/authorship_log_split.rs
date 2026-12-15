@@ -109,7 +109,7 @@ impl VirtualAttributions {
             let rebased_line_attrs;
             let line_attrs: &[LineAttribution] = if let Some(snapshot) = &hunks.carryover_snapshot {
                 // Snapshot lookup: NFC-then-raw (diff keys are NFC).
-                let carryover_content = snapshot
+                let carryover_file = snapshot
                     .get(&nfc_file_path)
                     .or_else(|| snapshot.get(file_path))
                     .ok_or_else(|| {
@@ -141,7 +141,8 @@ impl VirtualAttributions {
                             ),
                         }
                     })?;
-                let shift_hunks = diff_hunks_between_contents(observed_content, carryover_content);
+                let shift_hunks =
+                    diff_hunks_between_contents(observed_content, &carryover_file.reconciled);
                 rebased_line_attrs =
                     apply_hunk_shifts_to_line_attributions(line_attrs, &shift_hunks);
                 &rebased_line_attrs

@@ -45,13 +45,19 @@ pub fn checkout_merge_final_state_snapshot(
     Ok(final_state)
 }
 
+/// One file's content in the commit and after reconciling pending edits with it.
+pub(super) struct CarryoverFile {
+    pub committed: String,
+    pub reconciled: String,
+}
+
 pub(super) fn build_carryover_snapshot(
     repo: &Repository,
     parent_sha: &str,
     commit_sha: &str,
     pathspecs: Option<&HashSet<String>>,
     observed_snapshot: &HashMap<String, String>,
-) -> Result<HashMap<String, String>, GitAiError> {
+) -> Result<HashMap<String, CarryoverFile>, GitAiError> {
     let file_paths: HashSet<String> = match pathspecs {
         Some(paths) => paths.iter().cloned().collect(),
         None => observed_snapshot.keys().cloned().collect(),
@@ -71,11 +77,11 @@ pub(super) fn build_carryover_snapshot(
 
     let mut carryover_snapshot = HashMap::new();
     for file_path in file_paths {
-        let committed_content = contents
+        let committed = contents
             .get(&(commit_sha.to_string(), file_path.clone()))
             .cloned()
             .unwrap_or_default();
-        let content = if let Some(observed_content) = observed_snapshot.get(&file_path) {
+        let reconciled = if let Some(observed_content) = observed_snapshot.get(&file_path) {
             let parent_content = if parent_sha == "initial" {
                 String::new()
             } else {
@@ -84,11 +90,17 @@ pub(super) fn build_carryover_snapshot(
                     .cloned()
                     .unwrap_or_default()
             };
-            merged_carryover_content_pure(&parent_content, &committed_content, observed_content)
+            merged_carryover_content_pure(&parent_content, &committed, observed_content)
         } else {
-            committed_content
+            committed.clone()
         };
-        carryover_snapshot.insert(file_path, content);
+        carryover_snapshot.insert(
+            file_path,
+            CarryoverFile {
+                committed,
+                reconciled,
+            },
+        );
     }
 
     Ok(carryover_snapshot)

@@ -11,6 +11,137 @@ fn fake_copilot_transcript_path(repo: &TestRepo) -> String {
         .to_string()
 }
 
+fn checkpoint_copilot_hook(repo: &TestRepo, input: &serde_json::Value) {
+    let output = repo
+        .git_ai_with_stdin(
+            &["checkpoint", "github-copilot", "--hook-input", "stdin"],
+            input.to_string().as_bytes(),
+        )
+        .unwrap();
+    // A rejected hook still exits 0, so only the message shows it.
+    assert!(!output.contains("preset error"), "{input}: {output}");
+}
+
+/// Sends one Copilot edit that appends "AI line" to a committed file, commits
+/// it, and checks that only that line is credited to the agent.
+fn assert_copilot_edit_is_attributed(
+    repo: &TestRepo,
+    pre: &serde_json::Value,
+    post: &serde_json::Value,
+) {
+    let path = repo.path().join("example.txt");
+    std::fs::write(&path, "Existing line\n").unwrap();
+    repo.stage_all_and_commit("Initial commit").unwrap();
+
+    checkpoint_copilot_hook(repo, pre);
+    std::fs::write(&path, "Existing line\nAI line\n").unwrap();
+    checkpoint_copilot_hook(repo, post);
+
+    repo.stage_all_and_commit("Copilot edit").unwrap();
+    repo.filename("example.txt")
+        .assert_committed_lines(crate::lines![
+            "Existing line".unattributed_human(),
+            "AI line".ai()
+        ]);
+}
+
+#[test]
+fn copilot_camelcase_event_names_attribute_cli_edit() {
+    let repo = TestRepo::new();
+    let hook = |event: &str| {
+        json!({
+            "hook_event_name": event,
+            "session_id": "copilot-camelcase",
+            "cwd": repo.path(),
+            "tool_name": "Edit",
+            "tool_input": {"path": repo.path().join("example.txt")}
+        })
+    };
+    assert_copilot_edit_is_attributed(&repo, &hook("preToolUse"), &hook("postToolUse"));
+}
+
+#[test]
+fn copilot_camelcase_event_names_attribute_vscode_edit() {
+    let repo = TestRepo::new();
+    let hook = |event: &str| {
+        json!({
+            "hookEventName": event,
+            "sessionId": "copilot-camelcase-vscode",
+            "transcriptPath": fake_copilot_transcript_path(&repo),
+            "cwd": repo.path(),
+            "toolName": "replace_string_in_file",
+            "toolInput": {"filePath": repo.path().join("example.txt")},
+            "toolUseId": "call-vscode"
+        })
+    };
+    assert_copilot_edit_is_attributed(&repo, &hook("preToolUse"), &hook("postToolUse"));
+}
+
+/// Hooks configured as `preToolUse`/`postToolUse` receive a payload that has no
+/// event name: <https://docs.github.com/en/copilot/reference/hooks-reference>
+fn native_copilot_hooks(
+    repo: &TestRepo,
+    tool: &str,
+    args: serde_json::Value,
+) -> (serde_json::Value, serde_json::Value) {
+    let pre = json!({
+        "sessionId": "copilot-native",
+        "timestamp": 1_797_000_000_000_u64,
+        "cwd": repo.path(),
+        "toolName": tool,
+        "toolCallId": "call-native",
+        "toolArgs": args
+    });
+    let mut post = pre.clone();
+    post["toolResult"] = json!({"resultType": "success", "textResultForLlm": ""});
+    (pre, post)
+}
+
+#[test]
+fn copilot_native_payload_attributes_file_edit() {
+    let repo = TestRepo::new();
+    let args = json!({"path": repo.path().join("example.txt")});
+    let (pre, post) = native_copilot_hooks(&repo, "edit", args);
+    assert_copilot_edit_is_attributed(&repo, &pre, &post);
+}
+
+#[test]
+fn copilot_native_payload_with_json_string_args_attributes_file_edit() {
+    let repo = TestRepo::new();
+    let args = json!({"path": repo.path().join("example.txt")}).to_string();
+    let (pre, post) = native_copilot_hooks(&repo, "edit", json!(args));
+    assert_copilot_edit_is_attributed(&repo, &pre, &post);
+}
+
+#[test]
+fn copilot_native_payload_attributes_shell_edit() {
+    let repo = TestRepo::new();
+    let args = json!({"command": "echo 'AI line' >> example.txt"});
+    let (pre, post) = native_copilot_hooks(&repo, "bash", args);
+    assert_copilot_edit_is_attributed(&repo, &pre, &post);
+}
+
+#[test]
+fn copilot_native_payload_without_a_result_never_claims_ai_credit() {
+    let repo = TestRepo::new();
+    let path = repo.path().join("example.txt");
+    std::fs::write(&path, "Existing line\n").unwrap();
+    repo.stage_all_and_commit("Initial commit").unwrap();
+
+    std::fs::write(&path, "Existing line\nUnknown line\n").unwrap();
+    let (mut hook, _) = native_copilot_hooks(&repo, "edit", json!({"path": path}));
+    checkpoint_copilot_hook(&repo, &hook);
+    hook["toolResult"] = json!(null);
+    checkpoint_copilot_hook(&repo, &hook);
+
+    repo.stage_all_and_commit("Unknown edit").unwrap();
+    repo.filename("example.txt")
+        .assert_committed_lines(crate::lines![
+            "Existing line".unattributed_human(),
+            "Unknown line".unattributed_human()
+        ]);
+}
+
 /// Test replace_string_in_file with realistic hook data
 /// This is a normal file edit tool, not a bash tool
 #[test]

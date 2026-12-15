@@ -12,11 +12,12 @@ pub struct GithubCopilotPreset;
 
 impl AgentPreset for GithubCopilotPreset {
     fn parse(&self, hook_input: &str, trace_id: &str) -> Result<Vec<ParsedHookEvent>, GitAiError> {
-        let data: serde_json::Value = parse::hook_json(hook_input)?;
+        let mut data: serde_json::Value = parse::hook_json(hook_input)?;
+        if let Some(tool_input) = native_tool_input(&data) {
+            data["tool_input"] = tool_input;
+        }
 
-        let hook_event_name =
-            parse::optional_str_multi(&data, &["hook_event_name", "hookEventName"])
-                .unwrap_or("after_edit");
+        let hook_event_name = hook_event_name(&data);
 
         if hook_event_name == "before_edit" || hook_event_name == "after_edit" {
             return ide::parse_legacy_extension_hooks(&data, hook_event_name, trace_id);
@@ -41,7 +42,7 @@ impl AgentPreset for GithubCopilotPreset {
         }
 
         Err(GitAiError::PresetError(format!(
-            "Invalid hook_event_name: {}. Expected one of 'before_edit', 'after_edit', 'PreToolUse', or 'PostToolUse'",
+            "Invalid hook_event_name: {}. Expected one of 'before_edit', 'after_edit', 'preToolUse', 'postToolUse', 'PreToolUse', or 'PostToolUse'",
             hook_event_name
         )))
     }
@@ -58,6 +59,34 @@ impl AgentPreset for GithubCopilotPreset {
 // ---------------------------------------------------------------------------
 // Shared helpers (used by both ide.rs and cli.rs)
 // ---------------------------------------------------------------------------
+
+/// The event name in the one spelling the parsers match on: Copilot accepts both
+/// `preToolUse` and the older `PreToolUse`.
+///
+/// Hooks configured under the camelCase names get a native payload that omits
+/// the event name. Only its post-tool form has a result, so a payload without
+/// one counts as pre-tool and can never claim AI credit.
+/// <https://docs.github.com/en/copilot/reference/hooks-reference>
+fn hook_event_name(data: &serde_json::Value) -> &str {
+    match parse::optional_str_multi(data, &["hook_event_name", "hookEventName"]) {
+        Some("preToolUse") => "PreToolUse",
+        Some("postToolUse") => "PostToolUse",
+        Some(name) => name,
+        None if data.get("toolArgs").is_none() => "after_edit",
+        None if data.get("toolResult").is_some_and(|r| !r.is_null()) => "PostToolUse",
+        None => "PreToolUse",
+    }
+}
+
+/// Native `toolArgs`, which can be a JSON document encoded as a string.
+fn native_tool_input(data: &serde_json::Value) -> Option<serde_json::Value> {
+    if data.get("tool_input").is_some() || data.get("toolInput").is_some() {
+        return None;
+    }
+    let args = data.get("toolArgs")?;
+    let decoded = args.as_str().and_then(|s| serde_json::from_str(s).ok());
+    Some(decoded.unwrap_or_else(|| args.clone()))
+}
 
 pub(super) fn extract_session_id(data: &serde_json::Value) -> String {
     parse::optional_str_multi(
@@ -199,5 +228,54 @@ mod tests {
             .parse(&input, "t_test123456789a")
             .unwrap();
         assert!(matches!(events[0], ParsedHookEvent::PreFileEdit(_)));
+    }
+
+    fn bash_tool_use_id(input: serde_json::Value) -> String {
+        match &GithubCopilotPreset
+            .parse(&input.to_string(), "t_test123456789a")
+            .unwrap()[..]
+        {
+            [ParsedHookEvent::PreBashCall(e)] => format!("pre {}", e.tool_use_id),
+            [ParsedHookEvent::PostBashCall(e)] => format!("post {}", e.tool_use_id),
+            other => panic!("Expected one shell event, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn native_payload_pairs_shell_calls_by_tool_call_id() {
+        for id in ["call-first", "call-second"] {
+            let mut input = json!({
+                "sessionId": "sess-cli",
+                "cwd": "/home/user/project",
+                "toolName": "bash",
+                "toolCallId": id,
+                "toolArgs": {"command": "echo hello"}
+            });
+            assert_eq!(bash_tool_use_id(input.clone()), format!("pre {id}"));
+            input["toolResult"] = json!({"resultType": "success"});
+            assert_eq!(bash_tool_use_id(input), format!("post {id}"));
+        }
+    }
+
+    /// git-ai can sit under `PreToolUse` and `postToolUse` at once, and Copilot
+    /// spells the tool name differently for each.
+    #[test]
+    fn shell_calls_without_an_id_pair_across_event_spellings() {
+        let pre = json!({
+            "hook_event_name": "PreToolUse",
+            "session_id": "sess-cli",
+            "cwd": "/home/user/project",
+            "tool_name": "Bash",
+            "tool_input": {"command": "echo hello"}
+        });
+        let post = json!({
+            "sessionId": "sess-cli",
+            "cwd": "/home/user/project",
+            "toolName": "bash",
+            "toolArgs": {"command": "echo hello"},
+            "toolResult": {"resultType": "success"}
+        });
+        assert_eq!(bash_tool_use_id(pre), "pre cli-sess-cli-bash");
+        assert_eq!(bash_tool_use_id(post), "post cli-sess-cli-bash");
     }
 }

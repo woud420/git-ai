@@ -10,8 +10,7 @@ pub(super) fn enrich_authorized_events(
     resolve_cli_home: impl FnOnce() -> Option<PathBuf>,
 ) -> Result<(), GitAiError> {
     let data = parse::hook_json(hook_input)?;
-    let hook_event_name = parse::optional_str_multi(&data, &["hook_event_name", "hookEventName"])
-        .unwrap_or("after_edit");
+    let hook_event_name = super::hook_event_name(&data);
 
     if events.iter_mut().any(is_cli_event) {
         if let Some(home) = resolve_cli_home() {
@@ -197,26 +196,28 @@ mod tests {
             r#"{"type":"session.model_change","data":{"newModel":"gpt-5"}}"#,
         )
         .unwrap();
-        let input = json!({
-            "hook_event_name": "PostToolUse",
-            "cwd": dir.path(),
-            "tool_name": "create_file",
-            "session_id": "native-session",
-            "tool_use_id": "tool-1",
-            "tool_input": {"file_path": dir.path().join("src/main.rs")},
-            "transcript_path": transcript_path
-        })
-        .to_string();
+        for event_name in ["PostToolUse", "postToolUse"] {
+            let input = json!({
+                "hook_event_name": event_name,
+                "cwd": dir.path(),
+                "tool_name": "create_file",
+                "session_id": "native-session",
+                "tool_use_id": "tool-1",
+                "tool_input": {"file_path": dir.path().join("src/main.rs")},
+                "transcript_path": transcript_path
+            })
+            .to_string();
 
-        let mut events = GithubCopilotPreset
-            .parse(&input, "t_test123456789a")
-            .unwrap();
-        assert_eq!(context_model(&events), "unknown");
+            let mut events = GithubCopilotPreset
+                .parse(&input, "t_test123456789a")
+                .unwrap();
+            assert_eq!(context_model(&events), "unknown");
 
-        GithubCopilotPreset
-            .enrich_authorized_events(&input, &mut events)
-            .unwrap();
-        assert_eq!(context_model(&events), "gpt-5");
+            GithubCopilotPreset
+                .enrich_authorized_events(&input, &mut events)
+                .unwrap();
+            assert_eq!(context_model(&events), "gpt-5");
+        }
     }
 
     #[test]

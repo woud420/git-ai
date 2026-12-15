@@ -8,6 +8,7 @@ use git_ai::operations::commands::install_hooks::{
     InstallResult, InstallStatus, run, run_uninstall, to_hashmap,
 };
 use git_ai::operations::daemon::DaemonConfig;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1367,4 +1368,232 @@ fn install_hooks_reports_a_trace2_target_that_a_later_include_overrides() {
         )),
         "install-hooks did not report the overriding include:\n{output}"
     );
+}
+
+// ==============================================================================
+// GitHub Copilot hook event names
+// ==============================================================================
+
+/// A repo whose home holds `content` as the installed Copilot hook file.
+fn copilot_hooks_repo(content: &str) -> (TestRepo, PathBuf) {
+    let repo = TestRepo::new_with_daemon_scope(DaemonTestScope::NoDaemon);
+    let path = repo.test_home_path().join(".copilot/hooks/git-ai.json");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, content).unwrap();
+    (repo, path)
+}
+
+/// Runs `subcommand` and returns the `hooks` object it leaves in the file.
+fn copilot_hooks_after(repo: &TestRepo, path: &Path, subcommand: &str) -> Value {
+    repo.git_ai_without_pre_sync_for_test(&[subcommand])
+        .unwrap();
+    let config: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    config["hooks"].clone()
+}
+
+fn old_copilot_git_ai_hook() -> Value {
+    json!({
+        "type": "command",
+        "command": "/old/git-ai checkpoint github-copilot --hook-input stdin"
+    })
+}
+
+fn user_hook(name: &str) -> Value {
+    json!({"type": "command", "command": format!("echo {name}"), "env": {"KEEP": "yes"}})
+}
+
+fn hook_event_names(hooks: &Value) -> Vec<&str> {
+    let mut names: Vec<_> = hooks
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// The one git-ai hook in `entries`, which must run the current binary.
+fn only_copilot_git_ai_hook(entries: &Value) -> &Value {
+    let ours: Vec<_> = entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|hook| {
+            hook["command"]
+                .as_str()
+                .unwrap()
+                .contains("checkpoint github-copilot")
+        })
+        .collect();
+    assert_eq!(ours.len(), 1, "expected one git-ai hook in {entries}");
+    assert!(
+        !ours[0]["command"].as_str().unwrap().starts_with("/old/"),
+        "git-ai hook was not refreshed: {entries}"
+    );
+    ours[0]
+}
+
+/// Re-running the installer must not change the file again.
+fn assert_copilot_reinstall_is_a_no_op(repo: &TestRepo, path: &Path) {
+    let installed = fs::read_to_string(path).unwrap();
+    let output = repo
+        .git_ai_without_pre_sync_for_test(&["install-hooks"])
+        .unwrap();
+    assert!(
+        output.contains("GitHub Copilot: Hooks already up to date"),
+        "{output}"
+    );
+    assert_eq!(fs::read_to_string(path).unwrap(), installed);
+}
+
+#[test]
+fn copilot_fresh_install_writes_camelcase_events() {
+    let (repo, path) = copilot_hooks_repo("");
+
+    let hooks = copilot_hooks_after(&repo, &path, "install-hooks");
+
+    assert_eq!(hook_event_names(&hooks), ["postToolUse", "preToolUse"]);
+    only_copilot_git_ai_hook(&hooks["preToolUse"]);
+    only_copilot_git_ai_hook(&hooks["postToolUse"]);
+    let config: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(config["version"], 1);
+    assert_copilot_reinstall_is_a_no_op(&repo, &path);
+}
+
+#[test]
+fn copilot_reinstall_moves_git_ai_hooks_to_camelcase_events() {
+    let ours = old_copilot_git_ai_hook();
+    let mut customized = ours.clone();
+    customized["timeoutSec"] = json!(15);
+    customized["matcher"] = json!("Edit|Write");
+    let original = json!({"hooks": {
+        "PreToolUse": [customized],
+        // Both spellings are installed: only one may remain.
+        "PostToolUse": [ours],
+        "postToolUse": [ours, ours],
+        "SessionStart": [user_hook("session")]
+    }});
+    let (repo, path) = copilot_hooks_repo(&original.to_string());
+
+    let hooks = copilot_hooks_after(&repo, &path, "install-hooks");
+
+    assert_eq!(
+        hook_event_names(&hooks),
+        ["SessionStart", "postToolUse", "preToolUse"]
+    );
+    assert_eq!(hooks["SessionStart"], json!([user_hook("session")]));
+    let pre = only_copilot_git_ai_hook(&hooks["preToolUse"]);
+    assert_eq!(pre["timeoutSec"], 15);
+    assert!(
+        pre.get("matcher").is_none(),
+        "`Edit|Write` matches no native tool name, so it would silence the hook"
+    );
+    only_copilot_git_ai_hook(&hooks["postToolUse"]);
+    assert_copilot_reinstall_is_a_no_op(&repo, &path);
+}
+
+#[test]
+fn copilot_install_joins_user_hooks_under_the_spelling_they_use() {
+    let mut scoped = old_copilot_git_ai_hook();
+    scoped["matcher"] = json!("Edit|Write");
+    let original = json!({"hooks": {
+        "PreToolUse": [scoped, user_hook("pre")],
+        "preToolUse": [old_copilot_git_ai_hook()],
+        "PostToolUse": [old_copilot_git_ai_hook()],
+        "postToolUse": [user_hook("post")]
+    }});
+    let (repo, path) = copilot_hooks_repo(&original.to_string());
+
+    let hooks = copilot_hooks_after(&repo, &path, "install-hooks");
+
+    assert_eq!(hook_event_names(&hooks), ["PreToolUse", "postToolUse"]);
+    assert_eq!(hooks["PreToolUse"][1], user_hook("pre"));
+    let pre = only_copilot_git_ai_hook(&hooks["PreToolUse"]);
+    assert_eq!(pre["matcher"], "Edit|Write");
+    assert_eq!(hooks["postToolUse"][0], user_hook("post"));
+    only_copilot_git_ai_hook(&hooks["postToolUse"]);
+    assert_copilot_reinstall_is_a_no_op(&repo, &path);
+}
+
+#[test]
+fn copilot_install_leaves_user_hooks_under_both_spellings_in_place() {
+    for (installed_under, expected) in [
+        (vec![], "preToolUse"),
+        (vec!["PreToolUse"], "PreToolUse"),
+        (vec!["preToolUse"], "preToolUse"),
+        (vec!["PreToolUse", "preToolUse"], "preToolUse"),
+    ] {
+        let mut original = json!({"hooks": {
+            "PreToolUse": [user_hook("legacy")],
+            "preToolUse": [user_hook("current")]
+        }});
+        for event in &installed_under {
+            original["hooks"][event]
+                .as_array_mut()
+                .unwrap()
+                .push(old_copilot_git_ai_hook());
+        }
+        let (repo, path) = copilot_hooks_repo(&original.to_string());
+
+        let hooks = copilot_hooks_after(&repo, &path, "install-hooks");
+
+        for (event, user) in [("PreToolUse", "legacy"), ("preToolUse", "current")] {
+            assert_eq!(hooks[event][0], user_hook(user), "{installed_under:?}");
+            if event == expected {
+                only_copilot_git_ai_hook(&hooks[event]);
+            } else {
+                assert_eq!(hooks[event].as_array().unwrap().len(), 1);
+            }
+        }
+        assert_copilot_reinstall_is_a_no_op(&repo, &path);
+    }
+}
+
+#[test]
+fn copilot_uninstall_removes_git_ai_hooks_under_either_spelling() {
+    let ours = old_copilot_git_ai_hook();
+    let original = json!({"hooks": {
+        "PreToolUse": [user_hook("legacy"), ours],
+        "preToolUse": [ours, user_hook("current")],
+        "PostToolUse": [ours],
+        "postToolUse": [ours]
+    }});
+    let (repo, path) = copilot_hooks_repo(&original.to_string());
+
+    let hooks = copilot_hooks_after(&repo, &path, "uninstall-hooks");
+
+    assert_eq!(
+        hooks,
+        json!({
+            "PreToolUse": [user_hook("legacy")],
+            "preToolUse": [user_hook("current")],
+            "PostToolUse": [],
+            "postToolUse": []
+        })
+    );
+}
+
+/// Versions before the camelCase change leave empty arrays after an uninstall.
+#[test]
+fn copilot_install_drops_empty_arrays_under_the_older_spelling() {
+    let (repo, path) = copilot_hooks_repo(r#"{"hooks":{"PreToolUse":[],"PostToolUse":[]}}"#);
+
+    let hooks = copilot_hooks_after(&repo, &path, "install-hooks");
+
+    assert_eq!(hook_event_names(&hooks), ["postToolUse", "preToolUse"]);
+}
+
+#[test]
+fn copilot_install_and_uninstall_keep_an_unparseable_hook_file() {
+    let content = r#"{"hooks":{"PreToolUse":[{"command":"echo mine"}],}} // edited by hand"#;
+    let (repo, path) = copilot_hooks_repo(content);
+
+    for subcommand in ["install-hooks", "uninstall-hooks"] {
+        let output = repo
+            .git_ai_without_pre_sync_for_test(&[subcommand])
+            .unwrap();
+        assert!(output.contains("GitHub Copilot: Failed to"), "{output}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), content);
+    }
 }

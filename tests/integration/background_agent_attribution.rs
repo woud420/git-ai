@@ -168,3 +168,24 @@ fn test_amend_preserves_existing_and_attributes_new_lines() {
     // Original AI attribution preserved; new line attributed to bg agent
     file.assert_committed_lines(crate::lines!["original".ai(), "amended line".ai()]);
 }
+
+/// A commit with no authorship note, such as one written before the agent
+/// started, stays untracked when the agent amends it.
+#[test]
+fn test_amend_does_not_attribute_earlier_untracked_lines() {
+    let repo = TestRepo::new_with_daemon_env(&[("GIT_AI_CLOUD_AGENT", "1")]);
+
+    fs::write(repo.path().join("file.txt"), "original\n").unwrap();
+    repo.stage_all_and_commit("initial").unwrap();
+    repo.git(&["update-ref", "-d", "refs/notes/ai"]).unwrap();
+
+    fs::write(repo.path().join("file.txt"), "original\namended line\n").unwrap();
+    repo.git(&["add", "."]).unwrap();
+    repo.git(&["commit", "--amend", "--no-edit"]).unwrap();
+
+    let mut file = repo.filename("file.txt");
+    file.assert_committed_lines(crate::lines![
+        "original".unattributed_human(),
+        "amended line".ai(),
+    ]);
+}

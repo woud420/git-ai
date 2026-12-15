@@ -80,3 +80,29 @@ pub(super) fn recovery_committed_hunks(
         ),
     )
 }
+
+/// Lines attribution recovery may claim in an amended commit: the commit's own
+/// lines that the amend added. Recovery already ran on the rest when
+/// `original_commit` was made, so whatever it left untracked stays untracked.
+pub(super) fn amend_recovery_hunks(
+    repo: &Repository,
+    original_commit: &str,
+    amended_commit: &str,
+    commit_diff: &mut CommitDiffText<'_>,
+) -> Result<HashMap<String, Vec<crate::model::authorship_log::LineRange>>, GitAiError> {
+    let amend_diff = get_diff_text(repo, original_commit, amended_commit, true)?;
+    let (added_by_amend, _) = parse_diff_added_lines(&amend_diff)?;
+    let (mut added_lines, _) = parse_diff_added_lines(commit_diff.text()?)?;
+    added_lines.retain(|file_path, lines| {
+        let Some(amended) = added_by_amend.get(file_path) else {
+            return false;
+        };
+        lines.retain(|line| amended.binary_search(line).is_ok());
+        true
+    });
+    Ok(
+        crate::operations::authorship::virtual_attribution::committed_hunks_from_added_lines(
+            added_lines,
+        ),
+    )
+}

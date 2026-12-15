@@ -110,9 +110,9 @@ use git_ai::operations::daemon::{
 };
 use repos::test_file::ExpectedLineExt;
 use repos::test_repo::{
-    DAEMON_SPAWN_LOADER_RETRY_ATTEMPTS, DAEMON_TEST_PROBE_TIMEOUT, DAEMON_TEST_READY_TOTAL_TIMEOUT,
-    DaemonReadyError, DaemonTestCompletionLogEntry, DaemonTestScope, RawGitCommand, TestRepo,
-    get_binary_path, real_git_executable, wait_for_test_daemon_ready,
+    DAEMON_TEST_PROBE_TIMEOUT, DAEMON_TEST_READY_TOTAL_TIMEOUT, DaemonReadyError,
+    DaemonTestCompletionLogEntry, DaemonTestScope, RawGitCommand, TestRepo, get_binary_path,
+    real_git_executable, retry_daemon_loader_init, wait_for_test_daemon_ready,
 };
 use serde_json::Value;
 use serde_json::json;
@@ -747,12 +747,8 @@ impl DaemonGuard {
             &trace_socket_path,
         );
 
-        // Respawn loop: a Windows `STATUS_DLL_INIT_FAILED` exit means the OS
-        // loader never started the daemon process (a hosted-Windows-runner
-        // hiccup), so retry. Any other early exit / timeout panics immediately.
-        let mut attempt = 0;
         let artifact_dir = std::env::var_os("GIT_AI_TEST_ARTIFACT_DIR").map(PathBuf::from);
-        loop {
+        retry_daemon_loader_init(|| {
             let child = command.spawn().expect("failed to spawn git-ai subprocess");
             #[cfg(windows)]
             let diagnostic_log_path = daemon_log_dir(&DaemonConfig::from_home(&daemon_home))
@@ -768,27 +764,15 @@ impl DaemonGuard {
             };
             match daemon.wait_until_ready(DAEMON_TEST_READY_TOTAL_TIMEOUT, artifact_dir.as_deref())
             {
-                Ok(()) => return daemon,
-                Err(DaemonReadyOutcome::LoaderInitFailure(message)) => {
+                Ok(()) => Ok(daemon),
+                Err(error) => {
                     let _ = daemon.child.kill();
                     let _ = daemon.child.wait();
-                    attempt += 1;
-                    if attempt < DAEMON_SPAWN_LOADER_RETRY_ATTEMPTS {
-                        eprintln!(
-                            "[test-harness] daemon loader init failed (attempt {}/{}), respawning: {}",
-                            attempt, DAEMON_SPAWN_LOADER_RETRY_ATTEMPTS, message
-                        );
-                        continue;
-                    }
-                    panic!("{}", message);
-                }
-                Err(DaemonReadyOutcome::Fatal(message)) => {
-                    let _ = daemon.child.kill();
-                    let _ = daemon.child.wait();
-                    panic!("{}", message);
+                    Err(error)
                 }
             }
-        }
+        })
+        .unwrap_or_else(|error| panic!("{}", error.message()))
     }
 
     fn wait_until_ready(
@@ -801,7 +785,7 @@ impl DaemonGuard {
             &self.control_socket_path,
             &self.trace_socket_path,
             &self.repo_working_dir,
-            &self.diagnostic_log_path,
+            &[&self.diagnostic_log_path],
             readiness_timeout,
             artifact_dir,
         )

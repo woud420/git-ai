@@ -16,6 +16,8 @@ use std::process::Stdio;
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[path = "daemon_start_timeout.rs"]
+mod start_timeout;
 #[path = "daemon_status.rs"]
 mod status;
 
@@ -159,12 +161,7 @@ fn ensure_daemon_running_attached(timeout: Duration) -> Result<DaemonConfig, Str
                 _ => {}
             }
             if Instant::now() >= deadline {
-                return Err(format!(
-                    "timed out after {:?} waiting for daemon sockets {} and {}",
-                    timeout,
-                    config.control_socket_path.display(),
-                    config.trace_socket_path.display()
-                ));
+                return Err(start_timeout::timeout_message(&config, timeout, &mut child));
             }
             thread::sleep(Duration::from_millis(10));
         }
@@ -172,16 +169,11 @@ fn ensure_daemon_running_attached(timeout: Duration) -> Result<DaemonConfig, Str
 
     #[cfg(windows)]
     {
-        spawn_daemon_run_detached(&config)?;
+        let mut child = spawn_daemon_run_detached(&config)?;
         if wait_for_daemon_up(&config, timeout) {
             return Ok(config);
         }
-        Err(format!(
-            "timed out after {:?} waiting for daemon sockets {} and {}",
-            timeout,
-            config.control_socket_path.display(),
-            config.trace_socket_path.display()
-        ))
+        Err(start_timeout::timeout_message(&config, timeout, &mut child))
     }
 }
 

@@ -164,11 +164,7 @@ impl DaemonProcess {
                 .expect("failed to spawn git-ai subprocess for test mode")
         };
 
-        // Respawn loop: a `STATUS_DLL_INIT_FAILED` exit means the OS loader
-        // never started the daemon (a hosted-Windows-runner hiccup), so retry.
-        // Any other failure panics immediately.
-        let mut attempt = 0;
-        loop {
+        retry_daemon_loader_init(|| {
             let mut child = spawn_daemon();
             let pid = child.id();
             assign_daemon_to_test_job(pid);
@@ -188,29 +184,15 @@ impl DaemonProcess {
                 daemon_log_path,
             };
             match daemon.wait_until_ready(repo_path, &mut child) {
-                Ok(()) => {
-                    drop(child);
-                    return daemon;
-                }
+                Ok(()) => Ok(daemon),
                 Err(error) => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    attempt += 1;
-                    if matches!(error, DaemonReadyError::LoaderInitFailure(_))
-                        && attempt < DAEMON_SPAWN_LOADER_RETRY_ATTEMPTS
-                    {
-                        eprintln!(
-                            "[test-harness] daemon loader init failed (attempt {}/{}), respawning: {}",
-                            attempt,
-                            DAEMON_SPAWN_LOADER_RETRY_ATTEMPTS,
-                            error.message()
-                        );
-                        continue;
-                    }
-                    panic!("{}", error.message());
+                    Err(error)
                 }
             }
-        }
+        })
+        .unwrap_or_else(|error| panic!("{}", error.message()))
     }
 
     fn wait_until_ready(
@@ -499,6 +481,28 @@ impl DaemonReadyError {
     }
 }
 
+/// Run `start` again only while it reports a Windows loader failure, up to
+/// [`DAEMON_SPAWN_LOADER_RETRY_ATTEMPTS`] attempts. A daemon that started and
+/// then failed is never retried. `start` must reap its own failed child.
+pub(crate) fn retry_daemon_loader_init<T>(
+    mut start: impl FnMut() -> Result<T, DaemonReadyError>,
+) -> Result<T, DaemonReadyError> {
+    let mut attempt = 1;
+    loop {
+        match start() {
+            Err(DaemonReadyError::LoaderInitFailure(message))
+                if attempt < DAEMON_SPAWN_LOADER_RETRY_ATTEMPTS =>
+            {
+                eprintln!(
+                    "[test-harness] daemon loader init failed (attempt {attempt}/{DAEMON_SPAWN_LOADER_RETRY_ATTEMPTS}), respawning: {message}"
+                );
+                attempt += 1;
+            }
+            result => return result,
+        }
+    }
+}
+
 pub(crate) fn write_daemon_startup_artifact(
     artifact_dir: Option<&Path>,
     pid: u32,
@@ -528,7 +532,7 @@ pub(crate) fn wait_for_test_daemon_ready(
     control_socket_path: &Path,
     trace_socket_path: &Path,
     repo_working_dir: &str,
-    diagnostic_log_path: &Path,
+    diagnostic_log_paths: &[&Path],
     readiness_timeout: Duration,
     artifact_dir: Option<&Path>,
 ) -> Result<(), DaemonReadyError> {
@@ -540,7 +544,7 @@ pub(crate) fn wait_for_test_daemon_ready(
         if let Some(status) = child.try_wait().map_err(|error| {
             DaemonReadyError::Fatal(daemon_startup_failure_message(
                 child.id(),
-                diagnostic_log_path,
+                diagnostic_log_paths,
                 format!(
                     "failed polling daemon process status (pid {}): {error}",
                     child.id()
@@ -550,7 +554,7 @@ pub(crate) fn wait_for_test_daemon_ready(
         })? {
             let message = daemon_startup_failure_message(
                 child.id(),
-                diagnostic_log_path,
+                diagnostic_log_paths,
                 format!(
                     "daemon exited before becoming ready (pid {}, status {}): sockets {} {} (last_control_error={}, last_trace_error={})",
                     child.id(),
@@ -605,7 +609,7 @@ pub(crate) fn wait_for_test_daemon_ready(
     };
     let message = daemon_startup_failure_message(
         child.id(),
-        diagnostic_log_path,
+        diagnostic_log_paths,
         format!(
             "daemon did not become ready within {:?} (pid {}, child_status={}) at {} (trace socket: {}, last_control_error={}, last_trace_error={})",
             readiness_timeout,
@@ -628,20 +632,23 @@ pub(crate) fn wait_for_test_daemon_ready(
 
 fn daemon_startup_failure_message(
     pid: u32,
-    diagnostic_log_path: &Path,
+    diagnostic_log_paths: &[&Path],
     message: String,
     artifact_dir: Option<&Path>,
 ) -> String {
-    let diagnostic = match fs::read_to_string(diagnostic_log_path) {
-        Ok(contents) => format!(
-            "{message}\nDaemon startup diagnostics ({}):\n{contents}",
-            diagnostic_log_path.display()
-        ),
-        Err(error) => format!(
-            "{message}\nfailed to read daemon startup diagnostics at {}: {error}",
-            diagnostic_log_path.display()
-        ),
-    };
+    let mut diagnostic = message;
+    for path in diagnostic_log_paths {
+        diagnostic.push_str(&match fs::read_to_string(path) {
+            Ok(contents) => format!(
+                "\nDaemon startup diagnostics ({}):\n{contents}",
+                path.display()
+            ),
+            Err(error) => format!(
+                "\nfailed to read daemon startup diagnostics at {}: {error}",
+                path.display()
+            ),
+        });
+    }
     match write_daemon_startup_artifact(artifact_dir, pid, &diagnostic) {
         Ok(Some(path)) => format!(
             "{diagnostic}\nDaemon startup diagnostics persisted at {}",

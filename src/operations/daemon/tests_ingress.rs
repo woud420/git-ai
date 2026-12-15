@@ -578,3 +578,18 @@ async fn worktree_list_flood_leaves_queue_empty() {
         "worktree list flood must not fill the ingest queue"
     );
 }
+
+/// The normalizer names an aliased or nested command from its `cmd_name` frame.
+#[tokio::test]
+async fn nested_read_only_polls_keep_their_command_name_frames() {
+    let coord = ActorDaemonCoordinator::new();
+    assert!(coord.prepare_trace_payload_for_ingest(&mut make_start_payload(&["git", "lookup"])));
+    for name in ["config", "reflog"] {
+        let mut frame = serde_json::json!({
+            "event": "cmd_name",
+            "sid": "20260411T120000.000000-Psid1/child",
+            "name": name,
+        });
+        assert!(coord.prepare_trace_payload_for_ingest(&mut frame), "{name}");
+    }
+}

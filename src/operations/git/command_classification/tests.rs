@@ -360,3 +360,53 @@ fn remote_and_tag_invocation_classification_distinguishes_queries_from_mutations
         );
     }
 }
+
+#[test]
+fn only_plain_config_get_and_reflog_show_are_read_only() {
+    let args = |args: &[&str]| args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+    for (command, command_args) in [
+        ("config", args(&["--get", "user.name"])),
+        ("config", args(&["--get", "branch.feature/topic.merge"])),
+        ("reflog", args(&["show"])),
+    ] {
+        assert!(
+            is_definitely_read_only_git_invocation(command, &command_args),
+            "git {command} {command_args:?} should be read-only"
+        );
+    }
+
+    for (command, command_args) in [
+        // Writes.
+        ("config", args(&["user.name", "Someone"])),
+        ("config", args(&["set", "user.name", "Someone"])),
+        ("config", args(&["unset", "user.name"])),
+        ("config", args(&["--add", "user.name", "Someone"])),
+        ("config", args(&["--replace-all", "user.name", "Someone"])),
+        ("config", args(&["--unset", "user.name"])),
+        ("config", args(&["--unset-all", "user.name"])),
+        ("config", args(&["--rename-section", "user", "person"])),
+        ("config", args(&["--remove-section", "user"])),
+        ("config", args(&["--edit"])),
+        ("reflog", args(&["expire", "--all"])),
+        ("reflog", args(&["delete", "HEAD@{0}"])),
+        ("reflog", args(&["drop", "--all"])),
+        // `show` takes log options, and `--output` writes a file.
+        ("reflog", args(&["show", "--output=reflog.txt"])),
+        // Not the plain form, so it stays in the queue.
+        ("config", args(&["--get"])),
+        ("config", args(&["--get", ""])),
+        ("config", args(&["--get", "--unset"])),
+        ("config", args(&["--get", "user.name", "Someone"])),
+        ("config", args(&["--global", "--get", "user.name"])),
+        ("config", args(&["user.name", "--get"])),
+        ("reflog", args(&["HEAD"])),
+        // A `cmd_name` frame carries no arguments, so a bare name proves nothing.
+        ("config", args(&[])),
+        ("reflog", args(&[])),
+    ] {
+        assert!(
+            !is_definitely_read_only_git_invocation(command, &command_args),
+            "git {command} {command_args:?} should stay in the queue"
+        );
+    }
+}

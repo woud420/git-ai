@@ -17,6 +17,8 @@ pub fn is_definitely_read_only_command(command: &str) -> bool {
 /// - `git worktree list` is read-only; `add`/`remove` are not
 /// - `git notes show` / `git notes list` / `git notes get-ref` are read-only;
 ///   `add`/`append`/`remove` are not
+/// - `git config --get <key>` / `git reflog show` are read-only in exactly that
+///   form; every other `config` or `reflog` invocation is not
 ///
 /// IDEs like Zed issue thousands of `stash list` and `worktree list` calls
 /// per minute for their git panel UI. These must be identified as read-only
@@ -28,10 +30,14 @@ pub fn is_definitely_read_only_git_invocation(command: &str, command_args: &[Str
 
     match command {
         "branch" => branch_invocation_is_read_only(command_args),
+        "config" => config_invocation_is_read_only(command_args),
         "notes" => matches!(
             command_args.first().map(String::as_str),
             Some("show" | "list" | "get-ref")
         ),
+        // Bare `reflog` also shows, but a `cmd_name` trace frame has no
+        // arguments, so an empty list cannot rule out `expire` or `delete`.
+        "reflog" => matches!(command_args, [action] if action == "show"),
         "remote" => remote_invocation_is_read_only(command_args),
         "stash" => stash_invocation_is_read_only(command_args),
         "tag" => tag_invocation_is_read_only(command_args),
@@ -183,6 +189,10 @@ fn branch_arg_is_read_only_flag(arg: &str) -> bool {
             | "--no-abbrev"
             | "--omit-empty"
     )
+}
+
+fn config_invocation_is_read_only(args: &[String]) -> bool {
+    matches!(args, [action, key] if action == "--get" && !key.is_empty() && !key.starts_with('-'))
 }
 
 fn remote_invocation_is_read_only(args: &[String]) -> bool {

@@ -1,3 +1,41 @@
+use crate::operations::git::cli_parser::{ParsedGitInvocation, parse_git_cli_args};
+use std::collections::HashSet;
+
+/// Expand Git aliases in `parsed_args` until the command is not an alias.
+///
+/// `alias_value` returns the configured value of an `alias.<name>` key. The
+/// result is `None` for an alias cycle or an alias that cannot be expanded.
+pub(crate) fn resolve_alias_invocation_with(
+    parsed_args: &ParsedGitInvocation,
+    mut alias_value: impl FnMut(&str) -> Option<String>,
+) -> Option<ParsedGitInvocation> {
+    let mut current = parsed_args.clone();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    loop {
+        let command = match current.command.as_deref() {
+            Some(command) => command,
+            None => return Some(current),
+        };
+
+        if !seen.insert(command.to_string()) {
+            return None;
+        }
+
+        let Some(value) = alias_value(&format!("alias.{}", command)) else {
+            return Some(current);
+        };
+
+        let alias_tokens = parse_alias_tokens(&value)?;
+
+        let mut expanded_args = Vec::new();
+        expanded_args.extend(current.global_args.iter().cloned());
+        expanded_args.extend(alias_tokens);
+        expanded_args.extend(current.command_args.iter().cloned());
+        current = parse_git_cli_args(&expanded_args);
+    }
+}
+
 /// Tokenize a non-shell Git alias for git-ai's alias expansion paths.
 ///
 /// Shell aliases (`!command`) and unterminated quotes cannot be expanded into a

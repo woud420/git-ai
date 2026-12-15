@@ -23,7 +23,7 @@ use super::{MAX_TRACKED_FILES, effective_walk_timeout_ms};
 /// Take a stat snapshot of the repo working tree.
 ///
 /// Only stores entries for files that pass the git-ai ignore filter (gitignore
-/// + defaults + .git-ai-ignore + linguist) AND have `mtime > effective_wm + GRACE`.
+/// + defaults + .git-ai-ignore + linguist) AND have `mtime > effective_wm`.
 ///
 /// Filtering is applied uniformly to all files — there is no special treatment
 /// for git-tracked vs untracked files.

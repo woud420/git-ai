@@ -616,10 +616,6 @@ fn test_run_in_terminal_bash_checkpoint() {
     repo.git(&["add", "example.py"]).unwrap();
     repo.git(&["commit", "-m", "Initial script"]).unwrap();
 
-    // Wait for the daemon's watermark grace window (2s) to expire so the
-    // pre-snapshot is not filtered to empty.
-    std::thread::sleep(std::time::Duration::from_secs(3));
-
     let session_id = "b4a517c6-b9f0-4787-af3a-7c002539b448";
 
     // PreToolUse hook for run_in_terminal

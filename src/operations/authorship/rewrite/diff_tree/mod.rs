@@ -1,13 +1,11 @@
 use std::collections::HashMap;
 
-use unicode_normalization::UnicodeNormalization;
-
 use crate::clients::git_cli::{exec_git_stdin, exec_git_stdin_streaming};
 use crate::error::GitAiError;
 use crate::model::hunk_shift::{is_hunk_header, parse_hunk_header};
 use crate::operations::authorship::diff_base::empty_tree_for;
 use crate::operations::git::oid::is_full_oid;
-use crate::operations::git::path_format::{parse_diff_path_from_header_line, unescape_git_path};
+use crate::operations::git::path_format::{parse_diff_path_from_header_line, unquote_path};
 use crate::operations::git::repository::Repository;
 
 use super::DiffTreeResult;
@@ -387,10 +385,4 @@ fn parse_diff_tree_output(output: &str) -> DiffTreeResult {
         parser.feed_line(line);
     }
     parser.finish()
-}
-
-/// `rename from/to` paths carry no `a/`/`b/` prefix but are C-quoted like
-/// header paths; keys are NFC to match attestation paths.
-fn unquote_path(path: &str) -> String {
-    unescape_git_path(path).nfc().collect()
 }

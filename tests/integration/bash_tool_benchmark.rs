@@ -264,8 +264,7 @@ fn create_synthetic_repo(root: &Path, file_count: usize) {
 
     // Backdate .git/index by 30s so all setup files are covered by the
     // git-index-mtime watermark proxy.  Files written after this call have
-    // mtimes ~30s newer — well outside the 2s MTIME_GRACE_WINDOW — so they
-    // appear in snapshots without needing any sleep.
+    // mtimes ~30s newer, so they appear in snapshots without needing any sleep.
     let git_index = root.join(".git").join("index");
     fs::set_times(
         &git_index,
@@ -916,8 +915,7 @@ fn test_bash_tool_snapshot_entry_count_accuracy() {
     create_synthetic_repo(&repo_root, 100); // small base repo
 
     // Write NEW_FILE_COUNT new (untracked) files after the backdated watermark
-    // (create_synthetic_repo backdates .git/index by 30s, so new files are clearly outside
-    // the 2s grace window and appear in the snapshot).
+    // (create_synthetic_repo backdates .git/index by 30s, so new files appear in the snapshot).
     for i in 0..NEW_FILE_COUNT {
         fs::write(
             repo_root.join(format!("new_file_{}.txt", i)),

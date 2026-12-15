@@ -17,12 +17,6 @@ mod unit_tests;
 // Constants
 // ---------------------------------------------------------------------------
 
-/// Grace window for low-resolution filesystem detection (seconds).
-#[cfg(not(any(test, feature = "test-support")))]
-const MTIME_GRACE_WINDOW_SECS: u64 = 2;
-#[cfg(any(test, feature = "test-support"))]
-const MTIME_GRACE_WINDOW_SECS: u64 = 0;
-
 /// Hard limit for the filesystem stat-diff walk.  If the walk exceeds this,
 /// the snapshot is abandoned (returning Err) and the hook falls back gracefully.
 const WALK_TIMEOUT_MS: u64 = 1500;
@@ -30,9 +24,6 @@ const WALK_TIMEOUT_MS: u64 = 1500;
 /// Hard limit for the entire post-hook execution.  If this is exceeded
 /// at any checkpoint, the hook returns HookTimeout immediately.
 const HOOK_TIMEOUT_MS: u64 = 4000;
-
-/// Grace window in nanoseconds for low-resolution filesystem mtime comparison.
-pub(crate) const MTIME_GRACE_WINDOW_NS: u128 = (MTIME_GRACE_WINDOW_SECS as u128) * 1_000_000_000;
 
 /// Maximum number of files to track in a snapshot.  Repos larger than this
 /// skip the stat-diff system entirely (returning SnapshotFailed) to avoid adding

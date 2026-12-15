@@ -13,8 +13,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use super::MTIME_GRACE_WINDOW_NS;
-
 // ---------------------------------------------------------------------------
 // system_time_to_nanos
 // ---------------------------------------------------------------------------
@@ -61,9 +59,13 @@ pub fn git_index_mtime_ns(repo_root: &Path) -> Option<u128> {
 /// be stored in the snapshot.
 ///
 /// A file is covered when:
-/// - It has a per-file watermark AND `mtime ≤ file_wm + GRACE`, OR
+/// - It has a per-file watermark AND `mtime ≤ file_wm`, OR
 /// - No per-file watermark but an effective worktree wm exists AND
-///   `mtime ≤ effective_wm + GRACE`.
+///   `mtime ≤ effective_wm`.
+///
+/// The comparison is exact on purpose. Tolerating a newer mtime hides real
+/// edits made right after a checkpoint. A file that only looks newer (coarse
+/// or skewed clock) costs one extra checkpoint of unchanged content.
 pub fn is_wm_covered(
     mtime_ns: u128,
     effective_wm: Option<u128>,
@@ -71,9 +73,9 @@ pub fn is_wm_covered(
     posix_key: &str,
 ) -> bool {
     if let Some(&file_wm) = per_file_wm.get(posix_key) {
-        return mtime_ns <= file_wm + MTIME_GRACE_WINDOW_NS;
+        return mtime_ns <= file_wm;
     }
-    effective_wm.is_some_and(|ewm| mtime_ns <= ewm + MTIME_GRACE_WINDOW_NS)
+    effective_wm.is_some_and(|ewm| mtime_ns <= ewm)
 }
 
 // ---------------------------------------------------------------------------

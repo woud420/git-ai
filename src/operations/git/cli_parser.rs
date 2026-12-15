@@ -512,5 +512,28 @@ pub fn is_dry_run(args: &[String]) -> bool {
     args.iter().any(|arg| arg == "--dry-run")
 }
 
+/// Whether `git commit` with these arguments only reports what it would commit.
+/// The output formats `--short`, `--porcelain`, `--long` and `--null` imply
+/// `--dry-run`. Like Git, this accepts abbreviated names and lets a later
+/// `--no-` form cancel an earlier option.
+pub fn is_commit_dry_run(args: &[String]) -> bool {
+    let (mut dry_run, mut format, mut null) = (false, false, false);
+    for arg in args.iter().take_while(|arg| *arg != "--") {
+        let (name, enabled) = match arg.strip_prefix("--no-") {
+            Some(name) => (name, false),
+            None => (arg.strip_prefix("--").unwrap_or_default(), true),
+        };
+        let names = |option: &str| !name.is_empty() && option.starts_with(name);
+        if names("dry-run") {
+            dry_run = enabled;
+        } else if ["short", "porcelain", "long"].into_iter().any(names) {
+            format = enabled;
+        } else if arg == "-z" || names("null") {
+            null = enabled;
+        }
+    }
+    dry_run || format || null
+}
+
 #[cfg(test)]
 mod tests;

@@ -293,6 +293,64 @@ fn late_ingress_offset_skips_untraced_duplicate_message_commit() {
     );
 }
 
+/// Enriches `args` on a cursor without any position, with the ingress offset
+/// captured after the last of `rows`.
+fn enrich_cold_with_offset_at_eof(args: &[&str], rows: &[(&str, &str, &str)]) -> Vec<RefChange> {
+    let temp = tempfile::tempdir().unwrap();
+    let worktree = temp.path().join("repo");
+    let git_dir = worktree.join(".git");
+    append_reflog(&git_dir, "HEAD", rows);
+    let family = FamilyKey::new(git_dir.to_string_lossy().to_string());
+    let mut cmd = command_with_worktree(&family, Some(worktree), args);
+    cmd.reflog_start_offsets.insert(
+        head_key(&git_dir),
+        fs::metadata(git_dir.join("logs/HEAD")).unwrap().len(),
+    );
+
+    RefCursor::new(family.clone())
+        .enrich_command(&mut cmd, &family_state(&family))
+        .unwrap();
+    cmd.ref_changes
+}
+
+#[test]
+fn cold_commit_with_offset_at_eof_selects_the_latest_matching_entry() {
+    for args in [
+        &["commit", "-m", "reused"] as &[&str],
+        &["commit", "-am", "reused"],
+        &["commit"],
+    ] {
+        assert_eq!(
+            enrich_cold_with_offset_at_eof(
+                args,
+                &[
+                    (A, B, "commit: reused"),
+                    (B, C, "commit: other"),
+                    (C, D, "commit: reused"),
+                ],
+            ),
+            vec![ref_change("HEAD", C, D)],
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn cold_dry_run_commit_claims_no_older_entry() {
+    for flag in ["--dry-run", "--short", "--porcelain", "--long", "-z"] {
+        for args in [
+            &["commit", flag, "-m", "reused"] as &[&str],
+            &["commit", flag],
+        ] {
+            assert_eq!(
+                enrich_cold_with_offset_at_eof(args, &[(A, B, "commit: reused")]),
+                vec![],
+                "{args:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn amend_without_message_does_not_match_plain_commit_reflog_entry() {
     let temp = tempfile::tempdir().unwrap();

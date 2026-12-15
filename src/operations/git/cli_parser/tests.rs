@@ -129,3 +129,29 @@ fn test_rebase_summary_strategy_consumes_value() {
     assert!(!summary.is_control_mode);
     assert_eq!(summary.positionals, vec!["origin/main"]);
 }
+
+#[test]
+fn commit_dry_run_matches_git_option_parsing() {
+    for (args, expected) in [
+        ("commit --dry-run -m x", true),
+        ("--dr", true),
+        ("--short", true),
+        ("--porcelain", true),
+        ("--long", true),
+        ("--null", true),
+        ("-z", true),
+        ("--short --no-dry-run", true),
+        ("--dry-run --no-short", true),
+        ("--dry-run --no-dry", false),
+        ("--short --no-long", false),
+        ("-z --no-null", false),
+        ("--no-dry-run --short", true),
+        ("--amend --no-edit --no-verify -m x", false),
+        ("--branch --signoff --date=now", false),
+        ("-- --dry-run", false),
+        ("", false),
+    ] {
+        let args: Vec<String> = args.split_whitespace().map(str::to_string).collect();
+        assert_eq!(is_commit_dry_run(&args), expected, "{args:?}");
+    }
+}

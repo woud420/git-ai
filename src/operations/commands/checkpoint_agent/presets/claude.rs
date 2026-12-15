@@ -25,6 +25,14 @@ impl ClaudePreset {
                 .map(|p| p.contains(".cursor"))
                 .unwrap_or(false)
     }
+
+    /// OpenCode plugins can run the user's Claude hooks for OpenCode's own edits.
+    /// Only the payload identifies these: the `OPENCODE` environment variable is
+    /// also set for a real Claude Code session started inside OpenCode.
+    fn is_opencode_hook_payload(data: &serde_json::Value) -> bool {
+        parse::optional_str(data, "hook_source") == Some("opencode-plugin")
+            || parse::optional_str(data, "session_id").is_some_and(|id| id.starts_with("ses_"))
+    }
 }
 
 impl AgentPreset for ClaudePreset {
@@ -41,6 +49,10 @@ impl AgentPreset for ClaudePreset {
             return Err(GitAiError::PresetError(
                 "Skipping Cursor hook payload in Claude preset; use cursor hooks.".to_string(),
             ));
+        }
+
+        if Self::is_opencode_hook_payload(&data) {
+            return Ok(Vec::new());
         }
 
         let cwd = parse::required_str(&data, "cwd")?;
@@ -256,6 +268,42 @@ mod tests {
         })
         .to_string();
         assert!(ClaudePreset.parse(&input, "t_test123456789a").is_err());
+    }
+
+    #[test]
+    fn test_claude_ignores_payloads_replayed_by_opencode() {
+        for event in ["PreToolUse", "PostToolUse"] {
+            for tool in ["Edit", "Bash"] {
+                for (field, value) in [
+                    ("hook_source", "opencode-plugin"),
+                    ("session_id", "ses_3a2c00870ffebuyMGjJ2UiakYv"),
+                ] {
+                    let mut input: serde_json::Value =
+                        serde_json::from_str(&make_claude_hook_input(event, tool)).unwrap();
+                    input[field] = json!(value);
+                    let events = ClaudePreset.parse(&input.to_string(), "t_test").unwrap();
+                    assert!(events.is_empty(), "{event} {tool}: {field}={value}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_claude_keeps_native_payloads_that_resemble_opencode_markers() {
+        for (field, value) in [
+            ("session_id", "cb947e5b-246e-4253-a953-631f7e464c6b"),
+            ("session_id", "session_01ABC"),
+            ("hook_source", "another-source"),
+        ] {
+            let mut input: serde_json::Value =
+                serde_json::from_str(&make_claude_hook_input("PostToolUse", "Edit")).unwrap();
+            input[field] = json!(value);
+            let events = ClaudePreset.parse(&input.to_string(), "t_test").unwrap();
+            assert!(
+                matches!(events.as_slice(), [ParsedHookEvent::PostFileEdit(_)]),
+                "{field}={value}"
+            );
+        }
     }
 
     #[test]

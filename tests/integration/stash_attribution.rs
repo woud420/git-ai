@@ -1692,6 +1692,90 @@ fn test_option_first_stash_is_recorded_as_push() {
     }
 }
 
+/// Stashes one AI edit per file, so restoring the wrong stash credits the wrong
+/// file. `c.txt` is the newest stash and `a.txt` is the oldest.
+fn repo_with_three_ai_stashes() -> TestRepo {
+    let repo = TestRepo::new();
+    let names = ["a.txt", "b.txt", "c.txt"];
+    for name in names {
+        fs::write(repo.path().join(name), "base\n").unwrap();
+    }
+    repo.stage_all_and_commit("initial commit").unwrap();
+
+    for name in names {
+        repo.git_ai(&["checkpoint", "human", name]).unwrap();
+        fs::write(repo.path().join(name), format!("base\nAI edit of {name}\n")).unwrap();
+        repo.git_ai(&["checkpoint", "mock_ai", name]).unwrap();
+        repo.git(&["stash", "push", "-m", name]).unwrap();
+    }
+    repo
+}
+
+/// Runs `git stash` commands on three AI stashes, commits, and expects exactly
+/// `restored` to carry its AI edit, credited to AI.
+fn assert_stash_commands_restore_ai_credit(commands: &[&[&str]], restored: &[&str]) {
+    eprintln!("stash commands: {commands:?}");
+    let repo = repo_with_three_ai_stashes();
+    for command in commands {
+        repo.git(&[&["stash"], *command].concat()).unwrap();
+    }
+    repo.stage_all_and_commit("commit restored stashes")
+        .unwrap();
+
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        let mut expected = vec!["base".unattributed_human()];
+        if restored.contains(&name) {
+            expected.push(format!("AI edit of {name}").ai());
+        }
+        repo.filename(name).assert_committed_lines(expected);
+    }
+}
+
+#[test]
+fn test_stash_flags_preserve_ai_attribution() {
+    for (command, restored) in [
+        (&["pop", "--index"][..], "c.txt"),
+        (&["pop", "-q"], "c.txt"),
+        (&["pop", "--quiet", "stash@{1}"], "b.txt"),
+        (&["apply", "--index", "stash@{0}"], "c.txt"),
+        (&["apply", "-q", "--index", "stash@{1}"], "b.txt"),
+        (&["apply", "stash@{1}", "-q"], "b.txt"),
+        (&["apply", "-q", "--", "stash@{1}"], "b.txt"),
+    ] {
+        assert_stash_commands_restore_ai_credit(&[command], &[restored]);
+    }
+}
+
+#[test]
+fn test_stash_numeric_selectors_preserve_ai_attribution() {
+    for (command, restored) in [
+        (&["apply", "0"][..], "c.txt"),
+        (&["apply", "1"], "b.txt"),
+        (&["apply", "--index", "1"], "b.txt"),
+        (&["pop", "1", "-q"], "b.txt"),
+        (&["branch", "from-stash", "1"], "b.txt"),
+    ] {
+        assert_stash_commands_restore_ai_credit(&[command], &[restored]);
+    }
+}
+
+#[test]
+fn test_stash_selectors_stay_aligned_after_a_stash_is_removed() {
+    for (commands, restored) in [
+        (&[&["drop", "1"][..], &["pop", "1"]][..], &["a.txt"][..]),
+        (&[&["drop", "-q", "1"], &["pop"]], &["c.txt"]),
+        (&[&["drop", "-q"], &["pop"]], &["b.txt"]),
+        (&[&["pop", "1"], &["pop", "1"]], &["a.txt", "b.txt"]),
+        (&[&["pop", "-q"], &["pop", "-q"]], &["b.txt", "c.txt"]),
+        (
+            &[&["branch", "from-stash", "1"], &["pop", "1"]],
+            &["a.txt", "b.txt"],
+        ),
+    ] {
+        assert_stash_commands_restore_ai_credit(commands, restored);
+    }
+}
+
 crate::reuse_tests_in_worktree!(
     test_stash_pop_with_ai_attribution,
     test_stash_apply_with_ai_attribution,
@@ -1714,4 +1798,7 @@ crate::reuse_tests_in_worktree!(
     test_stash_branch_preserves_ai_attribution,
     test_stash_pop_conflict_preserves_ai_attribution_without_new_checkpoint,
     test_stash_apply_shift_uses_final_commit_tree_after_later_edit,
+    test_stash_flags_preserve_ai_attribution,
+    test_stash_numeric_selectors_preserve_ai_attribution,
+    test_stash_selectors_stay_aligned_after_a_stash_is_removed,
 );

@@ -159,12 +159,8 @@ impl RefCursor {
         let stash_args = &stash_args(cmd);
         let kind = stash_subcommand(stash_args);
 
-        if matches!(kind, "apply" | "pop" | "drop" | "branch") {
-            let target = if kind == "branch" {
-                stash_args.get(2)
-            } else {
-                stash_args.get(1)
-            };
+        let target = stash_target_spec(stash_args);
+        if let Some(target) = target {
             cmd.stash_target_oid = self.resolve_stash_target_at_cursor(target)?;
         }
 
@@ -174,8 +170,8 @@ impl RefCursor {
                 self.apply_stash_ref_entry(kind, &entry);
                 cmd.ref_changes.push(entry_to_ref_change(&entry));
             }
-        } else if matches!(kind, "pop" | "drop") {
-            self.consume_destructive_stash_operation(stash_args.get(1), cmd)?;
+        } else if matches!(kind, "pop" | "drop" | "branch") {
+            self.consume_destructive_stash_operation(target, cmd)?;
         }
 
         if matches!(kind, "apply" | "pop" | "branch")
@@ -199,7 +195,7 @@ impl RefCursor {
 
     pub(super) fn consume_destructive_stash_operation(
         &mut self,
-        target: Option<&String>,
+        target: Option<&str>,
         cmd: &mut NormalizedCommand,
     ) -> Result<(), GitAiError> {
         let key = common_key("refs/stash");
@@ -215,16 +211,16 @@ impl RefCursor {
             return Ok(());
         }
 
-        let target_oid = cmd
-            .stash_target_oid
-            .clone()
-            .or_else(|| self.resolve_stash_target_at_cursor(target).ok().flatten());
-        let Some(target_oid) = target_oid else {
+        let target_index = target.and_then(stash_target_index);
+        let Some(target_oid) = cmd.stash_target_oid.clone() else {
+            // Without an index, any tracked stash may be the removed one.
+            if target_index.is_none() {
+                self.stash_stack.clear();
+            }
             self.sync_common_ref_cursor_to_log_end_after_rewrite("refs/stash")?;
             return Ok(());
         };
 
-        let target_index = stash_target_index(target);
         let old_top = self.stash_stack.first().cloned();
         self.remove_stash_from_stack(target_index, &target_oid);
         let new_top = self.stash_stack.first().cloned().unwrap_or_else(zero_oid);
@@ -235,9 +231,6 @@ impl RefCursor {
                 old: target_oid.clone(),
                 new: new_top,
             });
-        }
-        if cmd.stash_target_oid.is_none() {
-            cmd.stash_target_oid = Some(target_oid);
         }
 
         self.sync_common_ref_cursor_to_log_end_after_rewrite("refs/stash")?;
@@ -306,22 +299,11 @@ impl RefCursor {
     }
 
     pub(super) fn resolve_stash_target_at_cursor(
-        &self,
-        target: Option<&String>,
+        &mut self,
+        target: &str,
     ) -> Result<Option<String>, GitAiError> {
-        let target = target.map(String::as_str).unwrap_or("stash@{0}");
-        if is_valid_git_oid(target) {
-            return Ok(Some(target.to_string()));
-        }
-        if matches!(target, "stash" | "refs/stash") {
-            return self.resolve_stash_target_at_cursor(Some(&"stash@{0}".to_string()));
-        }
-        let Some(index) = target
-            .strip_prefix("stash@{")
-            .and_then(|value| value.strip_suffix('}'))
-            .and_then(|value| value.parse::<usize>().ok())
-        else {
-            return Ok(None);
+        let Some(index) = stash_target_index(target) else {
+            return Ok(is_valid_git_oid(target).then(|| target.to_string()));
         };
         if let Some(oid) = self.stash_stack.get(index) {
             return Ok(Some(oid.clone()));
@@ -329,7 +311,10 @@ impl RefCursor {
         let path = self.common_dir().join("logs").join("refs/stash");
         let key = common_key("refs/stash");
         let entries = read_reflog_entries(key.clone(), &path, "refs/stash", Some(0))?;
-        let cursor = self.offsets.get(&key).copied().unwrap_or(u64::MAX);
+        let cursor = self.offsets.get(&key).copied();
+        let log_end = entries.last().map_or(0, |entry| entry.end_offset);
+        let log_was_rewritten = cursor.is_some_and(|cursor| log_end < cursor);
+        let cursor = cursor.unwrap_or(u64::MAX);
         let mut stack = entries
             .into_iter()
             .filter(|entry| entry.end_offset <= cursor)
@@ -337,6 +322,12 @@ impl RefCursor {
             .map(|entry| entry.new)
             .collect::<Vec<_>>();
         stack.reverse();
+        if log_was_rewritten {
+            // Probably by this very command: the log lists the stashes that are
+            // left, not the ones that the command's index counted.
+            self.stash_stack = stack;
+            return Ok(None);
+        }
         Ok(stack.get(index).cloned())
     }
 
@@ -536,15 +527,4 @@ pub(super) fn stash_reflog_message_matches(reflog_message: &str, stash_message: 
         || reflog_message
             .strip_suffix(stash_message)
             .is_some_and(|prefix| prefix.ends_with(": "))
-}
-
-pub(super) fn stash_target_index(target: Option<&String>) -> Option<usize> {
-    let target = target.map(String::as_str).unwrap_or("stash@{0}");
-    if matches!(target, "stash" | "refs/stash") {
-        return Some(0);
-    }
-    target
-        .strip_prefix("stash@{")
-        .and_then(|value| value.strip_suffix('}'))
-        .and_then(|value| value.parse::<usize>().ok())
 }

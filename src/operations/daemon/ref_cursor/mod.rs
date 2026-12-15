@@ -31,6 +31,7 @@ mod fetch;
 mod rebase_pull;
 mod reflog_io;
 mod span_clamping;
+mod stash_target;
 mod stash_update_ref;
 mod types;
 
@@ -43,6 +44,7 @@ pub(crate) use reflog_io::capture_reflog_start_offsets_for_worktree;
 use command_matchers::*;
 use reflog_io::*;
 use span_clamping::*;
+use stash_target::*;
 use types::*;
 
 #[cfg(test)]

@@ -700,7 +700,9 @@ fn mv_carryover_line_rewritten_after_ai_edit_is_not_credited_to_ai() {
 fn mv_carryover_swapped_files_fail_closed() {
     let repo = TestRepo::new();
     write(&repo, "a.txt", "a1\na2\na3\na4\n");
-    write(&repo, "b.txt", "b1\nb2\nb3\nb4\n");
+    // Not the size of `a.txt`: on Windows, Git can miss a swap of two files that
+    // agree in size and modification time.
+    write(&repo, "b.txt", "b1\nb2\nb3\nb4\nb5\n");
     commit_all(&repo, "track both");
     ai_edit(&repo, "a.txt", "a1\na2\na3\na4\nby AI\n");
     filesystem_move(&repo, "a.txt", "swap.tmp");
@@ -709,7 +711,7 @@ fn mv_carryover_swapped_files_fail_closed() {
     commit_all(&repo, "swap the files");
     assert_eq!(head_status(&repo, "a.txt"), 'M');
     repo.filename("a.txt").assert_committed_lines(
-        ["b1", "b2", "b3", "b4"]
+        ["b1", "b2", "b3", "b4", "b5"]
             .map(|line| line.unattributed_human())
             .to_vec(),
     );

@@ -68,7 +68,6 @@ pub(crate) mod json_lines;
 pub(crate) mod lifecycle;
 pub(crate) mod log_setup;
 pub(crate) mod memory_watchdog;
-pub(crate) mod merge_fast_forward;
 pub(crate) mod mv_carryover;
 pub(crate) mod normalizer_worker;
 mod notes_push_queue;

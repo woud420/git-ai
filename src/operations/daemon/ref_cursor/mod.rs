@@ -28,6 +28,7 @@ mod continuation;
 mod cursor_core;
 mod enrichment;
 mod fetch;
+mod merge;
 mod rebase_pull;
 mod reflog_io;
 mod span_clamping;

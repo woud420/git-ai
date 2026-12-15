@@ -288,25 +288,29 @@ Stash is a working-log migration, not a committed-record rewrite.
 - Stash identity is the stash *commit SHA*. `stash@{N}` is mutable and may
   only be resolved inside a cursor-bounded command boundary (ingestion doc).
 
-### Explicit direct fast-forward merge
+### Fast-forward merge
 
-Successful `git merge --ff-only <target>` (also with the flag after the target)
-migrates pending working-log evidence through the existing pull fast-forward
-handler. The asynchronous side effect requires exactly one cursor-owned,
-non-identity HEAD transition with valid old/new OIDs, verifies ancestry with
-those OIDs, and reuses `RepoStorage::rename_working_log`. Existing destination
-checkpoints are preserved after old-base checkpoints. No live HEAD, index, or
-worktree contents are used to infer the transition, and ingestion is unchanged.
-The Git process budget is constant per command, independent of pending files.
+Any successful `git merge` that Git completes as a fast-forward migrates pending
+working-log evidence through the existing pull fast-forward handler. The HEAD
+reflog row that ref enrichment already reads decides this, not the arguments:
+Git ends its message with `: Fast-forward`. Ancestry alone is not enough,
+because a new merge commit also descends from the old HEAD.
 
-This is a bounded carryover profile: one explicit target, `--ff-only`, and
-optional global `-C` arguments. Other arguments, global overrides, missing or
-ambiguous HEAD evidence, failed commands, and no-op merges do not enter this
-new path. Default/configured fast-forwards and additional merge options
-(including no-commit, squash, octopus, autostash, and conflict controls) retain
-their existing handling. This profile does not extend merge-commit attribution
-or claim coverage for configuration-dependent side effects. Native Git
-execution, output, and exit status are unchanged.
+An "Already up to date" merge writes no row, so an older fast-forward row must
+not be claimed for it. A row written after the captured reflog start offset
+belongs to the command. When the offset was captured late, the row must also
+fall in the command's time window, and HEAD must not have been back at the
+row's old commit at the capture.
+
+The handler verifies ancestry with the recorded OIDs and reuses
+`RepoStorage::rename_working_log`. Existing destination checkpoints are
+preserved after old-base checkpoints. No live HEAD, index, or worktree contents
+are used to infer the transition, and ingestion is unchanged. The Git process
+budget is constant per command, independent of pending files.
+
+Merge commits, squash merges, failed commands and no-op merges do not enter
+this path. A custom `GIT_REFLOG_ACTION` that changes the reflog message is not
+recognized, and pending attribution then stays at the old base.
 
 ### Squash merge
 

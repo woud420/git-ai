@@ -6,7 +6,8 @@ use git_ai::model::working_log::AgentId;
 use git_ai::operations::git::repo_storage::InitialAttributions;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 fn stash_v2_dir(repo: &TestRepo) -> PathBuf {
     repo.path().join(".git").join("ai").join("stashes_v2")
@@ -1693,9 +1694,31 @@ fn test_option_first_stash_is_recorded_as_push() {
 }
 
 /// Stashes one AI edit per file, so restoring the wrong stash credits the wrong
-/// file. `c.txt` is the newest stash and `a.txt` is the oldest.
-fn repo_with_three_ai_stashes() -> TestRepo {
-    let repo = TestRepo::new();
+/// file: `c.txt` is the newest stash and `a.txt` is the oldest. Then runs the
+/// `git stash` commands, commits, and expects exactly `restored` to carry its AI
+/// edit, credited to AI.
+fn assert_stash_commands_restore_ai_credit(commands: &[&[&str]], restored: &[&str]) {
+    check_stash_commands(&TestRepo::new(), None, commands, restored);
+}
+
+/// The same, but the daemon handles the newest `git stash push` and every command
+/// only after all of them have run, when Git has already removed their log entries.
+fn assert_queued_stash_commands_restore_ai_credit(commands: &[&[&str]], restored: &[&str]) {
+    let dir = tempfile::tempdir().unwrap();
+    let gate = dir.path().join("gate");
+    let spec = format!("branch={}", gate.display());
+    let env = [("GIT_AI_TEST_SIDE_EFFECT_GATE_FOR_COMMAND", spec.as_str())];
+    let repo = TestRepo::new_with_daemon_env(&env);
+    check_stash_commands(&repo, Some(&gate), commands, restored);
+}
+
+fn check_stash_commands(
+    repo: &TestRepo,
+    gate: Option<&Path>,
+    commands: &[&[&str]],
+    restored: &[&str],
+) {
+    eprintln!("stash commands: {commands:?}");
     let names = ["a.txt", "b.txt", "c.txt"];
     for name in names {
         fs::write(repo.path().join(name), "base\n").unwrap();
@@ -1706,28 +1729,37 @@ fn repo_with_three_ai_stashes() -> TestRepo {
         repo.git_ai(&["checkpoint", "human", name]).unwrap();
         fs::write(repo.path().join(name), format!("base\nAI edit of {name}\n")).unwrap();
         repo.git_ai(&["checkpoint", "mock_ai", name]).unwrap();
+        if let Some(gate) = gate.filter(|_| name == "c.txt") {
+            hold_daemon_at_gate(repo, gate);
+        }
         repo.git(&["stash", "push", "-m", name]).unwrap();
     }
-    repo
-}
-
-/// Runs `git stash` commands on three AI stashes, commits, and expects exactly
-/// `restored` to carry its AI edit, credited to AI.
-fn assert_stash_commands_restore_ai_credit(commands: &[&[&str]], restored: &[&str]) {
-    eprintln!("stash commands: {commands:?}");
-    let repo = repo_with_three_ai_stashes();
     for command in commands {
         repo.git(&[&["stash"], *command].concat()).unwrap();
+    }
+    if let Some(gate) = gate {
+        fs::remove_file(gate).unwrap();
     }
     repo.stage_all_and_commit("commit restored stashes")
         .unwrap();
 
-    for name in ["a.txt", "b.txt", "c.txt"] {
+    for name in names {
         let mut expected = vec!["base".unattributed_human()];
         if restored.contains(&name) {
             expected.push(format!("AI edit of {name}").ai());
         }
         repo.filename(name).assert_committed_lines(expected);
+    }
+}
+
+/// Parks the daemon on a `git branch` command until the gate file is removed.
+fn hold_daemon_at_gate(repo: &TestRepo, gate: &Path) {
+    fs::write(gate, "").unwrap();
+    repo.git(&["branch", "parked"]).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !gate.with_extension("entered").exists() {
+        assert!(Instant::now() < deadline, "daemon never reached the gate");
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -1776,6 +1808,19 @@ fn test_stash_selectors_stay_aligned_after_a_stash_is_removed() {
     }
 }
 
+#[test]
+fn test_queued_stash_commands_keep_selectors_aligned() {
+    for (commands, restored) in [
+        (&[&["pop"][..]][..], &["c.txt"][..]),
+        (&[&["drop", "-q"], &["pop"]], &["b.txt"]),
+        (&[&["pop"], &["pop"]], &["b.txt", "c.txt"]),
+        (&[&["pop", "1"], &["pop", "1"]], &["a.txt", "b.txt"]),
+        (&[&["drop"], &["pop"], &["pop"]], &["a.txt", "b.txt"]),
+    ] {
+        assert_queued_stash_commands_restore_ai_credit(commands, restored);
+    }
+}
+
 crate::reuse_tests_in_worktree!(
     test_stash_pop_with_ai_attribution,
     test_stash_apply_with_ai_attribution,
@@ -1801,4 +1846,5 @@ crate::reuse_tests_in_worktree!(
     test_stash_flags_preserve_ai_attribution,
     test_stash_numeric_selectors_preserve_ai_attribution,
     test_stash_selectors_stay_aligned_after_a_stash_is_removed,
+    test_queued_stash_commands_keep_selectors_aligned,
 );

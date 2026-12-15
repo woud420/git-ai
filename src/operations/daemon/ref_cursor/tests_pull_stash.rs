@@ -405,21 +405,64 @@ fn unreadable_stash_removal_forgets_the_tracked_stack() {
 }
 
 #[test]
-fn untracked_stash_removed_from_a_rewritten_log_is_not_guessed() {
-    // This daemon saw no stash being made. `pop 1` removed B, so the rewritten
-    // log now holds A at that position.
+fn removed_stash_that_was_never_tracked_is_not_guessed() {
+    // Only C was seen by this daemon. `drop 1` removed B, and the rewritten log
+    // now holds A at that position.
     let temp = tempfile::tempdir().unwrap();
-    let mut cursor = cursor_after_three_stashes(temp.path(), &[]);
+    let mut cursor = cursor_after_three_stashes(temp.path(), &[C]);
 
     let removed_b = [(&*zero_oid(), A, "On main: a"), (A, C, "On main: c")];
-    let cmd = enrich_stash_removal(&mut cursor, &["stash", "pop", "1"], &removed_b);
+    let cmd = enrich_stash_removal(&mut cursor, &["stash", "drop", "1"], &removed_b);
     assert_eq!(cmd.stash_target_oid, None);
 
-    // The stashes that are left can be named again.
-    let removed_a = [(&*zero_oid(), C, "On main: c")];
-    let cmd = enrich_stash_removal(&mut cursor, &["stash", "pop", "1"], &removed_a);
-    assert_eq!(cmd.stash_target_oid.as_deref(), Some(A));
-    assert_eq!(cursor.stash_stack, vec![C.to_string()]);
+    let only_a = [(&*zero_oid(), A, "On main: a")];
+    let cmd = enrich_stash_removal(&mut cursor, &["stash", "pop"], &only_a);
+    assert_eq!(cmd.stash_target_oid.as_deref(), Some(C));
+    let cmd = enrich_stash_removal(&mut cursor, &["stash", "pop"], &[]);
+    assert_eq!(cmd.stash_target_oid, None);
+}
+
+#[test]
+fn stash_pushed_and_removed_before_processing_keeps_its_place() {
+    let three_stashes = [
+        (&*zero_oid(), A, "On main: a"),
+        (A, B, "On main: b"),
+        (B, C, "On main: c"),
+    ];
+    for (children, first_drop) in [(&["update-index", "reset"][..], None), (&[], Some(C))] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut cursor = cursor_after_three_stashes(temp.path(), &[C, B, A]);
+        let family = cursor.family.clone();
+
+        // The push's own entry is gone, so the log looks as if nothing was saved.
+        let mut push = command(&family, &["stash", "push"]);
+        push.observed_child_commands = children.iter().map(|name| name.to_string()).collect();
+        cursor
+            .enrich_command(&mut push, &family_state(&family))
+            .unwrap();
+        assert!(push.ref_changes.is_empty());
+
+        let drop = enrich_stash_removal(&mut cursor, &["stash", "drop"], &three_stashes);
+        assert_eq!(drop.stash_target_oid.as_deref(), first_drop);
+        let next = if first_drop.is_some() { B } else { C };
+        assert_eq!(cursor.stash_stack.first().map(String::as_str), Some(next));
+    }
+}
+
+#[test]
+fn failed_stash_pop_keeps_the_stash_tracked() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut cursor = cursor_after_three_stashes(temp.path(), &[C, B, A]);
+    let family = cursor.family.clone();
+    let mut cmd = command(&family, &["stash", "pop", "1"]);
+    cmd.exit_code = 1;
+
+    cursor
+        .enrich_command(&mut cmd, &family_state(&family))
+        .unwrap();
+
+    assert_eq!(cmd.stash_target_oid.as_deref(), Some(B));
+    assert_eq!(cursor.stash_stack, [C, B, A]);
 }
 
 #[test]

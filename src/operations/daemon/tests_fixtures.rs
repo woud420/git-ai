@@ -31,6 +31,7 @@ pub(crate) fn normalized_command(primary: &str, argv: &[&str]) -> NormalizedComm
         cherry_pick_source_oids: Vec::new(),
         revert_source_oids: Vec::new(),
         ref_changes: Vec::new(),
+        merge_fast_forward: false,
         confidence: Confidence::Low,
     }
 }

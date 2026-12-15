@@ -460,6 +460,129 @@ fn test_codex_parent_cwd_bash_attempt_is_denied_before_persistence() {
     );
 }
 
+const WINDOW_BODY: &str = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n";
+
+/// Commits `WINDOW_BODY`, then adds an AI line on top with a checkpoint, so
+/// that what follows happens right after a checkpoint of the same file.
+fn commit_then_ai_checkpoint(repo: &TestRepo, file_path: &Path) {
+    fs::write(file_path, WINDOW_BODY).unwrap();
+    repo.stage_all_and_commit("Initial commit").unwrap();
+    fs::write(file_path, format!("ai edit\n{WINDOW_BODY}")).unwrap();
+    repo.git_ai(&["checkpoint", "mock_ai", "example.txt"])
+        .unwrap();
+}
+
+pub(crate) fn codex_bash_call(repo: &TestRepo, shell_effect: impl FnOnce()) {
+    let root = repo.canonical_path();
+    let (session, tool, command) = ("right-after-session", "right-after-tool", "edit files");
+    checkpoint_codex(
+        repo,
+        CodexHookInput::pre_bash(session, &root, tool, command).with_model("gpt-5"),
+    );
+    shell_effect();
+    checkpoint_codex(
+        repo,
+        CodexHookInput::post_bash(session, &root, tool, command).with_model("gpt-5"),
+    );
+}
+
+/// The shell line is far from the AI line and bash history is off, so only the
+/// shell call's own checkpoint can credit it.
+#[test]
+fn test_bash_edit_right_after_ai_checkpoint_of_same_file_is_ai() {
+    let repo = TestRepo::new();
+    let file_path = repo.canonical_path().join("example.txt");
+    commit_then_ai_checkpoint(&repo, &file_path);
+
+    codex_bash_call(&repo, || {
+        fs::write(&file_path, format!("ai edit\n{WINDOW_BODY}shell edit\n")).unwrap();
+    });
+
+    repo.stage_all_and_commit("AI edit then shell edit")
+        .unwrap();
+    assert_only_ai_lines(&repo, "example.txt", &["ai edit", "shell edit"]);
+}
+
+#[test]
+fn test_bash_file_created_right_after_full_checkpoint_is_ai() {
+    let repo = TestRepo::new();
+    let root = repo.canonical_path();
+    fs::write(root.join("base.txt"), "one\n").unwrap();
+    repo.stage_all_and_commit("Initial commit").unwrap();
+    fs::write(root.join("base.txt"), "one\ntwo\n").unwrap();
+    repo.git_ai(&["checkpoint", "human"]).unwrap();
+
+    codex_bash_call(&repo, || {
+        fs::write(root.join("created.txt"), "made\nby shell\n").unwrap();
+    });
+
+    repo.stage_all_and_commit("Human edit then shell creates a file")
+        .unwrap();
+    assert_only_ai_lines(&repo, "base.txt", &[]);
+    assert_only_ai_lines(&repo, "created.txt", &["made", "by shell"]);
+}
+
+/// Recovery at commit matches the file's mtime to a recent shell call. A later
+/// edit moves the mtime out of reach, so the credit must already be recorded.
+/// The person's line pending before the shell call must stay uncredited.
+#[test]
+fn test_bash_edit_right_after_checkpoint_survives_later_edit_without_crediting_person() {
+    let (_bash_db_dir, bash_db_path) = isolated_bash_history_db_path();
+    let repo = TestRepo::new_with_daemon_env(&[(
+        "GIT_AI_TEST_BASH_CHECKPOINT_DB_PATH",
+        bash_db_path.as_str(),
+    )]);
+    let file_path = repo.canonical_path().join("example.txt");
+    commit_then_ai_checkpoint(&repo, &file_path);
+
+    let pending = WINDOW_BODY.replace("five\n", "five\npending person edit\n");
+    fs::write(&file_path, format!("ai edit\n{pending}")).unwrap();
+    codex_bash_call(&repo, || {
+        fs::write(&file_path, format!("ai edit\n{pending}shell edit\n")).unwrap();
+    });
+
+    thread::sleep(Duration::from_millis(4200));
+    let later = pending.replace("five\n", "later person edit\nfive\n");
+    fs::write(&file_path, format!("ai edit\n{later}shell edit\n")).unwrap();
+
+    repo.stage_all_and_commit("Shell edit then a later edit")
+        .unwrap();
+    assert_only_ai_lines(&repo, "example.txt", &["ai edit", "shell edit"]);
+}
+
+/// A coarse or skewed clock can make an unchanged file look newer than its
+/// checkpoint. The extra pre-shell checkpoint must not cost the AI its credit.
+#[test]
+fn test_bash_call_keeps_ai_credit_when_only_the_mtime_moved() {
+    let repo = TestRepo::new();
+    let file_path = repo.canonical_path().join("example.txt");
+    commit_then_ai_checkpoint(&repo, &file_path);
+
+    let file = fs::File::options().write(true).open(&file_path).unwrap();
+    let mtime = file.metadata().unwrap().modified().unwrap();
+    file.set_modified(mtime + Duration::from_secs(1)).unwrap();
+    codex_bash_call(&repo, || {});
+
+    repo.stage_all_and_commit("AI edit with a moved mtime")
+        .unwrap();
+    assert_only_ai_lines(&repo, "example.txt", &["ai edit"]);
+}
+
+pub(crate) fn assert_only_ai_lines(repo: &TestRepo, file_name: &str, ai_lines: &[&str]) {
+    let content = fs::read_to_string(repo.path().join(file_name)).unwrap();
+    let expected = content
+        .lines()
+        .map(|line| {
+            if ai_lines.contains(&line) {
+                line.ai()
+            } else {
+                line.unattributed_human()
+            }
+        })
+        .collect();
+    repo.filename(file_name).assert_committed_lines(expected);
+}
+
 #[test]
 fn test_bash_recovery_does_not_attribute_manual_edit_after_unrelated_bash() {
     let (_bash_db_dir, bash_db_path) = isolated_bash_history_db_path();

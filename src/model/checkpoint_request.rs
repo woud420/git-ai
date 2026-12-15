@@ -119,4 +119,13 @@ impl CheckpointRequest {
             .ok()?;
         Some(millis / 1000)
     }
+
+    /// Whether this is the untracked checkpoint taken before a shell call. It
+    /// names the tool use but no agent. An agent's own pre-edit checkpoint names
+    /// its agent, and a plain `checkpoint human` names neither.
+    pub fn is_pre_shell(&self) -> bool {
+        self.checkpoint_kind == CheckpointKind::Human
+            && self.agent_id.is_none()
+            && self.metadata.contains_key("tool_use_id")
+    }
 }

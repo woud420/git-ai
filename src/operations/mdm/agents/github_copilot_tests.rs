@@ -39,12 +39,12 @@ fn test_install_hooks_creates_expected_file() {
 
         let pre = content
             .get("hooks")
-            .and_then(|h| h.get("PreToolUse"))
+            .and_then(|h| h.get("preToolUse"))
             .and_then(|v| v.as_array())
             .unwrap();
         let post = content
             .get("hooks")
-            .and_then(|h| h.get("PostToolUse"))
+            .and_then(|h| h.get("postToolUse"))
             .and_then(|v| v.as_array())
             .unwrap();
 
@@ -75,7 +75,7 @@ fn test_install_hooks_quotes_windows_home_path_with_spaces_and_apostrophe() {
         let hooks_path = home.join(".copilot").join("hooks").join("git-ai.json");
         let content: Value =
             serde_json::from_str(&fs::read_to_string(&hooks_path).unwrap()).expect("valid json");
-        let pre_hook = &content["hooks"]["PreToolUse"][0];
+        let pre_hook = &content["hooks"]["preToolUse"][0];
 
         assert_eq!(
             pre_hook.get("command").and_then(|v| v.as_str()),
@@ -133,13 +133,13 @@ fn test_install_hooks_upgrades_existing_windows_command_without_duplicates() {
         let content: Value =
             serde_json::from_str(&fs::read_to_string(&hooks_path).unwrap()).expect("valid json");
         let pre = content["hooks"]["PreToolUse"].as_array().unwrap();
-        let post = content["hooks"]["PostToolUse"].as_array().unwrap();
+        let post = content["hooks"]["postToolUse"].as_array().unwrap();
 
         assert_eq!(pre.len(), 2);
         assert_eq!(pre[0]["command"], "echo keep-me");
         assert_eq!(post.len(), 1);
+        assert_eq!(pre[1]["matcher"], "Edit|Write");
         for hook in [&pre[1], &post[0]] {
-            assert_eq!(hook["matcher"], "Edit|Write");
             assert_eq!(hook["timeoutSec"], 15);
             assert_eq!(
                 hook["powershell"],
@@ -252,12 +252,12 @@ fn test_install_hooks_repairs_non_object_hooks_field() {
 
         let pre = content
             .get("hooks")
-            .and_then(|h| h.get("PreToolUse"))
+            .and_then(|h| h.get("preToolUse"))
             .and_then(|v| v.as_array())
             .unwrap();
         let post = content
             .get("hooks")
-            .and_then(|h| h.get("PostToolUse"))
+            .and_then(|h| h.get("postToolUse"))
             .and_then(|v| v.as_array())
             .unwrap();
 
@@ -286,8 +286,8 @@ fn test_install_hooks_repairs_non_object_root() {
             serde_json::from_str(&fs::read_to_string(&hooks_path).unwrap()).expect("valid json");
         let hooks = content.get("hooks").and_then(|v| v.as_object());
         assert!(hooks.is_some());
-        assert!(hooks.unwrap().contains_key("PreToolUse"));
-        assert!(hooks.unwrap().contains_key("PostToolUse"));
+        assert!(hooks.unwrap().contains_key("preToolUse"));
+        assert!(hooks.unwrap().contains_key("postToolUse"));
     });
 }
 

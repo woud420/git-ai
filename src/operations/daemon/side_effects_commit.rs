@@ -121,6 +121,9 @@ impl ActorDaemonCoordinator {
             // so the transcript worker can process the recovery sweep promptly.
             if repo_allowed {
                 run_blocking_side_effect(|| {
+                    if let Some(base) = base_opt.as_deref() {
+                        super::stranded_working_log::recover(&repo, base, Some(cmd))?;
+                    }
                     crate::operations::authorship::post_commit::post_commit_from_working_log_with_recovery_timestamps(
                         &repo,
                         base_opt.clone(),
@@ -165,6 +168,7 @@ impl ActorDaemonCoordinator {
     /// the old head carries no note, matching the original loop's `continue`.
     pub(crate) async fn handle_commit_amended(
         &self,
+        cmd: &crate::model::domain::NormalizedCommand,
         worktree: &str,
         old_head: &str,
         new_head: &str,
@@ -199,6 +203,7 @@ impl ActorDaemonCoordinator {
         // and may briefly wait for transcript recovery. Mark it as blocking
         // so the transcript worker can process the recovery sweep promptly.
         let amend_result = run_blocking_side_effect(|| {
+            super::stranded_working_log::recover(&repo, old_head, Some(cmd))?;
             crate::operations::authorship::post_commit::post_commit_amend_with_recovery_timestamps_detailed(
                 &repo,
                 old_head,

@@ -62,6 +62,7 @@ pub(super) fn command_with_worktree(
         revert_source_oids: Vec::new(),
         transport_targets: None,
         ref_changes: Vec::new(),
+        merge_fast_forward: false,
         confidence: Confidence::Low,
     }
 }

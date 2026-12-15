@@ -94,6 +94,9 @@ pub struct NormalizedCommand {
     pub cherry_pick_source_oids: Vec<String>,
     pub revert_source_oids: Vec<String>,
     pub ref_changes: Vec<RefChange>,
+    /// Git recorded this merge as a fast-forward in the HEAD reflog.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub merge_fast_forward: bool,
     pub confidence: Confidence,
 }
 

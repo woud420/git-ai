@@ -1,7 +1,10 @@
+use crate::bash_attribution::{assert_only_ai_lines, codex_bash_call};
 use crate::repos::test_file::ExpectedLineExt;
 use crate::repos::test_repo::TestRepo;
 use serde_json::json;
 use std::fs;
+use std::thread;
+use std::time::Duration;
 
 /// Uses the agent-v1 preset to fire a generic PreFileEdit (with agent_id),
 /// which registers pending AI edit state. This is agent-agnostic: it tests
@@ -551,4 +554,83 @@ fn assert_target_line_stays_human(repo: &TestRepo) {
     repo.stage_all_and_commit("Human edit").unwrap();
     repo.filename("target.txt")
         .assert_committed_lines(lines!["base".unattributed_human(), "human line".human(),]);
+}
+
+/// Agent B starts a shell call after agent A wrote a file but before A's
+/// post-edit hook. B's pre-shell checkpoint must leave the file to A.
+#[test]
+fn test_parallel_shell_call_keeps_credit_of_in_flight_ai_edit() {
+    let repo = TestRepo::new();
+    let file_path = repo.path().join("target.txt");
+    fs::write(&file_path, "original\n").unwrap();
+    repo.stage_all_and_commit("Initial commit").unwrap();
+
+    fire_pre_edit_checkpoint(&repo, &["target.txt"]);
+    fs::write(&file_path, "original\nagent a\n").unwrap();
+    codex_bash_call(&repo, || {
+        fire_agent_v1_post_edit_checkpoint(&repo, &["target.txt"]);
+    });
+
+    let commit = repo
+        .stage_all_and_commit("Edit during a shell call")
+        .unwrap();
+    assert_only_ai_lines(&repo, "target.txt", &["agent a"]);
+    let tools: Vec<_> = commit
+        .authorship_log
+        .metadata
+        .sessions
+        .values()
+        .map(|session| session.agent_id.tool.as_str())
+        .collect();
+    assert_eq!(tools, ["agent-v1"]);
+}
+
+/// An announced edit that never happens must not turn a person's edit into AI
+/// when a shell call that leaves the file alone runs.
+#[test]
+fn test_person_edit_after_failed_ai_edit_is_not_credited_to_shell_call() {
+    let repo = TestRepo::new();
+    let file_path = repo.path().join("target.txt");
+    fs::write(&file_path, "original\n").unwrap();
+    repo.stage_all_and_commit("Initial commit").unwrap();
+
+    fire_pre_edit_checkpoint(&repo, &["target.txt"]);
+    fs::write(&file_path, "original\nperson\n").unwrap();
+    codex_bash_call(&repo, || {
+        fs::write(repo.path().join("other.txt"), "shell\n").unwrap();
+    });
+
+    repo.stage_all_and_commit("Person edit after a failed AI edit")
+        .unwrap();
+    assert_only_ai_lines(&repo, "target.txt", &[]);
+    assert_only_ai_lines(&repo, "other.txt", &["shell"]);
+}
+
+/// A file skipped by one pre-shell checkpoint must still look changed to the
+/// next one, even though the first recorded another file.
+#[test]
+fn test_person_edit_skipped_once_is_recorded_before_a_later_shell_edit() {
+    let repo = TestRepo::new();
+    let file_path = repo.path().join("target.txt");
+    let other_path = repo.path().join("other.txt");
+    let body = "one\ntwo\nthree\nfour\nfive\nsix\n";
+    fs::write(&file_path, body).unwrap();
+    fs::write(&other_path, "original\n").unwrap();
+    repo.stage_all_and_commit("Initial commit").unwrap();
+
+    fire_pre_edit_checkpoint(&repo, &["target.txt"]);
+    fs::write(&file_path, format!("person\n{body}")).unwrap();
+    fs::write(&other_path, "original\nperson\n").unwrap();
+    codex_bash_call(&repo, || {});
+
+    // Outlast the daemon's 10 s limit on pending AI edits.
+    thread::sleep(Duration::from_millis(10_500));
+    codex_bash_call(&repo, || {
+        fs::write(&file_path, format!("person\n{body}shell\n")).unwrap();
+    });
+
+    repo.stage_all_and_commit("Person edit, then a later shell edit")
+        .unwrap();
+    assert_only_ai_lines(&repo, "target.txt", &["shell"]);
+    assert_only_ai_lines(&repo, "other.txt", &[]);
 }

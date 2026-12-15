@@ -87,7 +87,7 @@ impl ActorDaemonCoordinator {
             Self::handle_bisect(cmd)?;
         }
 
-        if saw_pull_event || super::merge_fast_forward::has_explicit_fast_forward_transition(cmd) {
+        if saw_pull_event || cmd.merge_fast_forward {
             Self::handle_pull_fast_forward_working_log(cmd)?;
         }
 
@@ -467,6 +467,7 @@ impl ActorDaemonCoordinator {
                 }
                 crate::model::domain::SemanticEvent::CommitAmended { old_head, new_head } => {
                     self.handle_commit_amended(
+                        cmd,
                         &worktree,
                         old_head,
                         new_head,

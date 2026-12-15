@@ -21,7 +21,7 @@ use completion_log::*;
 use daemon_process::*;
 pub(crate) use daemon_process::{
     DAEMON_SPAWN_LOADER_RETRY_ATTEMPTS, DaemonReadyError, is_windows_loader_init_failure,
-    wait_for_test_daemon_ready, write_daemon_startup_artifact,
+    retry_daemon_loader_init, wait_for_test_daemon_ready, write_daemon_startup_artifact,
 };
 pub(crate) use daemon_sync::new_daemon_test_sync_session_id;
 use daemon_sync::*;

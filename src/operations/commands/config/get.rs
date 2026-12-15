@@ -1,4 +1,4 @@
-use super::parse::parse_key_path;
+use super::parse::{custom_attribute_name, parse_key_path};
 use super::spec::{config_key_specs, resolve_key};
 use crate::config::{Config, FileConfig, REDACTED_VALUE};
 use serde_json::{Value, json};
@@ -151,13 +151,7 @@ pub(super) fn get_config_value(key: &str) -> Result<(), String> {
     }
 
     if resolved.root() == "custom_attributes" {
-        if key_path.len() != 2 {
-            return Err(
-                "custom_attributes requires an attribute name (e.g., custom_attributes.team)"
-                    .to_string(),
-            );
-        }
-        let attr_key = key_path[1].trim();
+        let attr_key = custom_attribute_name(&key_path)?;
         return print_json(&json!(runtime_config.custom_attributes().get(attr_key)));
     }
 

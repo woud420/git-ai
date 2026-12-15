@@ -245,3 +245,104 @@ fn daemon_health_bg_status_works_outside_a_repository() {
     assert!(status.get("data").is_none(), "{status}");
     assert!(status["daemon"]["uptime_seconds"].is_u64(), "{status}");
 }
+
+#[test]
+#[cfg(not(windows))]
+fn read_only_polls_do_not_queue_behind_a_stalled_commit() {
+    const POLLS: usize = 20;
+    let repo = TestRepo::new_dedicated_daemon();
+    fs::write(repo.path().join("polled.txt"), "base\n").unwrap();
+    repo.stage_all_and_commit("base").unwrap();
+    let mut file = repo.filename("polled.txt");
+    file.assert_committed_lines(lines!["base".unattributed_human()]);
+    repo.git(&["branch", "scratch"]).unwrap();
+    fs::write(repo.path().join("polled.txt"), "base\nai line\n").unwrap();
+    repo.git_ai(&["checkpoint", "mock_ai", "polled.txt"])
+        .unwrap();
+    repo.sync_daemon_force();
+    let baseline = repo.daemon_completion_entries().len();
+
+    let sid = "stalled-commit";
+    let mut stalled = open_local_socket_stream_with_timeout(
+        &daemon_trace_socket_path(&repo),
+        DAEMON_TEST_PROBE_TIMEOUT,
+    )
+    .expect("failed to connect trace socket");
+    write_trace_frames_to_stream(
+        &mut stalled,
+        &[
+            json!({
+                "event": "start",
+                "sid": sid,
+                "argv": ["git", "commit", "-m", "stalled"],
+                "time_ns": unix_nanos(),
+            }),
+            json!({
+                "event": "def_repo",
+                "sid": sid,
+                "worktree": repo_workdir_string(&repo),
+                "repo": repo.path().join(".git"),
+                "time_ns": unix_nanos(),
+            }),
+        ],
+    );
+    let wait_for_entries = |expected: usize| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let status = bg_status(&repo, repo.path());
+            let entries = status["daemon"]["sequencer_entries_total"]
+                .as_u64()
+                .unwrap() as usize;
+            if entries >= expected {
+                break entries;
+            }
+            assert!(Instant::now() < deadline, "never queued: {status}");
+            thread::sleep(Duration::from_millis(25));
+        }
+    };
+    assert_eq!(wait_for_entries(1), 1, "only the stalled commit is queued");
+
+    let git = |args: &[&str]| repo.git_without_test_sync_for_test(args, &[]);
+    for _ in 0..POLLS {
+        git(&["config", "--get", "core.bare"]).unwrap();
+        git(&["config", "--get", "git-ai.missing"]).unwrap_err();
+        git(&["reflog", "show"]).unwrap();
+    }
+    // Everything else keeps its place in the queue, in order.
+    git(&["config", "alias.lookup", "config --get"]).unwrap();
+    git(&["config", "alias.nested", "!git config --get core.bare"]).unwrap();
+    git(&["lookup", "git-ai.missing"]).unwrap_err();
+    git(&["nested"]).unwrap();
+    git(&["config", "--unset", "git-ai.missing"]).unwrap_err();
+    git(&["reflog", "delete", "scratch@{0}"]).unwrap();
+    let kept = [
+        ("config", 0),
+        ("config", 0),
+        ("config", 1),
+        ("config", 0),
+        ("config", 5),
+        ("reflog", 0),
+    ];
+    assert_eq!(
+        wait_for_entries(1 + kept.len()),
+        1 + kept.len(),
+        "read-only polls must not be queued"
+    );
+
+    write_trace_frames_to_stream(&mut stalled, &[trace_atexit_frame(sid, 1, unix_nanos())]);
+    drop(stalled);
+    let completed = baseline + 1 + kept.len();
+    repo.wait_for_daemon_total_completion_count(baseline as u64, completed as u64);
+    repo.sync_daemon_force();
+    let entries = repo.daemon_completion_entries();
+    let processed: Vec<_> = entries[baseline..]
+        .iter()
+        .filter_map(|entry| Some((entry.primary_command.as_deref()?, entry.exit_code?)))
+        .collect();
+    assert_eq!(processed[0], ("commit", 1));
+    assert_eq!(processed[1..], kept);
+
+    repo.stage_all_and_commit("ai edit made before the stall")
+        .unwrap();
+    file.assert_committed_lines(lines!["base".unattributed_human(), "ai line".ai()]);
+}

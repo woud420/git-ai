@@ -131,11 +131,15 @@ fn merge_carryover_known_human_attestation() {
 
 #[test]
 fn merge_carryover_noop_and_failed_commands_preserve_evidence() {
-    for target in ["HEAD", "missing-ref"] {
+    for (mode, target) in [
+        ("--ff-only", "HEAD"),
+        ("--ff", "HEAD"),
+        ("--ff-only", "missing-ref"),
+    ] {
         let repo = TestRepo::new();
         let (base, _) = prepare_feature(&repo, true);
         write_checkpoint(&repo, "local.txt", "local ai\n", "mock_ai");
-        let result = run_merge(&repo, &["merge", "--ff-only", target]);
+        let result = run_merge(&repo, &["merge", mode, target]);
         assert_eq!(result.is_ok(), target == "HEAD");
         assert_eq!(repo.git_og(&["rev-parse", "HEAD"]).unwrap().trim(), base);
         repo.stage_all_and_commit("after unchanged head").unwrap();
@@ -355,26 +359,117 @@ fn merge_carryover_http_backend() {
     check_backend(git_ai::config::NotesBackendKind::Http);
 }
 
+fn has_working_log(repo: &TestRepo, commit: &str) -> bool {
+    git_ai::operations::git::find_repository_in_path(repo.path().to_str().unwrap())
+        .unwrap()
+        .storage
+        .has_working_log(commit)
+}
+
 #[test]
-fn merge_carryover_config_override_keeps_existing_boundary() {
-    let repo = TestRepo::new();
-    let (base, feature) = prepare_feature(&repo, false);
-    write_checkpoint(&repo, "local.txt", "local ai\n", "mock_ai");
-    run_merge(
-        &repo,
+fn merge_carryover_every_fast_forward_form() {
+    for args in [
+        &["merge", "feature"] as &[&str],
+        &["merge", "--no-edit", "feature"],
+        &["merge", "--ff", "feature"],
+        &["merge", "--ff-only", "-q", "feature"],
+        &["merge", "-m", "unused message", "feature"],
+        &["merge", "--no-commit", "feature"],
+        &["merge", "--autostash", "feature"],
         &["-c", "merge.ff=only", "merge", "--ff-only", "feature"],
-    )
-    .unwrap();
-    assert_eq!(repo.git_og(&["rev-parse", "HEAD"]).unwrap().trim(), feature);
-    let repository =
-        git_ai::operations::git::find_repository_in_path(repo.path().to_str().unwrap()).unwrap();
-    assert!(repository.storage.has_working_log(&base));
-    assert!(!repository.storage.has_working_log(&feature));
-    assert_feature(&repo);
-    assert_eq!(
-        fs::read_to_string(repo.path().join("local.txt")).unwrap(),
-        "local ai\n"
-    );
+        &["-c", "merge.stat=false", "merge", "feature"],
+    ] {
+        println!("merge form: {args:?}");
+        let repo = TestRepo::new();
+        let (base, feature) = prepare_feature(&repo, true);
+        write_checkpoint(&repo, "local.txt", "local ai\n", "mock_ai");
+        run_merge(&repo, args).unwrap();
+        assert_eq!(repo.git_og(&["rev-parse", "HEAD"]).unwrap().trim(), feature);
+        assert!(!has_working_log(&repo, &base), "{args:?}");
+        assert!(has_working_log(&repo, &feature), "{args:?}");
+        assert_pending_commit(&repo);
+    }
+}
+
+#[test]
+fn merge_carryover_merge_commit_and_squash_leave_pending_log_in_place() {
+    for (args, moves_head) in [
+        (
+            &["merge", "--no-ff", "--no-edit", "feature"] as &[&str],
+            true,
+        ),
+        (&["merge", "--squash", "feature"], false),
+        (&["merge", "--no-ff", "--no-commit", "feature"], false),
+    ] {
+        let repo = TestRepo::new();
+        let (base, _) = prepare_feature(&repo, false);
+        write_checkpoint(&repo, "local.txt", "local ai\n", "mock_ai");
+        run_merge(&repo, args).unwrap();
+        let head = repo.git_og(&["rev-parse", "HEAD"]).unwrap();
+        assert_eq!(head.trim() != base, moves_head, "{args:?}");
+        assert!(has_working_log(&repo, &base), "{args:?}");
+        if moves_head {
+            assert!(!has_working_log(&repo, head.trim()), "{args:?}");
+        }
+    }
+}
+
+#[test]
+fn merge_carryover_diverged_merge_commit_leaves_pending_log_in_place() {
+    let repo = TestRepo::new();
+    prepare_feature(&repo, false);
+    write_checkpoint(&repo, "diverged.txt", "diverged ai\n", "mock_ai");
+    let before = commit_all(&repo, "diverged");
+    write_checkpoint(&repo, "local.txt", "local ai\n", "mock_ai");
+    // A user message that looks like Git's own fast-forward marker.
+    run_merge(&repo, &["merge", "feature", "-m", "x: Fast-forward"]).unwrap();
+    let merge = repo.git_og(&["rev-parse", "HEAD"]).unwrap();
+    assert_ne!(merge.trim(), before);
+    assert!(has_working_log(&repo, &before));
+    assert!(!has_working_log(&repo, merge.trim()));
+}
+
+/// Git runs while the daemon hears nothing; the recorded trace is delivered
+/// afterwards, so the daemon captures its reflog offsets too late.
+#[test]
+fn merge_carryover_trace_arrives_after_later_commands() {
+    use std::io::Write;
+
+    for commit_before_delivery in [false, true] {
+        let repo = TestRepo::new();
+        prepare_feature(&repo, true);
+        write_checkpoint(&repo, "local.txt", "local ai\n", "mock_ai");
+        let temp = tempfile::tempdir().unwrap();
+        let trace = temp.path().join("trace.jsonl");
+        let env = [("GIT_TRACE2_EVENT", trace.to_str().unwrap())];
+        let mut commands = vec![vec!["merge", "feature"]];
+        if commit_before_delivery {
+            commands.push(vec!["commit", "-a", "-m", "local after merge"]);
+        }
+        for args in &commands {
+            repo.git_without_test_sync_for_test(args, &env).unwrap();
+        }
+
+        let before = repo.daemon_total_completion_count();
+        let mut socket = git_ai::operations::daemon::open_local_socket_stream_with_timeout(
+            &repo.daemon_trace_socket_path(),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        socket.write_all(&fs::read(&trace).unwrap()).unwrap();
+        socket.flush().unwrap();
+        drop(socket);
+        repo.wait_for_daemon_total_completion_count(before, before + commands.len() as u64);
+        repo.sync_daemon_force();
+
+        if commit_before_delivery {
+            assert_feature(&repo);
+            repo.filename("local.txt")
+                .assert_committed_lines(lines!["local ai".ai()]);
+        } else {
+            assert_pending_commit(&repo);
+        }
+    }
 }
 
 #[test]

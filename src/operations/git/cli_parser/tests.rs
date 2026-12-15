@@ -129,3 +129,53 @@ fn test_rebase_summary_strategy_consumes_value() {
     assert!(!summary.is_control_mode);
     assert_eq!(summary.positionals, vec!["origin/main"]);
 }
+
+#[test]
+fn commit_dry_run_matches_git_option_parsing() {
+    for (args, expected) in [
+        ("commit --dry-run -m x", true),
+        ("--dr", true),
+        ("--short", true),
+        ("--porcelain", true),
+        ("--long", true),
+        ("--null", true),
+        ("-z", true),
+        ("--short --no-dry-run", true),
+        ("--dry-run --no-short", true),
+        ("--dry-run --no-dry", false),
+        ("--short --no-long", false),
+        ("-z --no-null", false),
+        ("--no-dry-run --short", true),
+        ("--amend --no-edit --no-verify -m x", false),
+        ("--branch --signoff --date=now", false),
+        ("-- --dry-run", false),
+        ("-az", true),
+        ("-m --short", false),
+        ("-m --long", false),
+        ("-am --short", false),
+        ("-F --null", false),
+        ("-C --short", false),
+        ("-c --short", false),
+        ("-t --short", false),
+        ("--message --dry-run", false),
+        ("--mess --dry-run", false),
+        ("--file --null", false),
+        ("--author --short", false),
+        ("--date --short", false),
+        ("--fixup --short", false),
+        ("--squash --short", false),
+        ("--trailer --short", false),
+        ("-mz", false),
+        ("-m -- --short", true),
+        ("-m x --short", true),
+        ("-mx --short", true),
+        ("-am x --short", true),
+        ("--message=x --short", true),
+        ("-uno --short", true),
+        ("-S --short", true),
+        ("", false),
+    ] {
+        let args: Vec<String> = args.split_whitespace().map(str::to_string).collect();
+        assert_eq!(is_commit_dry_run(&args), expected, "{args:?}");
+    }
+}

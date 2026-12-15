@@ -1,3 +1,5 @@
+use crate::repos::test_file::ExpectedLineExt;
+use crate::repos::test_repo::TestRepo;
 use crate::test_utils::fixture_path;
 use git_ai::error::GitAiError;
 use git_ai::operations::commands::checkpoint_agent::presets::{ParsedHookEvent, resolve_preset};
@@ -17,6 +19,149 @@ fn parse_and_enrich_opencode(hook_input: &str) -> Result<Vec<ParsedHookEvent>, G
 
 fn opencode_sqlite_fixture_path() -> std::path::PathBuf {
     fixture_path("opencode-sqlite")
+}
+
+const OPENCODE_SESSION_ID: &str = "ses_fixture_oc_1";
+
+/// One two-line edit of `o.ts`, reported by the hooks that each test chooses to send.
+struct HookedEdit {
+    repo: TestRepo,
+    storage: tempfile::TempDir,
+}
+
+impl HookedEdit {
+    fn new() -> Self {
+        let storage = tempfile::tempdir().unwrap();
+        let db_path = storage.path().join("opencode.db");
+        fs::copy(opencode_sqlite_fixture_path().join("opencode.db"), &db_path).unwrap();
+        git_ai::model::repository::sqlite::open_with_memory_limits(&db_path)
+            .unwrap()
+            .execute(
+                "UPDATE message SET session_id = ?1, data = replace(data, 'gpt-5', 'claude-opus-5.5')",
+                [OPENCODE_SESSION_ID],
+            )
+            .unwrap();
+        Self {
+            repo: TestRepo::new(),
+            storage,
+        }
+    }
+
+    fn opencode_hook(&self, event: &str) {
+        let payload = json!({
+            "session_id": OPENCODE_SESSION_ID,
+            "tool_name": "edit",
+            "tool_input": {"filePath": self.repo.canonical_path().join("o.ts")},
+            "tool_use_id": "call1",
+            "hook_event_name": event,
+            "cwd": self.repo.canonical_path(),
+        });
+        self.checkpoint("opencode", payload);
+    }
+
+    /// The payload an OpenCode plugin sends when it runs the user's Claude hooks.
+    fn replayed_claude_hook(&self, event: &str) {
+        let mut payload = self.claude_payload(event, OPENCODE_SESSION_ID);
+        payload["hook_source"] = json!("opencode-plugin");
+        self.checkpoint("claude", payload);
+    }
+
+    fn native_claude_hook(&self, event: &str) {
+        let payload = self.claude_payload(event, "cb947e5b-246e-4253-a953-631f7e464c6b");
+        self.checkpoint("claude", payload);
+    }
+
+    fn claude_payload(&self, event: &str, session_id: &str) -> serde_json::Value {
+        json!({
+            "session_id": session_id,
+            "transcript_path": self.storage.path().join("missing.jsonl"),
+            "tool_name": "Edit",
+            "tool_input": {"file_path": self.repo.canonical_path().join("o.ts")},
+            "tool_use_id": "call1",
+            "hook_event_name": event,
+            "cwd": self.repo.canonical_path(),
+        })
+    }
+
+    fn checkpoint(&self, preset: &str, payload: serde_json::Value) {
+        let db_path = self.storage.path().join("opencode.db");
+        self.repo
+            .git_ai_with_env(
+                &["checkpoint", preset, "--hook-input", &payload.to_string()],
+                &[
+                    ("GIT_AI_OPENCODE_STORAGE_PATH", db_path.to_str().unwrap()),
+                    // OpenCode sets this for every process it starts, including a
+                    // Claude Code session opened from its terminal.
+                    ("OPENCODE", "1"),
+                ],
+            )
+            .unwrap();
+    }
+
+    fn write_file(&self) {
+        fs::write(
+            self.repo.path().join("o.ts"),
+            "export const a = 1\nexport const b = 2\n",
+        )
+        .unwrap();
+    }
+
+    fn commit_and_read_tool_breakdown(&self) -> serde_json::Value {
+        self.repo.stage_all_and_commit("Edit o.ts").unwrap();
+        let stats = self.repo.git_ai(&["stats", "HEAD", "--json"]).unwrap();
+        let stats: serde_json::Value = serde_json::from_str(&stats).unwrap();
+        stats["tool_model_breakdown"].clone()
+    }
+}
+
+#[test]
+fn test_replayed_claude_hook_does_not_override_opencode_attribution() {
+    let edit = HookedEdit::new();
+    edit.replayed_claude_hook("PreToolUse");
+    edit.opencode_hook("PreToolUse");
+    edit.write_file();
+    edit.replayed_claude_hook("PostToolUse");
+    edit.opencode_hook("PostToolUse");
+
+    assert_eq!(
+        edit.commit_and_read_tool_breakdown(),
+        json!({"opencode::claude-opus-5.5": {"ai_additions": 2, "ai_accepted": 2}})
+    );
+    edit.repo
+        .filename("o.ts")
+        .assert_committed_lines(crate::lines![
+            "export const a = 1".ai(),
+            "export const b = 2".ai(),
+        ]);
+}
+
+#[test]
+fn test_replayed_claude_hook_without_opencode_hook_leaves_edit_unattributed() {
+    let edit = HookedEdit::new();
+    edit.replayed_claude_hook("PreToolUse");
+    edit.write_file();
+    edit.replayed_claude_hook("PostToolUse");
+
+    edit.commit_and_read_tool_breakdown();
+    edit.repo
+        .filename("o.ts")
+        .assert_committed_lines(crate::lines![
+            "export const a = 1".unattributed_human(),
+            "export const b = 2".unattributed_human(),
+        ]);
+}
+
+#[test]
+fn test_native_claude_session_inside_opencode_keeps_claude_attribution() {
+    let edit = HookedEdit::new();
+    edit.native_claude_hook("PreToolUse");
+    edit.write_file();
+    edit.native_claude_hook("PostToolUse");
+
+    assert_eq!(
+        edit.commit_and_read_tool_breakdown(),
+        json!({"claude::unknown": {"ai_additions": 2, "ai_accepted": 2}})
+    );
 }
 
 #[test]

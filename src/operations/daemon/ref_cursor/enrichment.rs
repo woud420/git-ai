@@ -7,6 +7,7 @@ impl RefCursor {
         state: &FamilyState,
     ) -> Result<HashMap<String, String>, GitAiError> {
         cmd.ref_changes.clear();
+        cmd.merge_fast_forward = false;
         self.initialize_from_command_reflog_start_offsets(cmd)?;
         let command_start_refs =
             refs_at_reflog_start_offsets(&self.family, &cmd.reflog_start_offsets)?;
@@ -64,12 +65,7 @@ impl RefCursor {
                     ..self.head_expected_transition(cmd, state)
                 },
             ),
-            "merge" => self.consume_head_transition_for_command(
-                cmd,
-                state,
-                &["merge"],
-                self.head_expected_transition(cmd, state),
-            ),
+            "merge" => self.enrich_merge(cmd, state, &command_start_refs),
             "cherry-pick" => self.enrich_cherry_pick(cmd, state),
             "rebase" => self.consume_rebase_transition(cmd, state),
             "pull" => self.consume_pull_transition(cmd, state),
@@ -142,6 +138,12 @@ impl RefCursor {
                     self.command_start_hints.insert(key.clone(), offset);
                     self.initialize_reflog_cursor(&key, seed)?;
                 }
+            } else if cmd.primary_command.as_deref() == Some("commit") {
+                // Git had already written this commit's HEAD entry when the
+                // offset was captured. The offset cannot seed the cursor, but
+                // as a hint it selects the latest matching entry, not an older
+                // commit with the same message.
+                self.command_start_hints.insert(key, offset);
             }
         }
 
@@ -325,6 +327,10 @@ impl RefCursor {
         state: &FamilyState,
     ) -> Result<(), GitAiError> {
         let args = command_args(cmd);
+        if is_commit_dry_run(&args) {
+            // It writes no entry, so any match belongs to another commit.
+            return Ok(());
+        }
         let amend = args.iter().any(|arg| arg == "--amend");
         let prefixes = if amend {
             &["commit (amend):"] as &[&str]

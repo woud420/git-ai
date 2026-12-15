@@ -329,21 +329,26 @@ impl ActorDaemonCoordinator {
                         self.register_pending_ai_edits(family, &checkpoint_file_paths);
                     }
 
-                    // Filter out files with pending AI edits from KnownHuman checkpoints.
-                    // These are spurious IDE save events that fire between pre/post-edit.
-                    if checkpoint_kind == CheckpointKind::KnownHuman {
+                    // Filter out files with pending AI edits from KnownHuman checkpoints
+                    // (spurious IDE save events that fire between pre/post-edit) and from
+                    // pre-shell checkpoints (another agent's shell call starting between
+                    // them). The edit's own post-edit checkpoint records those files.
+                    let mut skipped_pending_files = false;
+                    if checkpoint_kind == CheckpointKind::KnownHuman || request.is_pre_shell() {
                         let pending_files: Vec<String> = checkpoint_file_paths
                             .iter()
                             .filter(|f| self.file_has_pending_ai_edit(family, f))
                             .cloned()
                             .collect();
                         if !pending_files.is_empty() {
+                            skipped_pending_files = true;
                             request.files.retain(|f| {
                                 let path_str = f.path.to_string_lossy().to_string();
                                 !pending_files.contains(&path_str)
                             });
                             tracing::debug!(
-                                "[KnownHuman] Filtered {} file(s) with pending AI edits",
+                                "[{}] Filtered {} file(s) with pending AI edits",
+                                checkpoint_kind_str,
                                 pending_files.len()
                             );
                             if request.files.is_empty() {
@@ -382,7 +387,7 @@ impl ActorDaemonCoordinator {
                         request.metadata.remove(EXPLICIT_EDIT_CAPTURED_AT_MS);
                     }
 
-                    // Recompute file paths after potential KnownHuman filtering so
+                    // Recompute file paths after potential pending-edit filtering so
                     // watermark computation and clear_pending_ai_edits use the actual
                     // files that will be checkpointed.
                     let checkpoint_file_paths: Vec<String> = request
@@ -453,7 +458,9 @@ impl ActorDaemonCoordinator {
                         } else {
                             std::collections::HashMap::new()
                         };
-                        let per_worktree = if is_human_checkpoint {
+                        // The worktree watermark covers every file, so it must not move
+                        // past one that was skipped: later shell calls would miss it.
+                        let per_worktree = if is_human_checkpoint && !skipped_pending_files {
                             let now_ns = crate::model::clock::now_nanos();
                             std::collections::HashMap::from([(
                                 worktree_state_key(Path::new(&repo_wd)),

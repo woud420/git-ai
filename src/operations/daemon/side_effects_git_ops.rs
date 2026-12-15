@@ -197,6 +197,9 @@ impl ActorDaemonCoordinator {
                 } else if is_ancestor_commit(&repo, old_head, new_head) {
                     repo.storage.rename_working_log(old_head, new_head)?;
                 } else {
+                    // Sibling: the worktree keeps its pending edits, so their log follows
+                    // HEAD even if migrating the rewritten commits' notes fails.
+                    repo.storage.rename_working_log(old_head, new_head)?;
                     let outcome =
                         crate::operations::authorship::rewrite::handle_rewrite_event_with_metrics(
                             &repo,

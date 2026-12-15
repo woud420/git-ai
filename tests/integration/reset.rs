@@ -943,6 +943,196 @@ fn test_forward_keep_reset_preserves_uncommitted_ai_attribution() {
     assert_forward_reset_preserves_uncommitted_ai_attribution("--keep");
 }
 
+const SIBLING_BRANCH: &str = "sibling";
+
+/// Commit `feature.txt` on the current branch and, on `SIBLING_BRANCH`, a rewritten
+/// version of that commit: same parent, `sibling_feature` as the file, and a change to
+/// `other.txt`. Returns the sibling's SHA with the original commit checked out.
+fn commit_original_and_sibling(repo: &TestRepo, sibling_feature: &str) -> String {
+    let feature_path = repo.path().join("feature.txt");
+    let other_path = repo.path().join("other.txt");
+    let original_branch = repo.current_branch();
+
+    fs::write(&feature_path, "base line\n").unwrap();
+    fs::write(&other_path, "other v1\n").unwrap();
+    repo.stage_all_and_commit("Base").unwrap();
+    repo.git(&["branch", SIBLING_BRANCH]).unwrap();
+
+    fs::write(&feature_path, "base line\ncommitted line\n").unwrap();
+    repo.stage_all_and_commit("Original").unwrap();
+
+    repo.git(&["checkout", SIBLING_BRANCH]).unwrap();
+    fs::write(&feature_path, sibling_feature).unwrap();
+    fs::write(&other_path, "other v2\n").unwrap();
+    let sibling = repo.stage_all_and_commit("Sibling").unwrap().commit_sha;
+    repo.git(&["checkout", &original_branch]).unwrap();
+    sibling
+}
+
+fn write_ai(repo: &TestRepo, path: &str, contents: &str) {
+    repo.git_ai(&["checkpoint", "human", path]).unwrap();
+    fs::write(repo.path().join(path), contents).unwrap();
+    repo.git_ai(&["checkpoint", "mock_ai", path]).unwrap();
+}
+
+fn reset_to(repo: &TestRepo, reset_mode: &str, target: &str) {
+    repo.git(&["reset", reset_mode, target]).unwrap();
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]).unwrap().trim(), target);
+}
+
+fn assert_sibling_reset_preserves_uncommitted_ai_attribution(reset_mode: &str) {
+    let repo = TestRepo::new();
+    let sibling = commit_original_and_sibling(&repo, "base line\ncommitted line\n");
+    write_ai(
+        &repo,
+        "feature.txt",
+        "base line\ncommitted line\npending AI line\n",
+    );
+
+    reset_to(&repo, reset_mode, &sibling);
+    repo.stage_all_and_commit("Commit AI work after sibling reset")
+        .unwrap();
+
+    repo.filename("feature.txt")
+        .assert_committed_lines(crate::lines![
+            "base line".unattributed_human(),
+            "committed line".unattributed_human(),
+            "pending AI line".ai(),
+        ]);
+}
+
+/// A sibling is neither an ancestor nor a descendant of HEAD, such as a rewritten
+/// version of the same commit. Uncommitted AI edits must follow HEAD there too.
+#[test]
+fn test_sibling_keep_reset_preserves_uncommitted_ai_attribution() {
+    assert_sibling_reset_preserves_uncommitted_ai_attribution("--keep");
+}
+
+#[test]
+fn test_sibling_mixed_reset_preserves_uncommitted_ai_attribution() {
+    assert_sibling_reset_preserves_uncommitted_ai_attribution("--mixed");
+}
+
+#[test]
+fn test_sibling_soft_reset_preserves_uncommitted_ai_attribution() {
+    assert_sibling_reset_preserves_uncommitted_ai_attribution("--soft");
+}
+
+/// The sibling inserts a line above the pending AI line. Credit must follow the AI
+/// line's content, whether or not the inserted line is brought into the working tree.
+/// The second half puts an untracked line where the AI line was when it was recorded.
+fn assert_sibling_reset_credits_content_not_line_numbers(reset_mode: &str) {
+    let sibling_feature = "inserted line\nbase line\ncommitted line\n";
+
+    let repo = TestRepo::new();
+    let sibling = commit_original_and_sibling(&repo, sibling_feature);
+    write_ai(
+        &repo,
+        "feature.txt",
+        "base line\ncommitted line\npending AI line\n",
+    );
+    reset_to(&repo, reset_mode, &sibling);
+    repo.stage_all_and_commit("Commit without the inserted line")
+        .unwrap();
+    repo.filename("feature.txt")
+        .assert_committed_lines(crate::lines![
+            "base line".unattributed_human(),
+            "committed line".unattributed_human(),
+            "pending AI line".ai(),
+        ]);
+
+    let repo = TestRepo::new();
+    let sibling = commit_original_and_sibling(&repo, sibling_feature);
+    write_ai(
+        &repo,
+        "feature.txt",
+        "base line\ncommitted line\npending AI line\n",
+    );
+    reset_to(&repo, reset_mode, &sibling);
+    fs::write(
+        repo.path().join("feature.txt"),
+        "inserted line\nbase line\nuntracked line\ncommitted line\npending AI line\n",
+    )
+    .unwrap();
+    repo.stage_all_and_commit("Commit with the inserted line")
+        .unwrap();
+    repo.filename("feature.txt")
+        .assert_committed_lines(crate::lines![
+            "inserted line".unattributed_human(),
+            "base line".unattributed_human(),
+            "untracked line".unattributed_human(),
+            "committed line".unattributed_human(),
+            "pending AI line".ai(),
+        ]);
+}
+
+#[test]
+fn test_sibling_mixed_reset_credits_content_not_line_numbers() {
+    assert_sibling_reset_credits_content_not_line_numbers("--mixed");
+}
+
+#[test]
+fn test_sibling_soft_reset_credits_content_not_line_numbers() {
+    assert_sibling_reset_credits_content_not_line_numbers("--soft");
+}
+
+/// The sibling already has pending attribution for another file when the reset
+/// arrives there.
+#[test]
+fn test_sibling_reset_merges_pending_attribution_of_both_commits() {
+    let repo = TestRepo::new();
+    let sibling = commit_original_and_sibling(&repo, "base line\ncommitted line\n");
+    let original_ref = format!("refs/heads/{}", repo.current_branch());
+    write_ai(
+        &repo,
+        "feature.txt",
+        "base line\ncommitted line\npending AI line\n",
+    );
+
+    // symbolic-ref moves HEAD without moving the working log, so each commit gets one.
+    repo.git(&[
+        "symbolic-ref",
+        "HEAD",
+        &format!("refs/heads/{SIBLING_BRANCH}"),
+    ])
+    .unwrap();
+    write_ai(&repo, "sibling_pending.txt", "AI line on sibling\n");
+    repo.git(&["symbolic-ref", "HEAD", &original_ref]).unwrap();
+
+    reset_to(&repo, "--mixed", &sibling);
+    repo.stage_all_and_commit("Commit both pending edits")
+        .unwrap();
+
+    repo.filename("feature.txt")
+        .assert_committed_lines(crate::lines![
+            "base line".unattributed_human(),
+            "committed line".unattributed_human(),
+            "pending AI line".ai(),
+        ]);
+    repo.filename("sibling_pending.txt")
+        .assert_committed_lines(crate::lines!["AI line on sibling".ai()]);
+}
+
+/// `--hard` discards the edit, so the same text typed again later is not AI work.
+#[test]
+fn test_sibling_hard_reset_discards_pending_ai_attribution() {
+    let repo = TestRepo::new();
+    let sibling = commit_original_and_sibling(&repo, "base line\ncommitted line\n");
+    let edited = "base line\ncommitted line\npending AI line\n";
+    write_ai(&repo, "feature.txt", edited);
+
+    reset_to(&repo, "--hard", &sibling);
+    fs::write(repo.path().join("feature.txt"), edited).unwrap();
+    repo.stage_all_and_commit("Commit retyped line").unwrap();
+
+    repo.filename("feature.txt")
+        .assert_committed_lines(crate::lines![
+            "base line".unattributed_human(),
+            "committed line".unattributed_human(),
+            "pending AI line".unattributed_human(),
+        ]);
+}
+
 crate::reuse_tests_in_worktree!(
     test_reset_hard_deletes_working_log,
     test_reset_soft_reconstructs_working_log,
@@ -962,4 +1152,11 @@ crate::reuse_tests_in_worktree!(
     test_reset_large_commit_preserves_attribution,
     test_forward_mixed_reset_preserves_uncommitted_ai_attribution,
     test_forward_keep_reset_preserves_uncommitted_ai_attribution,
+    test_sibling_keep_reset_preserves_uncommitted_ai_attribution,
+    test_sibling_mixed_reset_preserves_uncommitted_ai_attribution,
+    test_sibling_soft_reset_preserves_uncommitted_ai_attribution,
+    test_sibling_mixed_reset_credits_content_not_line_numbers,
+    test_sibling_soft_reset_credits_content_not_line_numbers,
+    test_sibling_reset_merges_pending_attribution_of_both_commits,
+    test_sibling_hard_reset_discards_pending_ai_attribution,
 );

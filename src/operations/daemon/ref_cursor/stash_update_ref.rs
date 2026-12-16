@@ -159,13 +159,12 @@ impl RefCursor {
         let stash_args = &stash_args(cmd);
         let kind = stash_subcommand(stash_args);
 
-        if matches!(kind, "apply" | "pop" | "drop" | "branch") {
-            let target = if kind == "branch" {
-                stash_args.get(2)
-            } else {
-                stash_args.get(1)
-            };
-            cmd.stash_target_oid = self.resolve_stash_target_at_cursor(target)?;
+        // Git's exit code tells whether the stash was removed. The stash log does
+        // not: later commands may have rewritten it again by now.
+        let removes_stash = cmd.exit_code == 0 && matches!(kind, "pop" | "drop" | "branch");
+        let target = stash_target_spec(stash_args);
+        if let Some(target) = target {
+            cmd.stash_target_oid = self.resolve_stash_target_at_cursor(target, removes_stash)?;
         }
 
         if matches!(kind, "push" | "save") {
@@ -173,9 +172,13 @@ impl RefCursor {
                 self.consume_entry(&entry)?;
                 self.apply_stash_ref_entry(kind, &entry);
                 cmd.ref_changes.push(entry_to_ref_change(&entry));
+            } else if stash_push_stored_changes(cmd) {
+                // A later command has already removed this stash from the log.
+                // Its place still counts for the selectors that follow.
+                self.stash_stack.insert(0, zero_oid());
             }
-        } else if matches!(kind, "pop" | "drop") {
-            self.consume_destructive_stash_operation(stash_args.get(1), cmd)?;
+        } else if removes_stash {
+            self.consume_destructive_stash_operation(target, cmd)?;
         }
 
         if matches!(kind, "apply" | "pop" | "branch")
@@ -199,48 +202,33 @@ impl RefCursor {
 
     pub(super) fn consume_destructive_stash_operation(
         &mut self,
-        target: Option<&String>,
+        target: Option<&str>,
         cmd: &mut NormalizedCommand,
     ) -> Result<(), GitAiError> {
-        let key = common_key("refs/stash");
-        let old_cursor = self.offsets.get(&key).copied();
-        let log_len_after = self.common_ref_log_len("refs/stash")?;
-        let log_was_rewritten = match (old_cursor, log_len_after) {
-            (Some(cursor), Some(len)) => len < cursor,
-            (Some(_), None) => true,
-            _ => false,
-        };
-
-        if !log_was_rewritten {
-            return Ok(());
+        match target.and_then(stash_target_index) {
+            Some(index) if index < self.stash_stack.len() => {
+                let removed = self.stash_stack.remove(index);
+                if index == 0 && valid_non_zero_oid(&removed) {
+                    cmd.ref_changes.push(RefChange {
+                        reference: "refs/stash".to_string(),
+                        old: removed,
+                        new: self.stash_stack.first().cloned().unwrap_or_else(zero_oid),
+                    });
+                }
+            }
+            // A stash older than the tracked ones was removed.
+            Some(_) => {}
+            // `git stash branch` keeps a stash that is named by commit ID.
+            None if target.is_some_and(is_valid_git_oid) => {}
+            // Any tracked stash may be the removed one.
+            None => self.stash_stack.clear(),
         }
 
-        let target_oid = cmd
-            .stash_target_oid
-            .clone()
-            .or_else(|| self.resolve_stash_target_at_cursor(target).ok().flatten());
-        let Some(target_oid) = target_oid else {
+        let cursor = self.offsets.get(&common_key("refs/stash")).copied();
+        let log_len = self.common_ref_log_len("refs/stash")?.unwrap_or(0);
+        if cursor.is_some_and(|cursor| log_len < cursor) {
             self.sync_common_ref_cursor_to_log_end_after_rewrite("refs/stash")?;
-            return Ok(());
-        };
-
-        let target_index = stash_target_index(target);
-        let old_top = self.stash_stack.first().cloned();
-        self.remove_stash_from_stack(target_index, &target_oid);
-        let new_top = self.stash_stack.first().cloned().unwrap_or_else(zero_oid);
-
-        if old_top.as_deref() == Some(target_oid.as_str()) {
-            cmd.ref_changes.push(RefChange {
-                reference: "refs/stash".to_string(),
-                old: target_oid.clone(),
-                new: new_top,
-            });
         }
-        if cmd.stash_target_oid.is_none() {
-            cmd.stash_target_oid = Some(target_oid);
-        }
-
-        self.sync_common_ref_cursor_to_log_end_after_rewrite("refs/stash")?;
         Ok(())
     }
 
@@ -299,6 +287,7 @@ impl RefCursor {
 
         Ok(entries.into_iter().find(|entry| {
             !self.entry_consumed(entry)
+                && !self.stash_stack.contains(&entry.new)
                 && expected_message
                     .as_deref()
                     .is_none_or(|message| stash_reflog_message_matches(&entry.message, message))
@@ -307,29 +296,29 @@ impl RefCursor {
 
     pub(super) fn resolve_stash_target_at_cursor(
         &self,
-        target: Option<&String>,
+        target: &str,
+        removed: bool,
     ) -> Result<Option<String>, GitAiError> {
-        let target = target.map(String::as_str).unwrap_or("stash@{0}");
-        if is_valid_git_oid(target) {
-            return Ok(Some(target.to_string()));
-        }
-        if matches!(target, "stash" | "refs/stash") {
-            return self.resolve_stash_target_at_cursor(Some(&"stash@{0}".to_string()));
-        }
-        let Some(index) = target
-            .strip_prefix("stash@{")
-            .and_then(|value| value.strip_suffix('}'))
-            .and_then(|value| value.parse::<usize>().ok())
-        else {
-            return Ok(None);
+        let Some(index) = stash_target_index(target) else {
+            return Ok(is_valid_git_oid(target).then(|| target.to_string()));
         };
         if let Some(oid) = self.stash_stack.get(index) {
-            return Ok(Some(oid.clone()));
+            return Ok(valid_non_zero_oid(oid).then(|| oid.clone()));
+        }
+        if removed {
+            // The log no longer lists this stash, so its positions name others.
+            return Ok(None);
         }
         let path = self.common_dir().join("logs").join("refs/stash");
         let key = common_key("refs/stash");
         let entries = read_reflog_entries(key.clone(), &path, "refs/stash", Some(0))?;
-        let cursor = self.offsets.get(&key).copied().unwrap_or(u64::MAX);
+        let cursor = self.offsets.get(&key).copied();
+        let log_end = entries.last().map_or(0, |entry| entry.end_offset);
+        if cursor.is_some_and(|cursor| log_end < cursor) {
+            // A later command has removed a stash, so positions have shifted.
+            return Ok(None);
+        }
+        let cursor = cursor.unwrap_or(u64::MAX);
         let mut stack = entries
             .into_iter()
             .filter(|entry| entry.end_offset <= cursor)
@@ -388,25 +377,6 @@ impl RefCursor {
             Ok(metadata) => Ok(Some(metadata.len())),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(GitAiError::IoError(error)),
-        }
-    }
-
-    pub(super) fn remove_stash_from_stack(
-        &mut self,
-        target_index: Option<usize>,
-        target_oid: &str,
-    ) {
-        if let Some(index) = target_index
-            && self
-                .stash_stack
-                .get(index)
-                .is_some_and(|oid| oid == target_oid)
-        {
-            self.stash_stack.remove(index);
-            return;
-        }
-        if let Some(position) = self.stash_stack.iter().position(|oid| oid == target_oid) {
-            self.stash_stack.remove(position);
         }
     }
 }
@@ -531,20 +501,17 @@ pub(super) fn stash_push_message_from_args(args: &[String], kind: &str) -> Optio
     None
 }
 
+/// `git stash push` runs one of these to clean up after storing a stash, and
+/// neither when there was nothing to save.
+fn stash_push_stored_changes(cmd: &NormalizedCommand) -> bool {
+    cmd.observed_child_commands
+        .iter()
+        .any(|child| matches!(child.as_str(), "reset" | "apply"))
+}
+
 pub(super) fn stash_reflog_message_matches(reflog_message: &str, stash_message: &str) -> bool {
     reflog_message == stash_message
         || reflog_message
             .strip_suffix(stash_message)
             .is_some_and(|prefix| prefix.ends_with(": "))
-}
-
-pub(super) fn stash_target_index(target: Option<&String>) -> Option<usize> {
-    let target = target.map(String::as_str).unwrap_or("stash@{0}");
-    if matches!(target, "stash" | "refs/stash") {
-        return Some(0);
-    }
-    target
-        .strip_prefix("stash@{")
-        .and_then(|value| value.strip_suffix('}'))
-        .and_then(|value| value.parse::<usize>().ok())
 }

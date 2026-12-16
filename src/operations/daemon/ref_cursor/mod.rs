@@ -32,6 +32,7 @@ mod merge;
 mod rebase_pull;
 mod reflog_io;
 mod span_clamping;
+mod stash_target;
 mod stash_update_ref;
 mod types;
 mod unseen_moves;
@@ -46,6 +47,7 @@ pub(crate) use unseen_moves::branch_tips_unseen_by_head;
 use command_matchers::*;
 use reflog_io::*;
 use span_clamping::*;
+use stash_target::*;
 use types::*;
 
 #[cfg(test)]

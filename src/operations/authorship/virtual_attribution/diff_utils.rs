@@ -1,8 +1,7 @@
+use super::carryover_merge::diff_hunks_between_contents;
+use super::carryover_snapshot::CarryoverFile;
 use crate::error::GitAiError;
 use crate::model::authorship_log::LineRange;
-use crate::model::imara_diff_utils::{
-    content_eq_ignoring_line_endings, normalize_line_endings, split_lines_with_terminators,
-};
 use crate::operations::authorship::diff_base::empty_tree_for;
 use crate::operations::git::path_format::unquote_path;
 use crate::operations::git::repository::{Repository, batch_read_paths_at_treeishes};
@@ -179,81 +178,23 @@ fn files_in_commit<'a>(
 
 #[allow(clippy::type_complexity)]
 pub(super) fn collect_unstaged_hunks_from_snapshot(
-    repo: &Repository,
-    commit_sha: &str,
-    pathspecs: Option<&HashSet<String>>,
-    final_state_snapshot: &HashMap<String, String>,
-) -> Result<
-    (
-        HashMap<String, Vec<LineRange>>,
-        HashMap<String, Vec<LineRange>>,
-    ),
-    GitAiError,
-> {
+    snapshot: &HashMap<String, CarryoverFile>,
+) -> (
+    HashMap<String, Vec<LineRange>>,
+    HashMap<String, Vec<LineRange>>,
+) {
     let mut unstaged_hunks: HashMap<String, Vec<LineRange>> = HashMap::new();
     let mut pure_insertion_hunks: HashMap<String, Vec<LineRange>> = HashMap::new();
 
-    let file_paths: HashSet<String> = match pathspecs {
-        Some(paths) => paths.iter().cloned().collect(),
-        None => final_state_snapshot.keys().cloned().collect(),
-    };
-
-    // Batch-read committed content for every file in two git spawns instead of
-    // one (fast-reader-miss) spawn per file.
-    let requests: Vec<(String, String)> = file_paths
-        .iter()
-        .map(|file_path| (commit_sha.to_string(), file_path.clone()))
-        .collect();
-    let committed_contents = batch_file_contents(repo, &requests)?;
-
-    for file_path in file_paths {
-        let committed_content = committed_contents
-            .get(&(commit_sha.to_string(), file_path.clone()))
-            .cloned()
-            .unwrap_or_default();
-        let final_content = final_state_snapshot
-            .get(&file_path)
-            .cloned()
-            .unwrap_or_else(|| committed_content.clone());
-
-        if content_eq_ignoring_line_endings(&committed_content, &final_content) {
-            continue;
-        }
-
-        let normalized_committed = normalize_line_endings(&committed_content);
-        let normalized_final = normalize_line_endings(&final_content);
-        let committed_lines = split_lines_with_terminators(&normalized_committed);
-        let final_lines = split_lines_with_terminators(&normalized_final);
-        let diff_ops =
-            crate::model::imara_diff_utils::capture_diff_slices(&committed_lines, &final_lines);
-
+    for (file_path, file) in snapshot {
         let mut all_added_lines = Vec::new();
         let mut pure_insertion_lines = Vec::new();
-
-        for op in diff_ops {
-            match op {
-                crate::model::imara_diff_utils::DiffOp::Insert {
-                    new_index, new_len, ..
-                } => {
-                    let start = new_index as u32 + 1;
-                    let end = start + new_len as u32;
-                    for line in start..end {
-                        all_added_lines.push(line);
-                        pure_insertion_lines.push(line);
-                    }
-                }
-                crate::model::imara_diff_utils::DiffOp::Replace {
-                    new_index, new_len, ..
-                } => {
-                    let start = new_index as u32 + 1;
-                    let end = start + new_len as u32;
-                    for line in start..end {
-                        all_added_lines.push(line);
-                    }
-                }
-                crate::model::imara_diff_utils::DiffOp::Equal { .. }
-                | crate::model::imara_diff_utils::DiffOp::Delete { .. } => {}
+        for hunk in diff_hunks_between_contents(&file.committed, &file.reconciled) {
+            let added_lines = hunk.new_start..hunk.new_start + hunk.new_count;
+            if hunk.old_count == 0 {
+                pure_insertion_lines.extend(added_lines.clone());
             }
+            all_added_lines.extend(added_lines);
         }
 
         if !all_added_lines.is_empty() {
@@ -263,12 +204,14 @@ pub(super) fn collect_unstaged_hunks_from_snapshot(
             );
         }
         if !pure_insertion_lines.is_empty() {
-            pure_insertion_hunks
-                .insert(file_path, LineRange::compress_lines(&pure_insertion_lines));
+            pure_insertion_hunks.insert(
+                file_path.clone(),
+                LineRange::compress_lines(&pure_insertion_lines),
+            );
         }
     }
 
-    Ok((unstaged_hunks, pure_insertion_hunks))
+    (unstaged_hunks, pure_insertion_hunks)
 }
 
 /// Batch-read the content of many `(treeish, path)` pairs in a CONSTANT number

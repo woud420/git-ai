@@ -217,6 +217,225 @@ fn test_ai_reflow_of_human_content_one_to_many_lines_attributed_to_ai() {
     ]);
 }
 
+const HUMAN: &str = "mock_known_human";
+const AI: &str = "mock_ai";
+
+const JOINED: &str = "items = [alpha, beta, gamma, delta, epsilon, zeta]\n";
+const SPLIT: &str =
+    "items = [\n    alpha,\n    beta,\n    gamma,\n    delta,\n    epsilon,\n    zeta,\n]\n";
+const TAIL: &str = "x = 1\ny = 2\nz = 3\n";
+
+/// Commits `committed` after each author in turn appended a block to `f.py` and
+/// recorded a checkpoint. `unstaged` is written after `committed` was staged.
+fn commit_reflowed(blocks: &[(&str, &str)], committed: &str, unstaged: &str) -> TestRepo {
+    let repo = TestRepo::new();
+    let path = repo.path().join("f.py");
+    let mut content = String::new();
+    for (author, block) in blocks {
+        content.push_str(block);
+        fs::write(&path, &content).unwrap();
+        repo.git_ai(&["checkpoint", author, "f.py"]).unwrap();
+    }
+    fs::write(&path, committed).unwrap();
+    repo.git(&["add", "f.py"]).unwrap();
+    fs::write(&path, format!("{committed}{unstaged}")).unwrap();
+    repo.commit("Commit reflowed file").unwrap();
+    repo
+}
+
+/// The HEAD note's credit for `f.py`, one letter per committed line: `A` for AI,
+/// `H` for a known human and `-` for no attestation.
+fn credit(repo: &TestRepo) -> String {
+    let head = repo.git_og(&["rev-parse", "HEAD"]).unwrap();
+    let content = repo.git_og(&["show", "HEAD:f.py"]).unwrap();
+    let log = repo.require_authorship_log(head.trim());
+    let entries: Vec<_> = log
+        .attestations
+        .iter()
+        .filter(|file| file.file_path == "f.py")
+        .flat_map(|file| &file.entries)
+        .collect();
+    (1..=content.lines().count() as u32)
+        .map(|line| {
+            let authors: Vec<_> = entries
+                .iter()
+                .filter(|entry| entry.line_ranges.iter().any(|range| range.contains(line)))
+                .map(|entry| entry.hash.as_str())
+                .collect();
+            match authors[..] {
+                [] => '-',
+                [author] if author.starts_with("h_") => 'H',
+                [_] => 'A',
+                _ => panic!("line {line} has several authors: {authors:?}"),
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn test_uncheckpointed_split_keeps_ai_credit() {
+    let repo = commit_reflowed(
+        &[(AI, &format!("{JOINED}{TAIL}"))],
+        &format!("{SPLIT}{TAIL}"),
+        "",
+    );
+    assert_eq!(credit(&repo), "AAAAAAAAAAA");
+    repo.filename("f.py").assert_committed_lines(crate::lines![
+        "items = [".ai(),
+        "    alpha,".ai(),
+        "    beta,".ai(),
+        "    gamma,".ai(),
+        "    delta,".ai(),
+        "    epsilon,".ai(),
+        "    zeta,".ai(),
+        "]".ai(),
+        "x = 1".ai(),
+        "y = 2".ai(),
+        "z = 3".ai(),
+    ]);
+}
+
+#[test]
+fn test_uncheckpointed_split_keeps_ai_credit_for_unstaged_line() {
+    let repo = commit_reflowed(
+        &[(AI, &format!("{JOINED}{TAIL}extra = 4\n"))],
+        &format!("{SPLIT}{TAIL}"),
+        "extra = 4\n",
+    );
+    assert_eq!(credit(&repo), "AAAAAAAAAAA");
+
+    repo.stage_all_and_commit("Commit the remaining AI line")
+        .unwrap();
+    assert_eq!(credit(&repo), "-----------A");
+}
+
+/// The worse half of the bug: the human's lines were credited to AI.
+#[test]
+fn test_uncheckpointed_split_of_human_line_is_not_credited_to_ai() {
+    let repo = commit_reflowed(
+        &[(HUMAN, JOINED), (AI, TAIL)],
+        &format!("{SPLIT}{TAIL}"),
+        "",
+    );
+    assert_eq!(credit(&repo), "HHHHHHHHAAA");
+    repo.filename("f.py").assert_committed_lines(crate::lines![
+        "items = [".human(),
+        "    alpha,".human(),
+        "    beta,".human(),
+        "    gamma,".human(),
+        "    delta,".human(),
+        "    epsilon,".human(),
+        "    zeta,".human(),
+        "]".human(),
+        "x = 1".ai(),
+        "y = 2".ai(),
+        "z = 3".ai(),
+    ]);
+}
+
+#[test]
+fn test_uncheckpointed_split_of_human_line_with_unstaged_ai_line() {
+    let repo = commit_reflowed(
+        &[(HUMAN, JOINED), (AI, &format!("{TAIL}extra = 4\n"))],
+        &format!("{SPLIT}{TAIL}"),
+        "extra = 4\n",
+    );
+    assert_eq!(credit(&repo), "HHHHHHHHAAA");
+
+    repo.stage_all_and_commit("Commit the remaining AI line")
+        .unwrap();
+    assert_eq!(credit(&repo), "-----------A");
+}
+
+#[test]
+fn test_uncheckpointed_join_keeps_credit_below_it() {
+    let committed = format!("{JOINED}{TAIL}");
+    let repo = commit_reflowed(&[(HUMAN, SPLIT), (AI, TAIL)], &committed, "");
+    assert_eq!(credit(&repo), "HAAA");
+
+    let repo = commit_reflowed(&[(AI, SPLIT), (HUMAN, TAIL)], &committed, "");
+    assert_eq!(credit(&repo), "AHHH");
+}
+
+#[test]
+fn test_uncheckpointed_split_at_end_of_file() {
+    let committed = format!("{TAIL}{SPLIT}");
+    // The formatter also adds the missing final newline.
+    let repo = commit_reflowed(&[(AI, TAIL), (HUMAN, JOINED.trim_end())], &committed, "");
+    assert_eq!(credit(&repo), "AAAHHHHHHHH");
+
+    let repo = commit_reflowed(&[(HUMAN, TAIL), (AI, JOINED.trim_end())], &committed, "");
+    assert_eq!(credit(&repo), "HHHAAAAAAAA");
+}
+
+#[test]
+fn test_uncheckpointed_split_of_human_line_between_ai_lines() {
+    let repo = commit_reflowed(
+        &[(AI, "a = 0\n"), (HUMAN, JOINED), (AI, TAIL)],
+        &format!("a = 0\n{SPLIT}{TAIL}"),
+        "",
+    );
+    assert_eq!(credit(&repo), "AHHHHHHHHAAA");
+}
+
+/// A line that holds a known human's text stays out of AI credit, even when the
+/// formatter joined it with an agent's text between two AI lines.
+#[test]
+fn test_uncheckpointed_join_of_human_and_ai_text_is_not_credited_to_ai() {
+    let repo = commit_reflowed(
+        &[
+            (AI, "a = 0\n"),
+            (HUMAN, "items = [\n    alpha,\n"),
+            (AI, &format!("    beta,\n]\n{TAIL}")),
+        ],
+        &format!("a = 0\nitems = [alpha, beta]\n{TAIL}"),
+        "",
+    );
+    assert_eq!(credit(&repo), "AHAAA");
+}
+
+/// The human's split line ends in a `)` identical to the agent's line below it.
+#[test]
+fn test_uncheckpointed_split_next_to_identical_ai_line() {
+    let repo = commit_reflowed(
+        &[(HUMAN, "outer(inner(alpha)\n"), (AI, ")\nx = 1\n")],
+        "outer(inner(\nalpha\n)\n)\nx = 1\n",
+        "",
+    );
+    assert_eq!(credit(&repo), "HHHAA");
+}
+
+/// The same when both authors edited lines that an earlier commit already had.
+#[test]
+fn test_uncheckpointed_split_of_edited_lines_next_to_identical_ai_line() {
+    let repo = TestRepo::new();
+    let path = repo.path().join("f.py");
+    fs::write(&path, "outer(alpha)\nx = 0\n").unwrap();
+    repo.stage_all_and_commit("Base commit").unwrap();
+
+    fs::write(&path, "outer(inner(alpha)\nx = 0\n").unwrap();
+    repo.git_ai(&["checkpoint", HUMAN, "f.py"]).unwrap();
+    fs::write(&path, "outer(inner(alpha)\n)\nx = 1\n").unwrap();
+    repo.git_ai(&["checkpoint", AI, "f.py"]).unwrap();
+    fs::write(&path, "outer(inner(\nalpha\n)\n)\nx = 1\n").unwrap();
+    repo.stage_all_and_commit("Commit reflowed file").unwrap();
+
+    assert_eq!(credit(&repo), "---AA");
+}
+
+/// Only one of two identical lines was committed, so which author wrote it is unknown.
+#[test]
+fn test_uncheckpointed_split_with_one_of_two_identical_lines_staged() {
+    let committed = format!("{SPLIT}done()\n");
+    let repo = commit_reflowed(
+        &[(HUMAN, JOINED), (AI, "done()\n"), (HUMAN, "done()\n")],
+        &committed,
+        "done()\n",
+    );
+    let credit = credit(&repo);
+    assert!(!credit.contains('A'), "ambiguous AI credit: {credit}");
+}
+
 crate::reuse_tests_in_worktree!(
     test_ai_reflow_two_lines_to_one_attributed_to_ai,
     test_ai_reflow_of_human_content_one_to_many_lines_attributed_to_ai,

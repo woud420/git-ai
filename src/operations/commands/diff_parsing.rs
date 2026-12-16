@@ -12,6 +12,7 @@ use crate::operations::commands::diff_header_paths::{
     parse_old_file_path_from_minus_header_line,
 };
 use crate::operations::git::config_access_retry::with_config_access_retry;
+use crate::operations::git::path_format::unquote_path;
 use crate::operations::git::repository::Repository;
 
 #[derive(Debug)]
@@ -111,6 +112,12 @@ pub(crate) fn get_diff_sections_by_file(
                     .or_else(|| current_old_file.clone())
                     .unwrap_or_default();
                 continue;
+            }
+
+            // An exact rename has no `+++` line, and its `diff --git` line is
+            // ambiguous when a name contains a space.
+            if let Some(path) = line.strip_prefix("rename to ") {
+                current_file = unquote_path(path);
             }
         }
     }
@@ -498,6 +505,16 @@ index abc123..def456 100644
         let parsed = parse_diff_git_header_paths(r#"diff --git "a/my file.rs" "b/my file.rs""#)
             .expect("quoted diff header should parse");
         assert_eq!(parsed, ("my file.rs".to_string(), "my file.rs".to_string()));
+
+        for (header, expected) in [
+            ("diff --git a/a b.txt b/a b.txt", "a b.txt"),
+            ("diff --git a/trailing  b/trailing ", "trailing "),
+            ("diff --git a/  b/ ", " "),
+            (r#"diff --git "a/tab\t" "b/tab\t""#, "tab\t"),
+        ] {
+            let parsed = parse_diff_git_header_paths(header).expect(header);
+            assert_eq!(parsed, (expected.to_string(), expected.to_string()));
+        }
     }
 
     #[test]

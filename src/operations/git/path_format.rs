@@ -9,7 +9,7 @@ pub fn normalize_to_posix(path: &str) -> String {
 }
 
 pub(crate) fn normalize_diff_path_token(path: &str) -> String {
-    let unescaped = unescape_git_path(path.trim_end());
+    let unescaped = unescape_git_path(path);
     let prefixes = ["a/", "b/", "c/", "w/", "i/", "o/"];
     let stripped = prefixes
         .iter()
@@ -19,11 +19,17 @@ pub(crate) fn normalize_diff_path_token(path: &str) -> String {
 }
 
 pub(crate) fn parse_diff_path_from_header_line(line: &str, prefix: &str) -> Option<Option<String>> {
-    let raw = line.strip_prefix(prefix)?;
-    if raw.trim_end() == "/dev/null" {
-        return Some(None);
-    }
-    Some(Some(normalize_diff_path_token(raw)))
+    let raw = line.strip_prefix(prefix)?.trim_end_matches(['\r', '\n']);
+    // Git ends a path that contains a space with one tab. A tab or line ending
+    // in the name itself is C-quoted, so anything else belongs to the name.
+    let path = raw.strip_suffix('\t').unwrap_or(raw);
+    Some((path != "/dev/null").then(|| normalize_diff_path_token(path)))
+}
+
+/// Decode a path that git prints without an `a/`/`b/` prefix, such as in
+/// `rename from`/`rename to` lines. NFC matches attestation paths.
+pub(crate) fn unquote_path(path: &str) -> String {
+    unescape_git_path(path).nfc().collect()
 }
 
 /// Unescape a git-quoted path that may contain octal escape sequences.
@@ -87,6 +93,22 @@ pub fn unescape_git_path(path: &str) -> String {
                 Some('r') => {
                     chars.next();
                     bytes.push(b'\r');
+                }
+                Some('a') => {
+                    chars.next();
+                    bytes.push(b'\x07');
+                }
+                Some('b') => {
+                    chars.next();
+                    bytes.push(b'\x08');
+                }
+                Some('v') => {
+                    chars.next();
+                    bytes.push(b'\x0b');
+                }
+                Some('f') => {
+                    chars.next();
+                    bytes.push(b'\x0c');
                 }
                 Some(d) if d.is_ascii_digit() => {
                     // Octal escape sequence: \NNN (1-3 octal digits)

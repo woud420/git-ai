@@ -2692,6 +2692,145 @@ fn test_diff_json_deleted_hunks_same_content_but_different_origins() {
     assert_eq!(commit_keys(&json), expected_commit_keys);
 }
 
+/// Paths in `git-ai diff <commit> --json` and in the commit's authorship note.
+#[cfg(unix)]
+fn diff_and_note_paths(repo: &TestRepo, commit: &NewCommit) -> (Vec<String>, BTreeSet<String>) {
+    let json = diff_json(repo, &["diff", &commit.commit_sha, "--json"]);
+    let diff_paths = json["files"].as_object().unwrap().keys().cloned().collect();
+    let attestations = &commit.authorship_log.attestations;
+    let note_paths = attestations.iter().map(|f| f.file_path.clone()).collect();
+    (diff_paths, note_paths)
+}
+
+#[test]
+#[cfg(unix)] // Windows file names cannot end in a space.
+fn test_diff_json_preserves_edge_whitespace_in_paths_and_ai_attribution() {
+    let repo = TestRepo::new();
+    let names = [
+        " ",
+        " leading",
+        "a b.txt",
+        "formfeed\u{c}",
+        "tab\t",
+        "trailing ",
+        "two  ",
+        "vertical tab\u{b}",
+    ];
+    for name in names {
+        write_lines(&repo, name, &["AI line"]);
+    }
+    repo.git_ai(&["checkpoint", "mock_ai"]).unwrap();
+    let commit = repo.stage_all_and_commit("Add AI-written files").unwrap();
+
+    let (diff_paths, note_paths) = diff_and_note_paths(&repo, &commit);
+    assert_eq!(diff_paths, names);
+    assert_eq!(note_paths, names.map(String::from).into());
+
+    let json = diff_json(&repo, &["diff", "HEAD", "--json", "--include-stats"]);
+    assert_eq!(json["commit_stats"]["ai_lines_added"], names.len());
+    for name in names {
+        repo.filename(name)
+            .assert_committed_lines(crate::lines!["AI line".ai()]);
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn test_diff_json_preserves_unquoted_trailing_no_break_space() {
+    let repo = TestRepo::new();
+    repo.git_og(&["config", "core.quotePath", "false"]).unwrap();
+    let name = "nbsp\u{a0}";
+    write_lines(&repo, name, &["AI line"]);
+    repo.git_ai(&["checkpoint", "mock_ai"]).unwrap();
+    let commit = repo.stage_all_and_commit("Add AI-written file").unwrap();
+
+    let (diff_paths, note_paths) = diff_and_note_paths(&repo, &commit);
+    assert_eq!(diff_paths, [name]);
+    assert_eq!(note_paths, [name.to_string()].into());
+    repo.filename(name)
+        .assert_committed_lines(crate::lines!["AI line".ai()]);
+}
+
+#[test]
+#[cfg(unix)]
+fn test_ai_attribution_follows_renames_to_and_from_trailing_whitespace() {
+    let repo = TestRepo::new();
+    write_lines(&repo, "plain", &["AI one", "AI two", "AI three"]);
+    repo.git_ai(&["checkpoint", "mock_ai"]).unwrap();
+    repo.stage_all_and_commit("Add AI-written file").unwrap();
+
+    let mut lines = vec!["AI one", "AI two", "AI three"];
+    for (from, to, added) in [
+        ("plain", "space ", "AI four"),
+        ("space ", "tab\t", "AI five"),
+        ("tab\t", "plain", "AI six"),
+    ] {
+        repo.git(&["mv", from, to]).unwrap();
+        lines.push(added);
+        write_lines(&repo, to, &lines);
+        repo.git_ai(&["checkpoint", "mock_ai"]).unwrap();
+        let commit = repo.stage_all_and_commit("Rename and edit").unwrap();
+
+        let (diff_paths, note_paths) = diff_and_note_paths(&repo, &commit);
+        assert_eq!(diff_paths, [to]);
+        assert_eq!(note_paths, [to.to_string()].into());
+        repo.filename(to)
+            .assert_committed_lines(lines.iter().map(|line| line.ai()).collect());
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn test_diff_json_names_files_without_hunks_exactly() {
+    let repo = TestRepo::new();
+    write_lines(&repo, "plain", &["some content", "more content"]);
+    let commit = repo.stage_all_and_commit("Add plain file").unwrap();
+    assert_eq!(diff_and_note_paths(&repo, &commit).0, ["plain"]);
+
+    // Git prints no `---`/`+++` lines for an empty file or an exact rename.
+    write_lines(&repo, "empty ", &[]);
+    write_lines(&repo, "empty file", &[]);
+    repo.git(&["mv", "plain", "moved file "]).unwrap();
+    let commit = repo.stage_all_and_commit("Add empty, rename").unwrap();
+    assert_eq!(
+        diff_and_note_paths(&repo, &commit).0,
+        ["empty ", "empty file", "moved file "]
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn test_rebase_keeps_ai_attribution_for_trailing_space_path() {
+    let repo = TestRepo::new();
+    write_lines(&repo, "trailing ", &["one", "two", "three", "four", "five"]);
+    repo.stage_all_and_commit("Base").unwrap();
+    let main = repo.current_branch();
+
+    repo.git(&["checkout", "-b", "feature"]).unwrap();
+    let feature = ["one", "two", "three", "four", "five", "AI line"];
+    write_lines(&repo, "trailing ", &feature);
+    repo.git_ai(&["checkpoint", "mock_ai"]).unwrap();
+    repo.stage_all_and_commit("AI appends a line").unwrap();
+
+    repo.git(&["checkout", &main]).unwrap();
+    let shifted = ["zero", "one", "two", "three", "four", "five"];
+    write_lines(&repo, "trailing ", &shifted);
+    repo.stage_all_and_commit("Prepend a line").unwrap();
+    repo.git(&["checkout", "feature"]).unwrap();
+    repo.git(&["rebase", &main]).unwrap();
+
+    repo.filename("trailing ")
+        .assert_committed_lines(crate::lines![
+            "zero".unattributed_human(),
+            "one".unattributed_human(),
+            "two".unattributed_human(),
+            "three".unattributed_human(),
+            "four".unattributed_human(),
+            "five".unattributed_human(),
+            "AI line".ai(),
+        ]);
+}
+
 #[test]
 fn test_diff_json_commit_author_is_full_ident() {
     let repo = TestRepo::new();

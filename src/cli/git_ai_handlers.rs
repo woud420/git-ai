@@ -1048,10 +1048,7 @@ fn discover_dirty_files_from_status(cwd: &std::path::Path) -> Vec<String> {
             if line.len() < 4 {
                 return None;
             }
-            let raw_file = line[3..].trim();
-            if raw_file.is_empty() {
-                return None;
-            }
+            let raw_file = &line[3..];
             // Renames show as "old_name -> new_name"; take only the new name.
             // Each side is quoted separately, so split before unescaping.
             let raw_file = raw_file

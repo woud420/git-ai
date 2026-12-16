@@ -69,6 +69,9 @@ fn test_unescape_git_path_escaped_characters() {
     // Escaped newline and tab
     assert_eq!(unescape_git_path("\"line1\\nline2\""), "line1\nline2");
     assert_eq!(unescape_git_path("\"col1\\tcol2\""), "col1\tcol2");
+
+    // Git's remaining one-letter escapes
+    assert_eq!(unescape_git_path("\"\\a\\b\\v\\f\""), "\x07\x08\x0b\x0c");
 }
 
 #[test]
@@ -543,7 +546,7 @@ fn test_normalize_diff_path_token_contract() {
         ("o/file.txt", "file.txt"),
         ("a/b/file.txt", "b/file.txt"),
         ("unprefixed.txt", "unprefixed.txt"),
-        ("b/trailing.txt \t", "trailing.txt"),
+        ("b/trailing ", "trailing "),
         ("\"b/file with spaces.txt\"", "file with spaces.txt"),
         ("\"b/\\344\\270\\255.txt\"", "中.txt"),
         ("b/cafe\u{301}.txt", "café.txt"),
@@ -556,9 +559,20 @@ fn test_normalize_diff_path_token_contract() {
 
 #[test]
 fn test_parse_diff_path_from_header_line_contract() {
-    let cases: [(&str, &str, Option<Option<&str>>); 5] = [
+    let cases: [(&str, &str, Option<Option<&str>>); 15] = [
         ("+++ b/file.txt", "+++ ", Some(Some("file.txt"))),
         ("--- c/old.txt", "--- ", Some(Some("old.txt"))),
+        // Git ends a header path that contains a space with one tab.
+        ("+++ b/a b.txt\t", "+++ ", Some(Some("a b.txt"))),
+        ("+++ b/trailing \t", "+++ ", Some(Some("trailing "))),
+        ("--- a/two  \t", "--- ", Some(Some("two  "))),
+        ("+++ b/ leading\t", "+++ ", Some(Some(" leading"))),
+        ("+++ b/ \t", "+++ ", Some(Some(" "))),
+        ("+++ b/nbsp\u{a0}", "+++ ", Some(Some("nbsp\u{a0}"))),
+        ("+++ \"b/tab\\t\"", "+++ ", Some(Some("tab\t"))),
+        ("+++ \"b/tab \\t\"\t", "+++ ", Some(Some("tab \t"))),
+        ("+++ b/trailing \t\r\n", "+++ ", Some(Some("trailing "))),
+        ("+++ /dev/null\r\n", "+++ ", Some(None)),
         ("+++ /dev/null\t", "+++ ", Some(None)),
         ("+++ \"/dev/null\"", "+++ ", Some(Some("/dev/null"))),
         ("--- b/file.txt", "+++ ", None),

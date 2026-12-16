@@ -4,6 +4,7 @@ use crate::model::imara_diff_utils::{
     content_eq_ignoring_line_endings, normalize_line_endings, split_lines_with_terminators,
 };
 use crate::operations::authorship::diff_base::empty_tree_for;
+use crate::operations::git::path_format::unquote_path;
 use crate::operations::git::repository::{Repository, batch_read_paths_at_treeishes};
 use std::collections::{HashMap, HashSet};
 
@@ -59,7 +60,7 @@ pub(super) fn detect_renames_in_commit(
             // Format: :old_mode new_mode old_hash new_hash Rxx\told_path\tnew_path
             let parts: Vec<&str> = line.split('\t').collect();
             if parts.len() == 3 {
-                renames.insert(parts[1].to_string(), parts[2].to_string());
+                renames.insert(unquote_path(parts[1]), unquote_path(parts[2]));
             }
         }
     }
@@ -314,5 +315,22 @@ mod tests {
             HashMap::from([("untracked.txt".to_string(), vec![LineRange::Range(1, 1)])]);
         assert_eq!(unstaged, untracked);
         assert_eq!(insertions, untracked);
+    }
+
+    #[test]
+    fn renamed_paths_keep_their_exact_names() {
+        let tmp = TmpRepo::new().unwrap();
+        tmp.write_file("old ", "one\ntwo\n", false).unwrap();
+        tmp.write_file("plain", "three\nfour\n", false).unwrap();
+        let parent = tmp.commit_all("base").unwrap();
+        tmp.git_command(&["mv", "old ", "quoted\t"]).unwrap();
+        tmp.git_command(&["mv", "plain", "new "]).unwrap();
+        let commit = tmp.commit_all("rename").unwrap();
+
+        let renames = detect_renames_in_commit(tmp.gitai_repo(), &parent, &commit).unwrap();
+
+        let expected = [("old ", "quoted\t"), ("plain", "new ")]
+            .map(|(old, new)| (old.to_string(), new.to_string()));
+        assert_eq!(renames, HashMap::from(expected));
     }
 }

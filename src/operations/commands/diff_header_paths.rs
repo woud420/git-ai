@@ -15,11 +15,23 @@ pub(super) fn parse_old_file_path_from_minus_header_line(line: &str) -> Option<O
 
 pub(super) fn parse_diff_git_header_paths(line: &str) -> Option<(String, String)> {
     let raw = line.strip_prefix("diff --git ")?;
+    if let Some(path) = parse_repeated_path(raw) {
+        return Some((path.clone(), path));
+    }
     let (old_raw, new_raw) = parse_two_git_path_tokens(raw)?;
     Some((
         normalize_diff_path_token(&old_raw),
         normalize_diff_path_token(&new_raw),
     ))
+}
+
+/// The path in `a/<path> b/<path>`. Git does not quote spaces, so a name that
+/// contains one can only be found by splitting the two equal halves.
+fn parse_repeated_path(raw: &str) -> Option<String> {
+    let (old_raw, new_raw) = raw.split_at_checked(raw.len() / 2)?;
+    let old_path = normalize_diff_path_token(old_raw);
+    let new_path = normalize_diff_path_token(new_raw.strip_prefix(' ')?);
+    (old_path == new_path).then_some(old_path)
 }
 
 fn parse_two_git_path_tokens(raw: &str) -> Option<(String, String)> {

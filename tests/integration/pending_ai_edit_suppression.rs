@@ -359,6 +359,203 @@ fn test_multi_file_known_human_partial_suppression() {
     );
 }
 
+/// Fires the checkpoint an IDE integration records when it sees `file` change.
+fn fire_known_human_checkpoint(repo: &TestRepo, file: &str) {
+    let payload = json!({
+        "cwd": repo.path(),
+        "edited_filepaths": [file],
+        "dirty_files": {file: fs::read_to_string(repo.path().join(file)).unwrap()},
+    })
+    .to_string();
+    repo.checkpoint_with_hook_input("known_human", &payload)
+        .unwrap();
+}
+
+/// Commits `target.txt` holding one line, "base".
+fn repo_with_base_file() -> TestRepo {
+    let repo = TestRepo::new();
+    write_target(&repo, "base\n");
+    repo.stage_all_and_commit("Initial commit").unwrap();
+    repo
+}
+
+fn write_target(repo: &TestRepo, content: &str) {
+    fs::write(repo.path().join("target.txt"), content).unwrap();
+}
+
+/// The agent sends no pre-edit checkpoint, so nothing marks the edit as in
+/// flight and the IDE's checkpoint for the agent's own edit is recorded first.
+#[test]
+fn test_agent_post_edit_reclaims_same_content_from_known_human() {
+    let repo = repo_with_base_file();
+    write_target(&repo, "base\nagent line\n");
+    fs::write(repo.path().join("new.txt"), "agent file\n").unwrap();
+    fire_known_human_checkpoint(&repo, "target.txt");
+    fire_known_human_checkpoint(&repo, "new.txt");
+    fire_agent_v1_post_edit_checkpoint(&repo, &["target.txt", "new.txt"]);
+
+    repo.stage_all_and_commit("Agent edit").unwrap();
+    repo.filename("target.txt")
+        .assert_committed_lines(lines!["base".unattributed_human(), "agent line".ai()]);
+    repo.filename("new.txt")
+        .assert_committed_lines(lines!["agent file".ai()]);
+    let raw = repo.git_ai(&["stats", "HEAD", "--json"]).unwrap();
+    let stats: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(stats["human_additions"], 0);
+    assert_eq!(stats["ai_additions"], 2);
+}
+
+/// Only the IDE checkpoint that recorded the agent's edit is taken over. What
+/// earlier checkpoints credited, to a person or to another agent, stays.
+#[test]
+fn test_agent_reclaim_keeps_credit_recorded_before_its_edit() {
+    let repo = repo_with_base_file();
+    write_target(&repo, "base\nother agent\n");
+    fire_post_edit_checkpoint(&repo, &["target.txt"]);
+    write_target(&repo, "base\nother agent\nhuman line\n");
+    fire_known_human_checkpoint(&repo, "target.txt");
+    write_target(&repo, "base\nother agent\nhuman line\nagent line\n");
+    fire_known_human_checkpoint(&repo, "target.txt");
+    fire_agent_v1_post_edit_checkpoint(&repo, &["target.txt"]);
+
+    repo.stage_all_and_commit("Human and agent edits").unwrap();
+    repo.filename("target.txt").assert_committed_lines(lines![
+        "base".unattributed_human(),
+        "other agent".ai(),
+        "human line".human(),
+        "agent line".ai(),
+    ]);
+    let raw = repo.git_ai(&["stats", "HEAD", "--json"]).unwrap();
+    let stats: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(stats["human_additions"], 1);
+    assert_eq!(
+        stats["tool_model_breakdown"]["agent-v1::test-model"]["ai_additions"],
+        1
+    );
+}
+
+/// A person saves, then the agent edits the same file: the contents differ, so
+/// the person's checkpoint is not the agent's edit.
+#[test]
+fn test_agent_edit_right_after_a_human_save_keeps_the_human_line() {
+    let repo = repo_with_base_file();
+    write_target(&repo, "base\nhuman line\n");
+    fire_known_human_checkpoint(&repo, "target.txt");
+    write_target(&repo, "base\nhuman line\nagent line\n");
+    fire_agent_v1_post_edit_checkpoint(&repo, &["target.txt"]);
+
+    repo.stage_all_and_commit("Human and agent edits").unwrap();
+    repo.filename("target.txt").assert_committed_lines(lines![
+        "base".unattributed_human(),
+        "human line".human(),
+        "agent line".ai(),
+    ]);
+}
+
+/// The agent's pre-edit checkpoint arrived after the person's save, so the
+/// saved content is known to predate the agent. Reporting the file without
+/// having changed it must not claim the person's line.
+#[test]
+fn test_agent_that_changed_nothing_after_its_pre_edit_claims_nothing() {
+    let repo = repo_with_base_file();
+    write_target(&repo, "base\nhuman line\n");
+    fire_known_human_checkpoint(&repo, "target.txt");
+    fire_pre_edit_checkpoint(&repo, &["target.txt"]);
+    fire_agent_v1_post_edit_checkpoint(&repo, &["target.txt"]);
+
+    assert_target_line_stays_human(&repo);
+}
+
+#[test]
+fn test_agent_checkpoint_for_another_file_claims_nothing() {
+    let repo = repo_with_base_file();
+    write_target(&repo, "base\nhuman line\n");
+    fire_known_human_checkpoint(&repo, "target.txt");
+    fs::write(repo.path().join("other.txt"), "agent line\n").unwrap();
+    fire_agent_v1_post_edit_checkpoint(&repo, &["other.txt"]);
+
+    assert_target_line_stays_human(&repo);
+    repo.filename("other.txt")
+        .assert_committed_lines(lines!["agent line".ai()]);
+}
+
+/// Other presets are out of scope even when they name the file.
+#[test]
+fn test_other_agent_presets_do_not_reclaim_known_human_content() {
+    let repo = repo_with_base_file();
+    write_target(&repo, "base\nhuman line\n");
+    fire_known_human_checkpoint(&repo, "target.txt");
+    fire_post_edit_checkpoint(&repo, &["target.txt"]);
+
+    assert_target_line_stays_human(&repo);
+}
+
+#[test]
+fn test_agent_does_not_reclaim_an_old_known_human_checkpoint() {
+    let repo = repo_with_base_file();
+    write_target(&repo, "base\nhuman line\n");
+    fire_known_human_checkpoint(&repo, "target.txt");
+    let working_log = repo.current_working_logs();
+    let mut checkpoints = working_log.read_all_checkpoints().unwrap();
+    assert_eq!(checkpoints.len(), 1);
+    checkpoints[0].timestamp -= 60;
+    working_log.write_all_checkpoints(&checkpoints).unwrap();
+    fire_agent_v1_post_edit_checkpoint(&repo, &["target.txt"]);
+
+    assert_target_line_stays_human(&repo);
+}
+
+/// Uncommitted lines are carried past an unrelated commit, then the IDE reports
+/// the unchanged file again. That checkpoint recorded no edit, so there is
+/// nothing to take over, not even the line nobody has claimed.
+#[test]
+fn test_agent_does_not_reclaim_unchanged_lines_carried_over_a_commit() {
+    let repo = repo_with_base_file();
+    write_target(&repo, "base\nhuman line\n");
+    fire_known_human_checkpoint(&repo, "target.txt");
+    write_target(&repo, "base\nhuman line\nunclaimed line\n");
+    repo.git_ai(&["checkpoint", "human", "target.txt"]).unwrap();
+    fs::write(repo.path().join("other.txt"), "other\n").unwrap();
+    repo.git(&["add", "other.txt"]).unwrap();
+    repo.commit("Unrelated commit").unwrap();
+    fire_known_human_checkpoint(&repo, "target.txt");
+    fire_agent_v1_post_edit_checkpoint(&repo, &["target.txt"]);
+
+    repo.stage_all_and_commit("Carried-over lines").unwrap();
+    repo.filename("target.txt").assert_committed_lines(lines![
+        "base".unattributed_human(),
+        "human line".human(),
+        "unclaimed line".unattributed_human(),
+    ]);
+}
+
+/// Same carried-over line, but now the agent does edit and lose the race.
+#[test]
+fn test_agent_reclaim_keeps_human_lines_carried_over_a_commit() {
+    let repo = repo_with_base_file();
+    write_target(&repo, "base\nhuman line\n");
+    fire_known_human_checkpoint(&repo, "target.txt");
+    fs::write(repo.path().join("other.txt"), "other\n").unwrap();
+    repo.git(&["add", "other.txt"]).unwrap();
+    repo.commit("Unrelated commit").unwrap();
+    write_target(&repo, "base\nhuman line\nagent line\n");
+    fire_known_human_checkpoint(&repo, "target.txt");
+    fire_agent_v1_post_edit_checkpoint(&repo, &["target.txt"]);
+
+    repo.stage_all_and_commit("Agent edit").unwrap();
+    repo.filename("target.txt").assert_committed_lines(lines![
+        "base".unattributed_human(),
+        "human line".human(),
+        "agent line".ai(),
+    ]);
+}
+
+fn assert_target_line_stays_human(repo: &TestRepo) {
+    repo.stage_all_and_commit("Human edit").unwrap();
+    repo.filename("target.txt")
+        .assert_committed_lines(lines!["base".unattributed_human(), "human line".human(),]);
+}
+
 /// Agent B starts a shell call after agent A wrote a file but before A's
 /// post-edit hook. B's pre-shell checkpoint must leave the file to A.
 #[test]

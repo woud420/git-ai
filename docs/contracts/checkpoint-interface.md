@@ -32,6 +32,14 @@ git-ai checkpoint <preset> [--hook-input <json>] [file …]
 - **Pre/post pairing**: presets fire an untracked (`human`) checkpoint before
   the agent edit and an `ai_agent` checkpoint after; the delta between them
   is what gets attributed to the agent/session/model in the hook input.
+- **Missing pre-edit checkpoint**: an IDE can record the agent's edit as
+  `known_human` before the agent reports it. An `agent-v1` `ai_agent` report
+  takes that edit back when it names the file, its content is identical, the
+  file's latest checkpoint is that `known_human` one, the two reports were made
+  at most 3 seconds apart, and no pre-edit checkpoint for the request's files
+  is pending. Earlier credit is kept. Within those limits the daemon trusts the
+  agent's claim that it changed the file, so integrations should send the
+  pre-edit checkpoint.
 - Parsed hook events (preset output): `PreFileEdit`, `PostFileEdit`,
   `PreBashCall`, `PostBashCall`, `KnownHumanEdit`, `UntrackedEdit`
   (`src/operations/commands/checkpoint_agent/presets/mod.rs`).

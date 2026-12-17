@@ -1,7 +1,8 @@
 use crate::model::working_log::Checkpoint;
 use std::collections::HashMap;
 
-const KNOWN_HUMAN_DUPLICATE_WINDOW_SECS: u64 = 3;
+/// How far apart an agent and an IDE may report the same edit, in either order.
+pub(super) const KNOWN_HUMAN_DUPLICATE_WINDOW_SECS: u64 = 3;
 
 pub(super) fn filter_same_content_known_human_files(
     files: &mut Vec<String>,

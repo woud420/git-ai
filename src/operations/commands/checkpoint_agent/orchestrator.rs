@@ -4,6 +4,7 @@ use crate::error::GitAiError;
 use crate::model::authorship_log_serialization::generate_trace_id;
 #[cfg(test)]
 use crate::model::checkpoint_delivery::CHECKPOINT_DELIVERY_MAX_FILES;
+use crate::model::checkpoint_request::EXPLICIT_EDIT_CAPTURED_AT_MS;
 use crate::model::working_log::{AgentId, CheckpointKind};
 use crate::operations::commands::checkpoint_agent::authorization::{
     CheckpointFileSnapshot, authorize_events, authorize_repository_path,
@@ -362,6 +363,11 @@ fn execute_known_human_edit(e: KnownHumanEdit) -> Result<Vec<CheckpointRequest>,
     if let Some(ref dirty) = e.dirty_files {
         apply_dirty_file_overrides(&mut files, dirty);
     }
+    let mut metadata = e.editor_metadata;
+    metadata.insert(
+        EXPLICIT_EDIT_CAPTURED_AT_MS.to_string(),
+        crate::model::clock::now_millis().to_string(),
+    );
     Ok(split_files_into_requests(
         files,
         e.trace_id,
@@ -369,7 +375,7 @@ fn execute_known_human_edit(e: KnownHumanEdit) -> Result<Vec<CheckpointRequest>,
         None,
         PreparedPathRole::Edited,
         None,
-        e.editor_metadata,
+        metadata,
     ))
 }
 

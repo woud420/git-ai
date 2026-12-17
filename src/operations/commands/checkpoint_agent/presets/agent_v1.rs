@@ -3,6 +3,7 @@ use super::{
     PresetContext,
 };
 use crate::error::GitAiError;
+use crate::model::checkpoint_request::EXPLICIT_EDIT_CAPTURED_AT_MS;
 use crate::model::working_log::AgentId;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -138,15 +139,20 @@ impl AgentPreset for AgentV1Preset {
             } => {
                 let file_paths = resolve_paths(edited_filepaths, &repo_working_dir);
                 let dirty = resolve_dirty_files(dirty_files, &repo_working_dir);
+                let mut context = agent_context(
+                    &repo_working_dir,
+                    agent_name,
+                    model,
+                    conversation_id,
+                    trace_id,
+                    None,
+                );
+                context.metadata.insert(
+                    EXPLICIT_EDIT_CAPTURED_AT_MS.to_string(),
+                    crate::model::clock::now_millis().to_string(),
+                );
                 ParsedHookEvent::PostFileEdit(PostFileEdit {
-                    context: agent_context(
-                        &repo_working_dir,
-                        agent_name,
-                        model,
-                        conversation_id,
-                        trace_id,
-                        None,
-                    ),
+                    context,
                     file_paths,
                     dirty_files: dirty,
                     stream_source: None,

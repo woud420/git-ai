@@ -13,6 +13,7 @@ and [preset registry](https://github.com/acunniffe-oai/git-ai/blob/13ed6b12f2ba4
 | Git AI JetBrains/IntelliJ plugin | Retired |
 | Git AI Visual Studio extension | Retired |
 | Extension-only `ai_tab` checkpoint adapter | Retired |
+| [Vim and Neovim plugin](../../agent-support/vim/README.md) that reports saves as `known_human` | Added by this fork; installed by hand |
 | Claude Code, Codex, Cline, Cursor, GitHub Copilot, Amp, OpenCode, Pi, Gemini, Droid, Firebender, Windsurf | Retained native hooks/installers |
 | Continue CLI, `agent-v1`, Cursor background agents | Retained checkpoint adapters; no dedicated installer added |
 | `human`, `known_human`, `mock_ai`, `mock_known_human` | Retained boundary, evidence, and test APIs |
@@ -64,6 +65,7 @@ settings or hooks file to remove one managed reference.
 
 Extension-provided tab-completion attribution, editor attribution UI, call-stack
 recognition, and automatic editor known-human capture are no longer supplied.
+The exception is the Vim and Neovim plugin, which reports each save.
 Native agents still provide checkpoint/transcript evidence. The explicit
 `known_human` API remains available to integrations with human-input evidence;
 `human` remains an untracked boundary and never substitutes for that evidence.

@@ -12,6 +12,7 @@ mod initial_attribution;
 mod log_split_stages;
 mod merge;
 mod persisted_log_loader;
+mod reflow_projection;
 mod types;
 mod working_log_loader;
 mod working_log_state;

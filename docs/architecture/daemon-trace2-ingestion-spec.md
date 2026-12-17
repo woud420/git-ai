@@ -130,6 +130,11 @@ Cursors come into existence at trusted observation points:
    An accepted-but-late offset can only shrink the window a command may claim
    (it can lose attribution, never steal another command's entries) — late
    capture is *conservative*, satisfying fail-closed.
+   For a `commit` without a cursor, an offset rejected because no record
+   follows it means that Git had already written the commit's entry. The offset
+   then never seeds a cursor, but it selects the latest matching entry before it
+   instead of an older commit with the same message. `commit --dry-run` and the
+   options that imply it write no entry and never claim one.
 2. **Checkpoints**: a checkpoint arriving at the family actor is a real,
    ordered causal observation; processing it establishes family state (and
    hence expected-transition inputs) for subsequent commands.
@@ -284,7 +289,7 @@ These were implemented, found unsound, and removed. Do not reintroduce.
 5. **Reflog timestamp matching as proof**: seconds-resolution, collides;
    allowed only to narrow already-exact candidate sets.
 6. **Message matching without a cursor**: duplicate commit messages are
-   ubiquitous; cold duplicate-message commands fail closed instead.
+   ubiquitous. A cold commit uses its captured offset to choose between them.
 
 ## Bounded pending-attribution carryover for `mv`
 
@@ -334,7 +339,8 @@ gain no credit.
 
 Deterministic tests must cover, at minimum:
 
-1. delayed duplicate-message commits without a cursor fail closed
+1. a delayed first commit without a cursor claims its own entry, never an
+   older commit with the same message
 2. checkpoint-then-commit attributes exactly
 3. cold first traced commit does not guess; seeds baseline only
 4. partial trailing reflog line ignored; partial and full prune clear cursor

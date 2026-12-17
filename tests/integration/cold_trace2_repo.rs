@@ -639,6 +639,37 @@ fn test_cold_repo_first_traced_merge_is_processed() {
 }
 
 #[test]
+fn test_cold_daemon_noop_merge_keeps_pending_ai_attribution() {
+    let mut repo = cold_repo();
+    let base = raw_commit_file(&repo, "base.txt", "base\n", "raw base");
+    raw_git(&repo, &["branch", "-M", "main"]);
+    raw_git(&repo, &["branch", "feature"]);
+    let advanced = raw_commit_file(&repo, "main.txt", "main\n", "raw main advance");
+    raw_git(&repo, &["checkout", "feature"]);
+    // An old fast-forward from the current HEAD, which the no-op merge below
+    // must not claim as its own.
+    raw_git(&repo, &["merge", "--ff-only", "main"]);
+    assert_eq!(raw_head(&repo), advanced);
+    raw_git(&repo, &["reset", "--hard", &base]);
+    raw_git(&repo, &["branch", "-f", "main", &base]);
+
+    start_cold_daemon(&mut repo);
+    repo.write_file("pending.txt", "pending AI\n");
+    repo.git_ai(&["checkpoint", "mock_ai", "pending.txt"])
+        .unwrap();
+
+    let output = run_traced_git(&repo, &["merge", "main"]);
+    assert!(output.contains("Already up to date"), "{output}");
+    assert_eq!(raw_head(&repo), base);
+
+    repo.stage_all_and_commit("commit pending AI").unwrap();
+    repo.filename("base.txt")
+        .assert_committed_lines(crate::lines!["base".unattributed_human()]);
+    repo.filename("pending.txt")
+        .assert_committed_lines(crate::lines!["pending AI".ai()]);
+}
+
+#[test]
 fn test_cold_repo_first_traced_stash_pop_is_processed() {
     let mut repo = cold_repo();
     raw_commit_file(&repo, "stash.txt", "base\n", "raw base");
@@ -696,6 +727,7 @@ crate::reuse_tests_in_worktree!(
     test_cold_repo_first_traced_squash_merge_is_processed,
     test_cold_daemon_first_traced_squash_merge_preserves_source_ai_authorship,
     test_cold_repo_first_traced_merge_is_processed,
+    test_cold_daemon_noop_merge_keeps_pending_ai_attribution,
     test_cold_repo_first_traced_stash_pop_is_processed,
     test_cold_repo_traced_stash_after_raw_stash_history_preserves_current_ai_attribution,
 );

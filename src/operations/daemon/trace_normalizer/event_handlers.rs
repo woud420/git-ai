@@ -507,6 +507,7 @@ impl<B: GitBackend> TraceNormalizer<B> {
             revert_source_oids: Vec::new(),
             transport_targets,
             ref_changes,
+            merge_fast_forward: false,
             confidence,
         };
 

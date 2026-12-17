@@ -1,0 +1,79 @@
+use super::tests_fixtures::*;
+use super::*;
+
+const FEATURE: &str = "refs/heads/feature";
+const CREATED_AT_A: (&str, &str, &str) = (G, A, "branch: Created");
+
+/// Tips found at `base` when the worktree has `checked_out` as its HEAD file.
+fn tips(
+    checked_out: &str,
+    head_log: &[(&str, &str, &str)],
+    branch_log: &[(&str, &str, &str)],
+    base: &str,
+    branch: Option<&str>,
+) -> Option<Vec<String>> {
+    let temp = tempfile::tempdir().unwrap();
+    append_reflog(temp.path(), "HEAD", head_log);
+    append_reflog(temp.path(), FEATURE, branch_log);
+    fs::write(temp.path().join("HEAD"), format!("{checked_out}\n")).unwrap();
+    branch_tips_unseen_by_head(temp.path(), temp.path(), base, branch)
+}
+
+#[test]
+fn unseen_moves_lists_every_tip_back_to_the_logged_head() {
+    let branch_log = [CREATED_AT_A, (A, B, ""), (B, C, "")];
+    assert_eq!(
+        tips(
+            "ref: refs/heads/feature",
+            &[CREATED_AT_A],
+            &branch_log,
+            C,
+            None
+        ),
+        Some(vec![C.to_string(), B.to_string(), A.to_string()])
+    );
+}
+
+#[test]
+fn unseen_moves_finds_the_gap_behind_later_commands() {
+    let head_log = [CREATED_AT_A, (B, C, "commit: x"), (C, D, "checkout: y")];
+    let branch_log = [CREATED_AT_A, (A, B, ""), (B, C, "commit: x")];
+    let other = "ref: refs/heads/other";
+    assert_eq!(
+        tips(other, &head_log, &branch_log, B, Some(FEATURE)),
+        Some(vec![B.to_string(), A.to_string()])
+    );
+    // Without the command's own branch, the current one proves nothing.
+    assert_eq!(tips(other, &head_log, &branch_log, B, None), None);
+}
+
+#[test]
+fn unseen_moves_ignores_a_head_that_logged_the_tip() {
+    let branch_log = [CREATED_AT_A, (A, B, "")];
+    let head_log = [CREATED_AT_A, (B, B, "reset: moving to HEAD")];
+    let feature = "ref: refs/heads/feature";
+    assert_eq!(tips(feature, &head_log, &branch_log, B, None), None);
+
+    // The same holds once a commit has followed the reset.
+    let head_log = [head_log[0], head_log[1], (B, C, "commit: x")];
+    let branch_log = [branch_log[0], branch_log[1], (B, C, "commit: x")];
+    assert_eq!(tips(feature, &head_log, &branch_log, B, None), None);
+}
+
+#[test]
+fn unseen_moves_rejects_a_branch_log_that_does_not_reach_the_logged_head() {
+    let feature = "ref: refs/heads/feature";
+    let broken_chain = [CREATED_AT_A, (A, B, ""), (D, C, "")];
+    assert_eq!(tips(feature, &[CREATED_AT_A], &broken_chain, C, None), None);
+    let other_history = [(G, D, ""), (D, C, "")];
+    assert_eq!(
+        tips(feature, &[CREATED_AT_A], &other_history, C, None),
+        None
+    );
+}
+
+#[test]
+fn unseen_moves_ignores_a_detached_head() {
+    let branch_log = [CREATED_AT_A, (A, B, "")];
+    assert_eq!(tips(A, &[CREATED_AT_A], &branch_log, B, None), None);
+}

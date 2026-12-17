@@ -1,12 +1,12 @@
 use super::daemon_runtime_dir;
 use crate::operations::daemon::DaemonConfig;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 #[cfg(windows)]
 #[path = "daemon_spawn_windows.rs"]
 mod windows;
 
-pub(super) fn spawn_daemon_run_detached(config: &DaemonConfig) -> Result<(), String> {
+pub(super) fn spawn_daemon_run_detached(config: &DaemonConfig) -> Result<Child, String> {
     // Resolve through a git shim: spawning that symlink would re-enter Git
     // dispatch instead of starting the daemon.
     let exe = crate::cli::git_ai_exe::current_git_ai_exe().map_err(|error| error.to_string())?;
@@ -26,6 +26,6 @@ pub(super) fn spawn_daemon_run_detached(config: &DaemonConfig) -> Result<(), Str
     }
     #[cfg(not(windows))]
     {
-        child.spawn().map(|_| ()).map_err(|error| error.to_string())
+        child.spawn().map_err(|error| error.to_string())
     }
 }

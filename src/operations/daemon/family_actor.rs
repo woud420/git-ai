@@ -3,9 +3,10 @@ use crate::model::domain::{
     AppliedCommand, ApplyAck, FamilyKey, FamilyState, FamilyStatus, NormalizedCommand,
     WatermarkState,
 };
-use crate::operations::daemon::analyzers::AnalyzerRegistry;
+use crate::operations::daemon::analyzers::{AnalyzerRegistry, command_args};
 use crate::operations::daemon::reducer;
 use crate::operations::daemon::ref_cursor::RefCursor;
+use crate::operations::git::cli_parser::is_commit_dry_run;
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
@@ -34,10 +35,7 @@ fn should_retry_ref_enrichment(cmd: &NormalizedCommand) -> bool {
 
 fn command_can_move_head(cmd: &NormalizedCommand) -> bool {
     match cmd.primary_command.as_deref() {
-        // `--short`, `--porcelain` and `--long` imply `--dry-run` (git-commit(1)).
-        Some("commit") => !["--dry-run", "--short", "--porcelain", "--long"]
-            .iter()
-            .any(|arg| has_command_arg(cmd, arg)),
+        Some("commit") => !is_commit_dry_run(&command_args(cmd)),
         Some("cherry-pick") => !["--abort", "--no-commit", "--quit", "-n"]
             .iter()
             .any(|arg| has_command_arg(cmd, arg)),

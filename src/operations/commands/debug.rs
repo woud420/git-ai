@@ -520,30 +520,13 @@ fn collect_git_diagnostics(
         GitDiagnosticTarget::new("terminal git", "git"),
     ];
 
-    let trace2_configs: Vec<_> = if options.skip_trace2_checks {
-        debug_progress(format!(
-            "skipping Trace2 config checks ({})",
-            SKIP_TRACE2_CHECKS_FLAG
-        ));
-        targets
-            .iter()
-            .map(|_| skipped_trace2_check("trace2 global config check skipped"))
-            .collect()
-    } else {
-        targets
-            .iter()
-            .map(|target| {
-                debug_progress(format!("checking Trace2 config for {}", target.label));
-                let result = check_trace2_global_config(target);
-                debug_progress(format!(
-                    "Trace2 config check for {} {}",
-                    target.label,
-                    result.status.as_str()
-                ));
-                result
-            })
-            .collect()
-    };
+    let trace2_configs = run_trace2_checks(
+        &targets,
+        options.skip_trace2_checks,
+        "Trace2 config check",
+        "trace2 global config check skipped",
+        check_trace2_global_config,
+    );
     let attribution_handles: Vec<_> = targets
         .clone()
         .into_iter()
@@ -574,33 +557,13 @@ fn collect_git_diagnostics(
         })
         .collect();
     // Trace2 file checks temporarily rewrite global git config, so they must remain serialized.
-    let trace2_checks: Vec<_> = if options.skip_trace2_checks {
-        debug_progress(format!(
-            "skipping Trace2 file self-checks ({})",
-            SKIP_TRACE2_CHECKS_FLAG
-        ));
-        targets
-            .iter()
-            .map(|_| skipped_trace2_check("trace2 file self-check skipped"))
-            .collect()
-    } else {
-        targets
-            .iter()
-            .map(|target| {
-                debug_progress(format!(
-                    "starting Trace2 file self-check for {}",
-                    target.label
-                ));
-                let result = run_trace2_file_self_check(target);
-                debug_progress(format!(
-                    "Trace2 file self-check for {} {}",
-                    target.label,
-                    result.status.as_str()
-                ));
-                result
-            })
-            .collect()
-    };
+    let trace2_checks = run_trace2_checks(
+        &targets,
+        options.skip_trace2_checks,
+        "Trace2 file self-check",
+        "trace2 file self-check skipped",
+        run_trace2_file_self_check,
+    );
 
     targets
         .into_iter()
@@ -615,6 +578,36 @@ fn collect_git_diagnostics(
                 trace2,
             },
         )
+        .collect()
+}
+
+/// Runs `check` on each target in turn, or reports every target as skipped.
+fn run_trace2_checks(
+    targets: &[GitDiagnosticTarget],
+    skip: bool,
+    name: &str,
+    skipped_summary: &str,
+    check: fn(&GitDiagnosticTarget) -> DiagnosticCheckResult,
+) -> Vec<DiagnosticCheckResult> {
+    if skip {
+        debug_progress(format!("skipping {name}s ({SKIP_TRACE2_CHECKS_FLAG})"));
+        return targets
+            .iter()
+            .map(|_| skipped_trace2_check(skipped_summary))
+            .collect();
+    }
+    targets
+        .iter()
+        .map(|target| {
+            debug_progress(format!("starting {name} for {}", target.label));
+            let result = check(target);
+            debug_progress(format!(
+                "{name} for {} {}",
+                target.label,
+                result.status.as_str()
+            ));
+            result
+        })
         .collect()
 }
 

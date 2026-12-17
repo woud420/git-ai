@@ -1,6 +1,8 @@
-use crate::repos::test_file::ExpectedLineExt;
+use crate::repos::test_file::{ExpectedLine, ExpectedLineExt};
 use crate::repos::test_repo::TestRepo;
+use git_ai::model::authorship_log::LineRange;
 use std::collections::HashMap;
+use std::fs;
 
 /// Test amending a commit by adding AI-authored lines at the top of the file.
 #[test]
@@ -785,6 +787,190 @@ fn test_amend_delete_known_human_line_preserves_human_record_in_note() {
             amended_log.metadata.humans.keys().collect::<Vec<_>>()
         );
     }
+}
+
+/// Lines that HEAD's authorship note attests to authors whose id starts with
+/// `author_prefix`. Blame alone cannot tell known-human from untracked lines.
+fn attested_lines(repo: &TestRepo, author_prefix: &str) -> Vec<u32> {
+    let head = repo.git(&["rev-parse", "HEAD"]).unwrap().trim().to_string();
+    let mut lines = repo
+        .require_authorship_log(&head)
+        .attestations
+        .iter()
+        .flat_map(|file| &file.entries)
+        .filter(|entry| entry.hash.starts_with(author_prefix))
+        .flat_map(|entry| entry.line_ranges.iter().flat_map(LineRange::expand))
+        .collect::<Vec<_>>();
+    lines.sort_unstable();
+    lines
+}
+
+/// Commits `original_lines` lines, has an agent append one more, amends, and
+/// checks that only the agent's line is credited to AI.
+fn assert_amend_credits_only_agent_line(
+    original_lines: usize,
+    known_human: bool,
+    root_commit: bool,
+    pre_edit_checkpoint: bool,
+) {
+    let repo = TestRepo::new();
+    if !root_commit {
+        repo.git(&["commit", "--allow-empty", "-m", "Parent"])
+            .unwrap();
+    }
+    let path = repo.path().join("test.txt");
+    let original = (1..=original_lines)
+        .map(|n| format!("line {n}\n"))
+        .collect::<String>();
+    fs::write(&path, &original).unwrap();
+    if known_human {
+        repo.git_ai(&["checkpoint", "mock_known_human", "test.txt"])
+            .unwrap();
+    }
+    repo.stage_all_and_commit("Original").unwrap();
+
+    if pre_edit_checkpoint {
+        repo.git_ai(&["checkpoint", "human", "test.txt"]).unwrap();
+    }
+    fs::write(&path, format!("{original}agent line\n")).unwrap();
+    repo.git_ai(&["checkpoint", "mock_ai", "test.txt"]).unwrap();
+    repo.git(&["add", "-A"]).unwrap();
+    repo.git(&["commit", "--amend", "-m", "Amended"]).unwrap();
+
+    let mut expected = original
+        .lines()
+        .map(|line| {
+            if known_human {
+                line.human()
+            } else {
+                line.unattributed_human()
+            }
+        })
+        .collect::<Vec<ExpectedLine>>();
+    expected.push("agent line".ai());
+    println!(
+        "original_lines={original_lines} known_human={known_human} \
+         root_commit={root_commit} pre_edit_checkpoint={pre_edit_checkpoint}"
+    );
+    repo.filename("test.txt").assert_committed_lines(expected);
+    let known_human_lines = if known_human {
+        original_lines as u32
+    } else {
+        0
+    };
+    assert_eq!(
+        attested_lines(&repo, "h_"),
+        (1..=known_human_lines).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn test_amend_leaves_untracked_lines_of_root_commit_uncredited() {
+    for original_lines in [1, 6] {
+        for pre_edit_checkpoint in [false, true] {
+            assert_amend_credits_only_agent_line(original_lines, false, true, pre_edit_checkpoint);
+        }
+    }
+}
+
+#[test]
+fn test_amend_leaves_untracked_lines_of_child_commit_uncredited() {
+    for original_lines in [1, 6] {
+        for pre_edit_checkpoint in [false, true] {
+            assert_amend_credits_only_agent_line(original_lines, false, false, pre_edit_checkpoint);
+        }
+    }
+}
+
+#[test]
+fn test_amend_keeps_known_human_credit_of_original_commit() {
+    for root_commit in [false, true] {
+        for original_lines in [1, 6] {
+            assert_amend_credits_only_agent_line(original_lines, true, root_commit, true);
+        }
+    }
+}
+
+/// A line the amend itself adds next to an AI edit is recovered exactly as in
+/// an ordinary commit.
+#[test]
+fn test_amend_recovers_missed_ai_line_like_ordinary_commit() {
+    for amend in [false, true] {
+        let repo = TestRepo::new();
+        let path = repo.path().join("test.txt");
+        fs::write(&path, "original\n").unwrap();
+        repo.stage_all_and_commit("Original").unwrap();
+
+        fs::write(&path, "original\nagent line\n").unwrap();
+        repo.git_ai(&["checkpoint", "mock_ai", "test.txt"]).unwrap();
+        fs::write(&path, "original\nagent line\nmissed agent line\n").unwrap();
+        repo.git(&["add", "-A"]).unwrap();
+        let mut commit = vec!["commit", "-m", "Result"];
+        if amend {
+            commit.push("--amend");
+        }
+        repo.git(&commit).unwrap();
+
+        println!("amend={amend}");
+        repo.filename("test.txt")
+            .assert_committed_lines(crate::lines![
+                "original".unattributed_human(),
+                "agent line".ai(),
+                "missed agent line".ai(),
+            ]);
+    }
+}
+
+/// Putting back a line that the original commit had deleted adds it relative to
+/// the original commit, but not relative to the parent, so the amended commit
+/// does not own it and its note must not credit it.
+#[test]
+fn test_amend_does_not_credit_restored_parent_line() {
+    let repo = TestRepo::new();
+    let path = repo.path().join("test.txt");
+    fs::write(&path, "top\nrestored\n").unwrap();
+    repo.stage_all_and_commit("Parent").unwrap();
+    fs::write(&path, "top\n").unwrap();
+    repo.stage_all_and_commit("Original").unwrap();
+
+    fs::write(&path, "top\nrestored\n").unwrap();
+    repo.git_ai(&["checkpoint", "human", "test.txt"]).unwrap();
+    fs::write(&path, "top\nrestored\nagent line\n").unwrap();
+    repo.git_ai(&["checkpoint", "mock_ai", "test.txt"]).unwrap();
+    repo.git(&["add", "-A"]).unwrap();
+    repo.git(&["commit", "--amend", "-m", "Amended"]).unwrap();
+
+    assert_eq!(
+        attested_lines(&repo, ""),
+        [3],
+        "only the agent's line belongs in the note"
+    );
+}
+
+#[test]
+fn test_amend_with_rename_leaves_untracked_lines_uncredited() {
+    let repo = TestRepo::new();
+    let original = (1..=6).map(|n| format!("line {n}\n")).collect::<String>();
+    fs::write(repo.path().join("old.txt"), &original).unwrap();
+    repo.stage_all_and_commit("Original").unwrap();
+
+    repo.git(&["mv", "old.txt", "new.txt"]).unwrap();
+    repo.git_ai(&["checkpoint", "human", "new.txt"]).unwrap();
+    fs::write(
+        repo.path().join("new.txt"),
+        format!("{original}agent line\n"),
+    )
+    .unwrap();
+    repo.git_ai(&["checkpoint", "mock_ai", "new.txt"]).unwrap();
+    repo.git(&["add", "-A"]).unwrap();
+    repo.git(&["commit", "--amend", "-m", "Amended"]).unwrap();
+
+    let mut expected = original
+        .lines()
+        .map(ExpectedLineExt::unattributed_human)
+        .collect::<Vec<_>>();
+    expected.push("agent line".ai());
+    repo.filename("new.txt").assert_committed_lines(expected);
 }
 
 crate::reuse_tests_in_worktree!(

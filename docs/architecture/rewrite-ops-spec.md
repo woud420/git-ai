@@ -224,6 +224,28 @@ additional operation-time evidence before broader support can be claimed.
 Pathspec reset (`git reset -- path`) only unstages; it does not move HEAD and
 needs no committed-record migration.
 
+### Branch moved from another worktree
+
+`git update-ref` in one worktree can move a branch that another worktree has
+checked out. The pending working log of that other worktree then stays under the
+old tip. Handling of `update-ref` does not look for such worktrees, because that
+work would grow with their number.
+
+Instead, the affected worktree repairs its own log just before it applies a
+checkpoint, commit, or amend, and only if it has no pending attribution for the
+commit it starts from:
+
+1. Read the end (64 KiB) of the worktree's HEAD log and of its branch's log.
+   Git logs the move only for the branch, so the HEAD log shows a gap.
+2. Follow the branch log back, without a break, to the HEAD tip before the gap.
+3. Take the newest of those tips that has pending attribution, at most four
+   moves back, and require each move since then to be a fast-forward. This needs
+   at most four `merge-base --is-ancestor` calls.
+4. Move that working log to the current base.
+
+If any step fails, nothing moves (I4). Disabled reflogs, a rewrite, or more than
+four moves since the last checkpoint therefore leave the edits unattributed.
+
 ### Orphan branches with pending checkpoints
 
 Successful `git checkout --orphan <branch>` and `git switch --orphan <branch>`
@@ -288,25 +310,29 @@ Stash is a working-log migration, not a committed-record rewrite.
 - Stash identity is the stash *commit SHA*. `stash@{N}` is mutable and may
   only be resolved inside a cursor-bounded command boundary (ingestion doc).
 
-### Explicit direct fast-forward merge
+### Fast-forward merge
 
-Successful `git merge --ff-only <target>` (also with the flag after the target)
-migrates pending working-log evidence through the existing pull fast-forward
-handler. The asynchronous side effect requires exactly one cursor-owned,
-non-identity HEAD transition with valid old/new OIDs, verifies ancestry with
-those OIDs, and reuses `RepoStorage::rename_working_log`. Existing destination
-checkpoints are preserved after old-base checkpoints. No live HEAD, index, or
-worktree contents are used to infer the transition, and ingestion is unchanged.
-The Git process budget is constant per command, independent of pending files.
+Any successful `git merge` that Git completes as a fast-forward migrates pending
+working-log evidence through the existing pull fast-forward handler. The HEAD
+reflog row that ref enrichment already reads decides this, not the arguments:
+Git ends its message with `: Fast-forward`. Ancestry alone is not enough,
+because a new merge commit also descends from the old HEAD.
 
-This is a bounded carryover profile: one explicit target, `--ff-only`, and
-optional global `-C` arguments. Other arguments, global overrides, missing or
-ambiguous HEAD evidence, failed commands, and no-op merges do not enter this
-new path. Default/configured fast-forwards and additional merge options
-(including no-commit, squash, octopus, autostash, and conflict controls) retain
-their existing handling. This profile does not extend merge-commit attribution
-or claim coverage for configuration-dependent side effects. Native Git
-execution, output, and exit status are unchanged.
+An "Already up to date" merge writes no row, so an older fast-forward row must
+not be claimed for it. A row written after the captured reflog start offset
+belongs to the command. When the offset was captured late, the row must also
+fall in the command's time window, and HEAD must not have been back at the
+row's old commit at the capture.
+
+The handler verifies ancestry with the recorded OIDs and reuses
+`RepoStorage::rename_working_log`. Existing destination checkpoints are
+preserved after old-base checkpoints. No live HEAD, index, or worktree contents
+are used to infer the transition, and ingestion is unchanged. The Git process
+budget is constant per command, independent of pending files.
+
+Merge commits, squash merges, failed commands and no-op merges do not enter
+this path. A custom `GIT_REFLOG_ACTION` that changes the reflog message is not
+recognized, and pending attribution then stays at the old base.
 
 ### Squash merge
 

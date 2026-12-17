@@ -58,6 +58,7 @@ pub(crate) mod cherry_pick_helpers;
 pub(crate) mod client_helpers;
 pub(crate) mod commit_editor_wait;
 pub(crate) mod control_admission;
+pub(crate) mod control_connection;
 pub(crate) mod daemon_config;
 pub(crate) mod git_op_side_effects;
 pub(crate) mod health;
@@ -68,7 +69,6 @@ pub(crate) mod json_lines;
 pub(crate) mod lifecycle;
 pub(crate) mod log_setup;
 pub(crate) mod memory_watchdog;
-pub(crate) mod merge_fast_forward;
 pub(crate) mod mv_carryover;
 pub(crate) mod normalizer_worker;
 mod notes_push_queue;
@@ -84,6 +84,7 @@ pub(crate) mod side_effects_git_ops;
 pub(crate) mod socket_health;
 pub(crate) mod socket_listeners;
 pub(crate) mod state_error;
+mod stranded_working_log;
 mod switch_discard;
 pub(crate) mod trace_connection;
 pub(crate) mod trace_helpers;
@@ -102,6 +103,8 @@ pub use checkpoint_transport::{
 };
 #[doc(hidden)]
 pub use client_helpers::*;
+#[doc(hidden)]
+pub use control_connection::*;
 #[doc(hidden)]
 pub use daemon_config::*;
 #[doc(hidden)]

@@ -3,6 +3,7 @@ use super::log_split_stages::{
     append_committed_attestations, collect_commit_and_workdir_hunks, fill_committed_gaps,
     filter_committed_overlap_from_unstaged,
 };
+use super::reflow_projection::reflowed_line_authors;
 use super::types::{AuthorshipLogDiffContext, VirtualAttributions};
 use crate::error::GitAiError;
 use crate::model::attribution_tracker::LineAttribution;
@@ -94,9 +95,10 @@ impl VirtualAttributions {
             // Rebase line attributions against the carryover snapshot when present.
             // The shadow keeps the zero-copy path (no snapshot) allocation-free.
             let rebased_line_attrs;
+            let mut reflowed_authors = None;
             let line_attrs: &[LineAttribution] = if let Some(snapshot) = &hunks.carryover_snapshot {
                 // Snapshot lookup: NFC-then-raw (diff keys are NFC).
-                let carryover_content = snapshot
+                let carryover_file = snapshot
                     .get(&nfc_file_path)
                     .or_else(|| snapshot.get(file_path))
                     .ok_or_else(|| {
@@ -128,7 +130,15 @@ impl VirtualAttributions {
                             ),
                         }
                     })?;
-                let shift_hunks = diff_hunks_between_contents(observed_content, carryover_content);
+                if carryover_file.committed != carryover_file.reconciled {
+                    reflowed_authors = reflowed_line_authors(
+                        line_attrs,
+                        observed_content,
+                        &carryover_file.committed,
+                    );
+                }
+                let shift_hunks =
+                    diff_hunks_between_contents(observed_content, &carryover_file.reconciled);
                 rebased_line_attrs =
                     apply_hunk_shifts_to_line_attributions(line_attrs, &shift_hunks);
                 &rebased_line_attrs
@@ -158,7 +168,7 @@ impl VirtualAttributions {
                             .push(workdir_line_num);
                         referenced_prompts.insert(line_attr.author_id.clone());
                     }
-                    if !is_unstaged {
+                    if !is_unstaged && reflowed_authors.is_none() {
                         // Convert workdir → commit line number by subtracting
                         // the count of unstaged lines that precede this one.
                         let adjustment =
@@ -175,8 +185,20 @@ impl VirtualAttributions {
                 }
             }
 
-            // Fill imara_diff Equal-match gaps in committed hunks.
-            if let Some(hunks_for_file) = file_committed_hunks {
+            if let Some(authors) = reflowed_authors {
+                // Already in commit coordinates, with nothing to infer from neighbours.
+                for (line, author) in (1..).zip(authors) {
+                    if let Some(author) = author
+                        && committed_lines.binary_search(&line).is_ok()
+                    {
+                        committed_lines_map
+                            .entry(author.to_owned())
+                            .or_default()
+                            .push(line);
+                    }
+                }
+            } else if let Some(hunks_for_file) = file_committed_hunks {
+                // Fill imara_diff Equal-match gaps in committed hunks.
                 let file_content = self
                     .file_contents
                     .get(file_path)

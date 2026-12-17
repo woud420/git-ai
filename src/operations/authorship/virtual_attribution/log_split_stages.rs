@@ -1,5 +1,5 @@
 use super::attestation::committed_hunks_from_diff_result;
-use super::carryover_snapshot::build_carryover_snapshot;
+use super::carryover_snapshot::{CarryoverFile, build_carryover_snapshot};
 use super::diff_utils::{
     collect_committed_hunks, collect_unstaged_hunks, collect_unstaged_hunks_from_snapshot,
     committed_hunks_from_added_lines,
@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 pub(super) struct CommitAndWorkdirHunks {
     pub committed: HashMap<String, Vec<LineRange>>,
     /// Present only when a `final_state_snapshot` was supplied.
-    pub carryover_snapshot: Option<HashMap<String, String>>,
+    pub carryover_snapshot: Option<HashMap<String, CarryoverFile>>,
     pub unstaged: HashMap<String, Vec<LineRange>>,
     pub pure_insertions: HashMap<String, Vec<LineRange>>,
 }
@@ -64,7 +64,7 @@ pub(super) fn collect_commit_and_workdir_hunks(
     };
 
     let (unstaged, pure_insertions) = if let Some(snapshot) = &carryover_snapshot {
-        collect_unstaged_hunks_from_snapshot(repo, commit_sha, effective_pathspecs, snapshot)?
+        collect_unstaged_hunks_from_snapshot(snapshot)
     } else {
         collect_unstaged_hunks(repo, commit_sha, effective_pathspecs)?
     };
@@ -262,12 +262,12 @@ impl VirtualAttributions {
         &self,
         file_path: &str,
         nfc_file_path: &str,
-        carryover_snapshot: Option<&HashMap<String, String>>,
+        carryover_snapshot: Option<&HashMap<String, CarryoverFile>>,
         initial_file_contents: &mut HashMap<String, String>,
     ) {
         if let Some(snapshot) = carryover_snapshot {
-            if let Some(content) = snapshot.get(file_path) {
-                initial_file_contents.insert(file_path.to_owned(), content.clone());
+            if let Some(file) = snapshot.get(file_path) {
+                initial_file_contents.insert(file_path.to_owned(), file.reconciled.clone());
             }
         } else if let Some(content) = self
             .file_contents

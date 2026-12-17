@@ -364,3 +364,133 @@ fn daemon_trace_ingest_treats_atexit_as_terminal_for_reflog_capture() {
         "atexit terminal frames should still produce a tracked commit command"
     );
 }
+
+/// Runs `git` to completion without the daemon hearing about it, then delivers
+/// the trace that Git recorded. The daemon therefore always samples the HEAD
+/// reflog after Git has written to it.
+fn git_with_late_trace(repo: &TestRepo, args: &[&str]) {
+    let trace = repo.test_home_path().join("late-trace.jsonl");
+    let _ = fs::remove_file(&trace);
+    repo.git_without_test_sync_for_test(args, &[("GIT_TRACE2_EVENT", trace.to_str().unwrap())])
+        .expect("git should succeed");
+    let frames: Vec<Value> = fs::read_to_string(&trace)
+        .expect("git should record its trace")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("trace frame should be JSON"))
+        .collect();
+    let baseline = repo.daemon_total_completion_count();
+    send_trace_frames(&daemon_trace_socket_path(repo), &frames);
+    wait_for_expected_top_level_completions(repo, baseline, 1);
+}
+
+fn head_sha(repo: &TestRepo) -> String {
+    repo.git_og(&["rev-parse", "HEAD"])
+        .expect("rev-parse HEAD should succeed")
+        .trim()
+        .to_string()
+}
+
+/// Commits one AI line per subject and returns each commit with its note.
+fn commit_ai_lines(repo: &TestRepo, path: &str, subjects: &[&str]) -> Vec<(String, String)> {
+    let mut file = repo.filename(path);
+    subjects
+        .iter()
+        .enumerate()
+        .map(|(index, subject)| {
+            file.insert_at(index, lines![format!("old ai line {index}").ai()]);
+            let sha = repo.stage_all_and_commit(subject).unwrap().commit_sha;
+            let note = repo
+                .read_authorship_note(&sha)
+                .expect("commit should have a note before the restart");
+            (sha, note)
+        })
+        .collect()
+}
+
+fn assert_notes_unchanged(repo: &TestRepo, commits: &[(String, String)], context: &str) {
+    for (sha, note) in commits {
+        assert_eq!(
+            repo.read_authorship_note(sha).as_ref(),
+            Some(note),
+            "{context} changed the note of older commit {sha}"
+        );
+    }
+}
+
+fn assert_first_late_commit_after_restart_keeps_every_note(commit_args: &[&str]) {
+    let mut repo = TestRepo::new_dedicated_daemon();
+    let older = commit_ai_lines(&repo, "restart.txt", &["reused subject", "other subject"]);
+
+    repo.restart_dedicated_daemon_for_test();
+    let mut file = repo.filename("restart.txt");
+    file.insert_at(2, lines!["new ai line".ai()]);
+    repo.git(&["add", "restart.txt"]).unwrap();
+    repo.sync_daemon_force();
+    git_with_late_trace(&repo, commit_args);
+
+    assert_notes_unchanged(&repo, &older, &commit_args.join(" "));
+    assert!(
+        repo.read_authorship_note(&head_sha(&repo)).is_some(),
+        "the first commit after a restart has no authorship note: {commit_args:?}"
+    );
+    file.assert_committed_lines(lines![
+        "old ai line 0".ai(),
+        "old ai line 1".ai(),
+        "new ai line".ai()
+    ]);
+}
+
+#[test]
+fn first_late_commit_after_restart_with_reused_subject_gets_its_own_note() {
+    assert_first_late_commit_after_restart_keeps_every_note(&["commit", "-m", "reused subject"]);
+}
+
+#[test]
+fn first_late_commit_after_restart_without_parsed_subject_gets_its_own_note() {
+    // `-am` is not parsed for a subject, so every older commit row matches.
+    assert_first_late_commit_after_restart_keeps_every_note(&["commit", "-am", "new subject"]);
+}
+
+#[test]
+fn late_dry_run_commit_after_restart_changes_no_note() {
+    let mut repo = TestRepo::new_dedicated_daemon();
+    let older = commit_ai_lines(&repo, "dry-run.txt", &["first", "second"]);
+
+    repo.restart_dedicated_daemon_for_test();
+    fs::write(repo.path().join("dry-run.txt"), "staged edit\n").unwrap();
+    repo.git(&["add", "dry-run.txt"]).unwrap();
+    for args in [
+        &["commit", "--dry-run", "-m", "first"] as &[&str],
+        &["commit", "--dry-run", "-m", "second"],
+        &["commit", "--dry-run"],
+        &["commit", "--short"],
+        &["commit", "-z"],
+    ] {
+        git_with_late_trace(&repo, args);
+        assert_eq!(head_sha(&repo), older[1].0, "{args:?} must not commit");
+        assert_notes_unchanged(&repo, &older, &args.join(" "));
+    }
+}
+
+#[test]
+fn late_amend_after_restart_with_negated_dry_run_gets_a_note() {
+    let mut repo = TestRepo::new_dedicated_daemon();
+    let older = commit_ai_lines(&repo, "amended.txt", &["amended"]);
+
+    repo.restart_dedicated_daemon_for_test();
+    let mut file = repo.filename("amended.txt");
+    file.insert_at(1, lines!["new ai line".ai()]);
+    repo.git(&["add", "amended.txt"]).unwrap();
+    repo.sync_daemon_force();
+    git_with_late_trace(
+        &repo,
+        &["commit", "--dry-run", "--no-dry", "--amend", "--no-edit"],
+    );
+
+    assert_ne!(
+        head_sha(&repo),
+        older[0].0,
+        "the amend must create a commit"
+    );
+    file.assert_committed_lines(lines!["old ai line 0".ai(), "new ai line".ai()]);
+}

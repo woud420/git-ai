@@ -32,14 +32,8 @@ impl ActorDaemonCoordinator {
         &self,
         worktree: &Path,
     ) -> Result<(), GitAiError> {
-        let mut map = self
-            .pending_rebase_original_head_by_worktree
-            .lock()
-            .map_err(|_| PersistenceError::LockPoisoned {
-                what: "pending rebase original-head map",
-            })?;
-        map.remove(&worktree_state_key(worktree));
-        Ok(())
+        self.take_pending_rebase_original_head_for_worktree(worktree)
+            .map(drop)
     }
 
     pub(crate) fn take_pending_rebase_original_head_for_worktree(
@@ -79,14 +73,8 @@ impl ActorDaemonCoordinator {
         &self,
         worktree: &Path,
     ) -> Result<(), GitAiError> {
-        let mut map = self
-            .pending_cherry_pick_sources_by_worktree
-            .lock()
-            .map_err(|_| PersistenceError::LockPoisoned {
-                what: "pending cherry-pick sources map",
-            })?;
-        map.remove(&worktree_state_key(worktree));
-        Ok(())
+        self.take_pending_cherry_pick_sources_for_worktree(worktree)
+            .map(drop)
     }
 
     pub(crate) fn take_pending_cherry_pick_sources_for_worktree(
@@ -151,14 +139,8 @@ impl ActorDaemonCoordinator {
         &self,
         worktree: &Path,
     ) -> Result<(), GitAiError> {
-        let mut map = self
-            .pending_cherry_pick_no_commit_by_worktree
-            .lock()
-            .map_err(|_| PersistenceError::LockPoisoned {
-                what: "pending cherry-pick no-commit map",
-            })?;
-        map.remove(&worktree_state_key(worktree));
-        Ok(())
+        self.take_pending_cherry_pick_no_commit_for_worktree(worktree)
+            .map(drop)
     }
 
     pub(crate) fn take_pending_cherry_pick_no_commit_for_worktree(

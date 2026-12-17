@@ -1,7 +1,7 @@
 use crate::process_spawn::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
-use std::process::Command;
+use std::process::{Child, Command};
 use std::sync::Mutex;
 use windows_sys::Win32::Foundation::{
     ERROR_INVALID_HANDLE, GetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
@@ -10,7 +10,7 @@ use windows_sys::Win32::Foundation::{
 
 static DETACHED_SPAWN_LOCK: Mutex<()> = Mutex::new(());
 
-pub(super) fn spawn(child: &mut Command) -> Result<(), String> {
+pub(super) fn spawn(child: &mut Command) -> Result<Child, String> {
     // Restoring flags while another detached spawn is still running would
     // re-enable inheritance too early. Ordinary Rust Command spawns duplicate
     // their explicit stdio handles and do not depend on these original flags.
@@ -26,14 +26,14 @@ pub(super) fn spawn(child: &mut Command) -> Result<(), String> {
     let preferred_flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB;
     child.creation_flags(preferred_flags);
     match child.spawn() {
-        Ok(_) => Ok(()),
+        Ok(daemon) => Ok(daemon),
         Err(preferred_err) => {
             tracing::debug!(
                 "detached daemon spawn with CREATE_BREAKAWAY_FROM_JOB failed, retrying without it: {}",
                 preferred_err
             );
             child.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
-            child.spawn().map(|_| ()).map_err(|fallback_err| format!(
+            child.spawn().map_err(|fallback_err| format!(
                 "failed to spawn detached daemon with flags {preferred_flags:#x}: {preferred_err}; retry without CREATE_BREAKAWAY_FROM_JOB also failed: {fallback_err}"
             ))
         }

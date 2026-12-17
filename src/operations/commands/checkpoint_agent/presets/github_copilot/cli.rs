@@ -38,12 +38,13 @@ pub(super) fn parse_cli_hooks(
     let extracted_paths =
         super::extract_filepaths_from_vscode_hook_payload(tool_input, tool_result, cwd);
 
-    // tool_use_id is absent in CopilotCLI payloads; synthesize a stable id from session+tool_name.
+    // Some CopilotCLI payloads have no call id; synthesize a stable one from session+tool_name.
     // CLI bash invocations are sync (one in flight per session) so this id is enough for Pre/Post
-    // pairing within the same session.
-    let tool_use_id = parse::optional_str_multi(data, &["tool_use_id", "toolUseId"])
+    // pairing within the same session. Lowercase it because the two events of one call can name
+    // the tool differently (`Bash` under `PreToolUse`, `bash` under `postToolUse`).
+    let tool_use_id = parse::optional_str_multi(data, &["tool_use_id", "toolUseId", "toolCallId"])
         .map(str::to_string)
-        .unwrap_or_else(|| format!("cli-{}-{}", session_id, tool_name));
+        .unwrap_or_else(|| format!("cli-{}-{}", session_id, tool_name.to_ascii_lowercase()));
 
     let mut metadata = HashMap::new();
     metadata.insert("source".to_string(), "copilot-cli".to_string());
@@ -512,7 +513,7 @@ mod tests {
             .unwrap();
         match &events[0] {
             ParsedHookEvent::PreBashCall(e) => {
-                assert_eq!(e.tool_use_id, "cli-sess-cli-Bash");
+                assert_eq!(e.tool_use_id, "cli-sess-cli-bash");
             }
             other => panic!("Expected PreBashCall, got {:?}", other),
         }
@@ -533,7 +534,7 @@ mod tests {
             .unwrap();
         match &events[0] {
             ParsedHookEvent::PreBashCall(e) => {
-                assert_eq!(e.tool_use_id, "cli-sess-cli-PowerShell");
+                assert_eq!(e.tool_use_id, "cli-sess-cli-powershell");
             }
             other => panic!("Expected PreBashCall, got {:?}", other),
         }

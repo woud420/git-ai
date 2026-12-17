@@ -93,7 +93,7 @@ impl StatEntry {
 /// A complete filesystem snapshot: stat-tuples keyed by normalized path.
 ///
 /// Only stores entries for files that pass the git-ai ignore filter AND have
-/// `mtime > effective_worktree_wm + GRACE` (i.e., not covered by any watermark).
+/// `mtime > effective_worktree_wm` (i.e., not covered by any watermark).
 /// Filtering is applied uniformly to all files — there is no special treatment
 /// for git-tracked vs untracked files.
 #[derive(Debug, Clone, Serialize, Deserialize)]

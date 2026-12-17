@@ -9,8 +9,9 @@ use git_ai::operations::daemon::{
     send_control_request_with_timeout,
 };
 use repos::test_repo::{
-    DAEMON_TEST_READY_TOTAL_TIMEOUT, DaemonTestScope, TestRepo, get_binary_path,
-    real_git_executable, wait_for_test_daemon_ready, write_daemon_startup_artifact,
+    DAEMON_SPAWN_LOADER_RETRY_ATTEMPTS, DAEMON_TEST_READY_TOTAL_TIMEOUT, DaemonReadyError,
+    DaemonTestScope, TestRepo, get_binary_path, real_git_executable, retry_daemon_loader_init,
+    wait_for_test_daemon_ready, write_daemon_startup_artifact,
 };
 use serde_json::Value;
 use std::fs;
@@ -310,10 +311,17 @@ impl Drop for DirectDaemon {
     }
 }
 
-#[allow(clippy::zombie_processes)]
 fn start_direct_daemon(repo: &TestRepo) -> DirectDaemon {
+    try_start_direct_daemon(repo).unwrap_or_else(|error| panic!("{}", error.message()))
+}
+
+fn direct_daemon_stderr_path(repo: &TestRepo) -> PathBuf {
+    repo.daemon_home_path().join("async-mode-daemon.stderr.log")
+}
+
+fn try_start_direct_daemon(repo: &TestRepo) -> Result<DirectDaemon, DaemonReadyError> {
     let _startup_owner = acquire_async_mode_daemon_startup();
-    let stderr_log_path = repo.daemon_home_path().join("async-mode-daemon.stderr.log");
+    let stderr_log_path = direct_daemon_stderr_path(repo);
     fs::create_dir_all(repo.daemon_home_path()).expect("failed to create daemon test home");
     let stderr_log = fs::OpenOptions::new()
         .create(true)
@@ -332,32 +340,38 @@ fn start_direct_daemon(repo: &TestRepo) -> DirectDaemon {
         .stderr(stderr_log);
     configure_test_home_env(&mut daemon_cmd, repo);
     configure_test_daemon_env(&mut daemon_cmd, repo);
-    let mut child = daemon_cmd.spawn().expect("failed to start daemon");
-    #[cfg(windows)]
-    let diagnostic_log_path = daemon_diagnostic_log_path(repo, child.id());
-    #[cfg(not(windows))]
-    let diagnostic_log_path = stderr_log_path;
     let artifact_dir = std::env::var_os("GIT_AI_TEST_ARTIFACT_DIR").map(PathBuf::from);
 
-    if let Err(error) = wait_for_test_daemon_ready(
-        &mut child,
-        &daemon_control_socket_path(repo),
-        &daemon_trace_socket_path(repo),
-        &repo.canonical_path().to_string_lossy(),
-        &diagnostic_log_path,
-        DAEMON_TEST_READY_TOTAL_TIMEOUT,
-        artifact_dir.as_deref(),
-    ) {
-        let message = error.message().to_string();
-        let _ = child.kill();
-        let _ = child.wait();
-        panic!("{message}");
-    }
+    retry_daemon_loader_init(|| {
+        let mut child = daemon_cmd.spawn().expect("failed to start daemon");
+        // On Windows the daemon moves its output to a per-PID log once it is
+        // running, so stderr holds only what it printed before that point.
+        #[cfg(windows)]
+        let daemon_log_path = daemon_diagnostic_log_path(repo, child.id());
+        let diagnostic_log_paths = [
+            stderr_log_path.as_path(),
+            #[cfg(windows)]
+            daemon_log_path.as_path(),
+        ];
+        if let Err(error) = wait_for_test_daemon_ready(
+            &mut child,
+            &daemon_control_socket_path(repo),
+            &daemon_trace_socket_path(repo),
+            &repo.canonical_path().to_string_lossy(),
+            &diagnostic_log_paths,
+            DAEMON_TEST_READY_TOTAL_TIMEOUT,
+            artifact_dir.as_deref(),
+        ) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
 
-    DirectDaemon {
-        child,
-        control_socket_path: daemon_control_socket_path(repo),
-    }
+        Ok(DirectDaemon {
+            child,
+            control_socket_path: daemon_control_socket_path(repo),
+        })
+    })
 }
 
 fn start_detached_daemon(repo: &TestRepo, cwd: &Path) {
@@ -449,6 +463,100 @@ fn async_mode_daemon_home_diagnostics_surface_platform_log() {
 
     assert!(diagnostics.contains(&diagnostic_log_path.display().to_string()));
     assert!(diagnostics.contains("detached daemon startup diagnostic"));
+}
+
+#[test]
+fn direct_daemon_early_exit_reports_status_and_output_without_retry() {
+    let repo = TestRepo::new_with_daemon_scope(DaemonTestScope::NoDaemon);
+    // A file where the daemon needs a directory makes `bg run` exit with an
+    // error before it opens its sockets or its own log.
+    let internal_dir = DaemonConfig::from_home(&repo.daemon_home_path()).internal_dir;
+    fs::create_dir_all(internal_dir.parent().unwrap()).unwrap();
+    fs::write(&internal_dir, "not a directory").unwrap();
+
+    let Err(DaemonReadyError::Fatal(message)) = try_start_direct_daemon(&repo) else {
+        panic!("a daemon that exits with an error must be a fatal startup failure");
+    };
+
+    // Waiting for the timeout would say "did not become ready within" instead.
+    assert!(
+        message.contains("daemon exited before becoming ready"),
+        "{message}"
+    );
+    #[cfg(unix)]
+    assert!(message.contains("status exit status: 1"), "{message}");
+    #[cfg(windows)]
+    assert!(message.contains("status exit code: 1"), "{message}");
+    assert!(message.contains("Failed to run: "), "{message}");
+
+    let stderr = fs::read_to_string(direct_daemon_stderr_path(&repo)).unwrap();
+    assert_eq!(
+        stderr.matches("Failed to run: ").count(),
+        1,
+        "a daemon that started and failed must not be respawned: {stderr}"
+    );
+}
+
+#[test]
+fn daemon_start_retry_covers_only_loader_failures() {
+    let attempts_when = |outcome: fn(usize) -> Result<(), DaemonReadyError>| {
+        let mut attempts = 0;
+        let result = retry_daemon_loader_init(|| {
+            attempts += 1;
+            outcome(attempts)
+        });
+        (
+            attempts,
+            result.map_err(|error| error.message().to_string()),
+        )
+    };
+    let loader_failure = |attempt| {
+        Err(DaemonReadyError::LoaderInitFailure(format!(
+            "loader {attempt}"
+        )))
+    };
+
+    assert_eq!(
+        attempts_when(loader_failure),
+        (
+            DAEMON_SPAWN_LOADER_RETRY_ATTEMPTS,
+            Err(format!("loader {DAEMON_SPAWN_LOADER_RETRY_ATTEMPTS}"))
+        )
+    );
+    assert_eq!(
+        attempts_when(|_| Err(DaemonReadyError::Fatal("crashed".to_string()))),
+        (1, Err("crashed".to_string()))
+    );
+    assert_eq!(
+        attempts_when(|attempt| match attempt {
+            1 => Err(DaemonReadyError::LoaderInitFailure("loader".to_string())),
+            _ => Ok(()),
+        }),
+        (2, Ok(()))
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn only_windows_loader_statuses_are_retryable() {
+    use repos::test_repo::is_windows_loader_init_failure;
+    use std::os::windows::process::ExitStatusExt;
+    use std::process::ExitStatus;
+
+    for (status, retryable) in [
+        (0xC000_0142, true),  // STATUS_DLL_INIT_FAILED
+        (0xC000_0135, true),  // STATUS_DLL_NOT_FOUND
+        (0xC000_0005, false), // STATUS_ACCESS_VIOLATION
+        (101, false),         // Rust panic
+        (1, false),
+        (0, false),
+    ] {
+        assert_eq!(
+            is_windows_loader_init_failure(&ExitStatus::from_raw(status)),
+            retryable,
+            "{status:#x}"
+        );
+    }
 }
 
 #[cfg(unix)]

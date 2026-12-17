@@ -27,7 +27,9 @@ use commit_metadata::commit_metric_metadata;
 #[cfg(test)]
 use commit_metadata::parse_commit_metric_metadata_output;
 use output::{inject_custom_attributes, write_uncommitted_initial};
-use snapshots::{CommitDiffText, commit_tree_snapshot_for_files, recovery_committed_hunks};
+use snapshots::{
+    CommitDiffText, amend_recovery_hunks, commit_tree_snapshot_for_files, recovery_committed_hunks,
+};
 use std::collections::{HashMap, HashSet};
 use std::io::IsTerminal;
 
@@ -507,7 +509,8 @@ pub(crate) fn post_commit_amend_with_recovery_timestamps_detailed(
     let mut commit_diff = CommitDiffText::new(repo, &parent_sha, amended_commit);
 
     // Fill unattributed lines for background agents
-    let recovery_hunks = recovery_committed_hunks(None, &mut commit_diff)?;
+    let recovery_hunks =
+        amend_recovery_hunks(repo, original_commit, amended_commit, &mut commit_diff)?;
     crate::operations::authorship::background_agent::fill_unattributed_lines(
         &mut authorship_log,
         &recovery_hunks,

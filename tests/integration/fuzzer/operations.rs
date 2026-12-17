@@ -213,7 +213,11 @@ pub fn amend(
         .git(&["rev-parse", "--verify", "HEAD^"])
         .ok()
         .map(|output| output.trim().to_string());
-    let added_lines = staged_added_lines(repo, &model.filename, parent.as_deref());
+    // Recovery may claim only lines the amend itself adds: new relative to both
+    // the parent and the original commit, which is still HEAD here.
+    let added_by_amend = staged_added_lines(repo, &model.filename, Some("HEAD"));
+    let mut added_lines = staged_added_lines(repo, &model.filename, parent.as_deref());
+    added_lines.retain(|line| added_by_amend.contains(line));
     repo.git(&["commit", "--amend", "--no-edit"])
         .unwrap_or_else(|e| panic!("amend failed: {}", e));
 

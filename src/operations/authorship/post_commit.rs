@@ -1,11 +1,12 @@
 mod commit_metadata;
+mod output;
 mod snapshots;
 mod stale_checkpoint;
 
 use crate::config::Config;
 use crate::error::GitAiError;
 use crate::model::authorship_log_serialization::AuthorshipLog;
-use crate::model::working_log::{Checkpoint, CheckpointKind, InitialAttributions, WorkingLogEntry};
+use crate::model::working_log::{Checkpoint, CheckpointKind, WorkingLogEntry};
 use crate::operations::authorship::attribution_recovery::{
     AttributionRecoveryContext, FileTimestampsByPath, UnknownLinesByFile,
 };
@@ -17,7 +18,7 @@ use crate::operations::authorship::recovery_stores::RecoveryStores;
 use crate::operations::authorship::rewrite::DiffTreeResult;
 use crate::operations::authorship::stats::{post_commit_stats_from_diff, write_stats_to_terminal};
 use crate::operations::authorship::virtual_attribution::{
-    AuthorshipLogDiffContext, VirtualAttributions,
+    AuthorshipLogDiffContext, CommitRenames, PendingEvidence, VirtualAttributions,
 };
 use crate::operations::git::notes_api::write_note;
 use crate::operations::git::patch_id::{PatchDiffMode, stable_patch_ids_for_commits};
@@ -25,6 +26,7 @@ use crate::operations::git::repository::{Repository, parse_diff_added_lines};
 use commit_metadata::commit_metric_metadata;
 #[cfg(test)]
 use commit_metadata::parse_commit_metric_metadata_output;
+use output::{inject_custom_attributes, write_uncommitted_initial};
 use snapshots::{
     CommitDiffText, amend_recovery_hunks, commit_tree_snapshot_for_files, recovery_committed_hunks,
 };
@@ -149,10 +151,10 @@ where
     let repo_storage = &repo.storage;
     let working_log = repo_storage.working_log_for_base_commit(&parent_sha)?;
 
-    let parent_working_log = working_log.read_all_checkpoints()?;
+    let mut parent_working_log = working_log.read_all_checkpoints()?;
 
-    let observed_snapshot = working_log.observed_file_snapshot()?;
-    let working_va = VirtualAttributions::from_persisted_working_log(
+    let mut observed_snapshot = working_log.observed_file_snapshot()?;
+    let mut working_va = VirtualAttributions::from_persisted_working_log(
         repo.clone(),
         parent_sha.clone(),
         Some(human_author.clone()),
@@ -170,12 +172,29 @@ where
     }
 
     // INITIAL attributions for previously uncommitted files lack checkpoints.
-    let initial_attributions_for_pathspecs = working_log.read_initial_attributions();
+    let mut initial_attributions_for_pathspecs = working_log.read_initial_attributions();
     for file_path in initial_attributions_for_pathspecs.files.keys() {
         pathspecs.insert(file_path.clone());
     }
 
     let committed_diff_base = single_commit_diff_base(&parent_sha, &commit_sha);
+    let renames = CommitRenames::detect(
+        repo,
+        &committed_diff_base,
+        &commit_sha,
+        context.precomputed_parent_diff,
+    );
+    renames.follow(
+        repo,
+        &commit_sha,
+        PendingEvidence {
+            checkpoints: &mut parent_working_log,
+            initial: &mut initial_attributions_for_pathspecs,
+            attributions: &mut working_va,
+            observed: &mut observed_snapshot,
+            pathspecs: &mut pathspecs,
+        },
+    )?;
     let mut commit_diff = CommitDiffText::new(repo, &parent_sha, &commit_sha);
     // Without a precomputed diff the recovery below needs this diff anyway;
     // taking it first lets the split reuse it instead of a pathspec diff.
@@ -194,6 +213,7 @@ where
                 precomputed_parent_diff: context.precomputed_parent_diff,
                 fallback_committed_diff_base: Some(&committed_diff_base),
                 committed_diff_text,
+                renames: Some(&renames),
             },
         )?;
 
@@ -221,6 +241,7 @@ where
         checkpoints: &parent_working_log,
         initial: &initial_attributions_for_pathspecs,
         observed: &observed_snapshot,
+        renames: &renames,
         attribution_metadata: &working_va,
     }
     .reconcile(
@@ -385,42 +406,6 @@ where
     })
 }
 
-/// Stamp the configured custom attributes on every prompt and session record.
-/// Config::fresh() so long-lived daemon processes observe runtime changes.
-fn inject_custom_attributes(authorship_log: &mut AuthorshipLog) {
-    let custom_attrs = Config::fresh().custom_attributes().clone();
-    if custom_attrs.is_empty() {
-        return;
-    }
-    for pr in authorship_log.metadata.prompts.values_mut() {
-        pr.custom_attributes = Some(custom_attrs.clone());
-    }
-    for sr in authorship_log.metadata.sessions.values_mut() {
-        sr.custom_attributes = Some(custom_attrs.clone());
-    }
-}
-
-/// Carry attributions that stayed uncommitted into `commit_sha`'s INITIAL file.
-fn write_uncommitted_initial(
-    repo: &Repository,
-    commit_sha: &str,
-    initial: InitialAttributions,
-    file_contents: HashMap<String, String>,
-) -> Result<(), GitAiError> {
-    if initial.files.is_empty() {
-        return Ok(());
-    }
-    repo.storage
-        .working_log_for_base_commit(commit_sha)?
-        .write_initial_attributions_with_contents(
-            initial.files,
-            initial.prompts,
-            initial.humans,
-            file_contents,
-            initial.sessions,
-        )
-}
-
 pub(crate) struct PostCommitAmendResult {
     pub authorship_note: String,
     pub parent_sha: String,
@@ -442,15 +427,31 @@ pub(crate) fn post_commit_amend_with_recovery_timestamps_detailed(
     let mut pathspecs: HashSet<String> = changed_files.into_iter().collect();
     let touched_files = working_log.all_touched_files()?;
     pathspecs.extend(touched_files);
-    let initial_attributions_for_pathspecs = working_log.read_initial_attributions();
+    let mut initial_attributions_for_pathspecs = working_log.read_initial_attributions();
     for file_path in initial_attributions_for_pathspecs.files.keys() {
         pathspecs.insert(file_path.clone());
     }
-    let pathspecs_vec: Vec<String> = pathspecs.iter().cloned().collect();
+    // The working log and the blame below belong to the original commit, so
+    // evidence follows the renames made since then, not since the parent.
+    let moves = CommitRenames::detect(repo, original_commit, amended_commit, None);
+    let original_paths: HashSet<String> = pathspecs
+        .iter()
+        .map(|path| moves.parent_path(path).to_string())
+        .collect();
+    let pathspecs_vec: Vec<String> = original_paths.into_iter().collect();
     let observed_snapshot = working_log.observed_file_snapshot()?;
     let mut final_state_snapshot =
         commit_tree_snapshot_for_files(repo, amended_commit, &pathspecs)?;
     final_state_snapshot.extend(observed_snapshot);
+    moves.restore_moved_sources(repo, original_commit, &mut final_state_snapshot)?;
+
+    // Resolve parent of the amended commit for diff base
+    let parent_sha = repo
+        .find_commit(amended_commit.to_string())?
+        .parents()
+        .next()
+        .map_or_else(|| "initial".to_string(), |parent| parent.id());
+    let renames = CommitRenames::detect(repo, &parent_sha, amended_commit, None);
 
     // Check if original commit has existing authorship data. Read through
     // notes_api so the HTTP notes backend is honored (the note may only exist
@@ -463,7 +464,7 @@ pub(crate) fn post_commit_amend_with_recovery_timestamps_detailed(
             || !log.metadata.sessions.is_empty()
     });
 
-    let working_va = crate::tokio_runtime::block_on(async {
+    let mut working_va = crate::tokio_runtime::block_on(async {
         VirtualAttributions::from_working_log_for_commit_snapshot(
             repo.clone(),
             original_commit.to_string(),
@@ -479,20 +480,29 @@ pub(crate) fn post_commit_amend_with_recovery_timestamps_detailed(
         .await
     })?;
 
-    // Resolve parent of the amended commit for diff base
-    let parent_sha = repo
-        .find_commit(amended_commit.to_string())?
-        .parents()
-        .next()
-        .map_or_else(|| "initial".to_string(), |parent| parent.id());
+    moves.follow(
+        repo,
+        amended_commit,
+        PendingEvidence {
+            checkpoints: &mut working_log.read_all_checkpoints()?,
+            initial: &mut initial_attributions_for_pathspecs,
+            attributions: &mut working_va,
+            observed: &mut final_state_snapshot,
+            pathspecs: &mut pathspecs,
+        },
+    )?;
 
     let (mut authorship_log, initial_attributions, initial_file_contents) = working_va
-        .to_authorship_log_and_initial_working_log(
+        .to_authorship_log_and_initial_working_log_with_precomputed_diff(
             repo,
             &parent_sha,
             amended_commit,
             Some(&pathspecs),
             Some(&final_state_snapshot),
+            AuthorshipLogDiffContext {
+                renames: Some(&renames),
+                ..Default::default()
+            },
         )?;
 
     authorship_log.metadata.base_commit_sha = amended_commit.to_string();

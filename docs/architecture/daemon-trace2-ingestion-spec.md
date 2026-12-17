@@ -326,6 +326,15 @@ Receipt collection performs no IO; asynchronous migration adds no Git object or
 ref queries. `tests/mv_carryover.rs` covers attribution, preservation, delayed
 processing, linked worktrees, backends, and a constant subprocess budget.
 
+Every other move, including a plain filesystem move, leaves the journal as it is
+and is resolved when the commit is processed. `CommitRenames` reads the renames
+Git detects in that commit with one `diff-tree` and re-keys the pending evidence
+in memory. Evidence follows a rename only when its recorded content still shares
+at least half its lines with the committed file. Destination evidence older than
+the source's last claim is dropped, because the move overwrote it. Swaps, copies
+and renames below Git's similarity threshold are not renames to Git, so they
+gain no credit.
+
 ## Test obligations
 
 Deterministic tests must cover, at minimum:

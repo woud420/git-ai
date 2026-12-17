@@ -20,8 +20,8 @@ per-repository daemon; attribution work does not run in Git's critical path.
   `usage`.
 - Checkpoint presets cover multiple coding agents and preserve agent, model,
   session, trace, and prompt links.
-- Known-human attribution is recorded only when an editor integration provides
-  evidence. Lines without attribution evidence remain unknown or untracked.
+- Known-human attribution needs evidence from an editor integration, such as the
+  [Vim plugin](agent-support/vim/README.md). Other lines remain unknown or untracked.
 - Authorship is preserved across supported rebases, amends, cherry-picks,
   squash merges, resets, stashes, and reverts. Ambiguous rewrites fail closed.
 - The default local backend stores authorship notes in SQLite. The optional

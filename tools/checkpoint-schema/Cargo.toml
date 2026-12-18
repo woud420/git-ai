@@ -5,4 +5,4 @@ edition = "2024"
 publish = false
 
 [dependencies]
-capnpc = "=0.27.0"
+capnpc = "=0.28.3"

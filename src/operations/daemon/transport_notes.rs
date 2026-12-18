@@ -11,6 +11,16 @@ pub(super) fn sync_before_rewrite(
     cmd: &NormalizedCommand,
     events: &[SemanticEvent],
 ) -> Result<(), GitAiError> {
+    // Each recorded remote fetch completed on its own, so the nonzero exit a
+    // failed sibling remote causes does not void it.
+    if !cmd.fetched_remotes.is_empty() {
+        if let Some(worktree) = cmd.worktree.as_ref()
+            && let Err(error) = sync_fetched_remotes(&worktree.to_string_lossy(), cmd)
+        {
+            tracing::warn!(%error, "best-effort remote update notes sync failed");
+        }
+        return Ok(());
+    }
     let Some(worktree) = cmd.worktree.as_ref().filter(|_| cmd.exit_code == 0) else {
         return Ok(());
     };
@@ -116,6 +126,32 @@ pub(super) fn explicit_fetch_remote(cmd: &NormalizedCommand) -> Option<String> {
         return None;
     }
     Some(remote.clone())
+}
+
+/// Imports notes from each remote `git remote update` fetched, with the same
+/// job an explicit `git fetch <remote>` uses.
+fn sync_fetched_remotes(worktree: &str, cmd: &NormalizedCommand) -> Result<(), GitAiError> {
+    // Normalization resolved -C. Other globals, such as `-c url.*.insteadOf`,
+    // redirected the children in ways this separate fetch cannot replay.
+    let parsed = parsed_invocation_for_normalized_command(cmd);
+    if !crate::operations::daemon::analyzers::has_only_worktree_globals(&parsed) {
+        return Ok(());
+    }
+    let repo = find_repository_in_path(worktree)?;
+    let config = crate::config::Config::fresh();
+    // The HTTP backend warms its cache from captured incoming revisions, and
+    // this command records none.
+    if !repo.is_collection_allowed(&config)
+        || config.notes_backend_kind() == crate::config::NotesBackendKind::Http
+    {
+        return Ok(());
+    }
+    for remote in &cmd.fetched_remotes {
+        if let Err(error) = fetch_authorship_notes(&repo, remote) {
+            tracing::warn!(%remote, %error, "best-effort remote update notes sync failed");
+        }
+    }
+    Ok(())
 }
 
 fn apply_transport_notes_sync_side_effect(

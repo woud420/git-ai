@@ -197,6 +197,14 @@ so no cursor predates the first traced command.
   options, refspecs, implicit remotes, dry runs, and multi-remote forms do not
   trigger synchronization. Global options other than `-C` also skip sync,
   because command-scoped configuration can redirect the original transport.
+  `git remote update` selects remotes through configuration, so the normalizer
+  instead records the per-remote `fetch --append ... <remote>` children that
+  Git's `fetch --multiple` child launches, with their exit codes, for at most
+  eight remotes. Each remote whose child exited zero gets the same notes import
+  as `git fetch <remote>`, also when another remote failed. A sole remote is
+  fetched in-process without such a child and is not synchronized; neither are
+  the `http` backend, which has no captured incoming revisions here, and
+  globals other than `-C`.
   The HTTP warmer retains its existing bounded remote-HEAD/local-HEAD behavior,
   so it does not promise to cache every fetched
   commit. All other authorship reads and writes go through the configured notes

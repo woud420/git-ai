@@ -59,6 +59,7 @@ impl<B: GitBackend> TraceNormalizer<B> {
         let pending = PendingTraceCommand {
             root_sid: root_sid.to_string(),
             bisect_checkout: super::bisect::BisectCheckoutCapture::default(),
+            remote_update: super::remote_update::RemoteUpdateCapture::new(&raw_argv),
             raw_argv,
             root_cmd_name: None,
             observed_child_commands: Vec::new(),
@@ -506,6 +507,7 @@ impl<B: GitBackend> TraceNormalizer<B> {
             cherry_pick_source_oids: Vec::new(),
             revert_source_oids: Vec::new(),
             transport_targets,
+            fetched_remotes: pending.remote_update.receipt(),
             ref_changes,
             merge_fast_forward: false,
             confidence,

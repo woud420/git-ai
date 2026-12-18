@@ -244,6 +244,9 @@ fn fetch_sync_sqlite_backend_reads_imported_git_notes() {
 #[path = "fetch_notes_sync/http.rs"]
 mod http;
 
+#[path = "fetch_notes_sync/remote_update.rs"]
+mod remote_update;
+
 #[test]
 fn fetch_sync_respects_repository_collection_opt_out() {
     let (source, oid, _) = attributed_source();

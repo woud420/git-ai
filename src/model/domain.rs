@@ -79,6 +79,10 @@ pub struct NormalizedCommand {
     pub observed_child_commands: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transport_targets: Option<Vec<String>>,
+    /// Remotes that `git remote update` fetched successfully, from the
+    /// per-remote fetch children Git recorded in Trace2.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fetched_remotes: Vec<String>,
     #[serde(default, skip_serializing_if = "IndexWriteEvidence::is_missing")]
     pub index_write: IndexWriteEvidence,
     #[serde(default, skip_serializing_if = "is_false")]

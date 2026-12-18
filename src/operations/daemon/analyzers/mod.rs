@@ -190,6 +190,7 @@ mod tests {
             cherry_pick_source_oids: Vec::new(),
             revert_source_oids: Vec::new(),
             transport_targets: None,
+            fetched_remotes: Vec::new(),
             ref_changes: Vec::new(),
             merge_fast_forward: false,
             confidence: Confidence::Low,

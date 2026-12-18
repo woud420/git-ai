@@ -10,6 +10,7 @@ mod bisect;
 mod event_handlers;
 mod frame_helpers;
 mod index_write;
+mod remote_update;
 mod transport_targets;
 
 use frame_helpers::{payload_timestamp_ns, select_primary_command};
@@ -38,6 +39,7 @@ pub struct PendingTraceCommand {
     pub index_write: crate::model::domain::IndexWriteEvidence,
     pub index_versions: index_write::IndexVersions,
     bisect_checkout: bisect::BisectCheckoutCapture,
+    remote_update: remote_update::RemoteUpdateCapture,
     pub invocation_worktree: Option<PathBuf>,
     pub worktree: Option<PathBuf>,
     pub family_key: Option<FamilyKey>,
@@ -205,6 +207,7 @@ impl<B: GitBackend> TraceNormalizer<B> {
 
         if let Some(pending) = self.state.pending.get_mut(&root_sid) {
             pending.bisect_checkout.observe(payload, sid, &root_sid, ts);
+            pending.remote_update.observe(payload, sid, &root_sid);
         }
 
         match event {

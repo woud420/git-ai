@@ -446,7 +446,10 @@ struct LinkedFeature {
 
 impl LinkedFeature {
     fn new() -> Self {
-        let repo = crate::repos::test_repo::TestRepo::new();
+        Self::with_repo(crate::repos::test_repo::TestRepo::new())
+    }
+
+    fn with_repo(repo: crate::repos::test_repo::TestRepo) -> Self {
         repo.filename("seed.txt")
             .set_contents(crate::lines!["seed".human()]);
         repo.stage_all_and_commit("initial").unwrap();
@@ -674,6 +677,217 @@ fn branch_moves_by_other_worktree_beyond_recovery_limit_drop_pending_ai() {
     }
     fixture.commit_all(&fixture.feature, &[]);
     fixture.assert_committed(&fixture.feature, &[("ai.txt", false)]);
+}
+
+// ── Linked worktree lifecycle ───────────────────────────────────────────────
+//
+// Git names a linked worktree's administrative directory after the last
+// component of its path, and gives the name to a new worktree once the old one
+// is gone. Pending attribution is stored under that name.
+
+impl LinkedFeature {
+    fn worktree(&self, args: &[&str]) -> Result<String, String> {
+        let mut command = vec!["worktree"];
+        command.extend(args);
+        self.repo.git(&command)
+    }
+
+    /// Writes the content of an AI edit with no checkpoint.
+    fn uncheckpointed_copy(&self, worktree: &Path, file: &str) {
+        fs::write(worktree.join(file), "AI line\n").unwrap();
+    }
+}
+
+fn path_arg(path: &Path) -> &str {
+    path.to_str().unwrap()
+}
+
+#[test]
+fn worktree_removed_and_added_again_does_not_inherit_pending_ai() {
+    let fixture = LinkedFeature::new();
+    let feature = path_arg(&fixture.feature);
+    fixture.ai_edit(&fixture.feature, "ai.txt");
+    fixture.worktree(&["remove", "--force", feature]).unwrap();
+    fixture.worktree(&["add", feature, "feature"]).unwrap();
+    fixture.uncheckpointed_copy(&fixture.feature, "ai.txt");
+    fixture.commit_all(&fixture.feature, &[]);
+    fixture.assert_committed(&fixture.feature, &[("ai.txt", false)]);
+}
+
+#[test]
+fn worktree_deleted_pruned_and_added_again_does_not_inherit_pending_ai() {
+    let fixture = LinkedFeature::new();
+    let feature = path_arg(&fixture.feature);
+    fixture.ai_edit(&fixture.feature, "ai.txt");
+    fs::remove_dir_all(&fixture.feature).unwrap();
+    fixture.worktree(&["prune"]).unwrap();
+    fixture.worktree(&["add", "-b", "agent", feature]).unwrap();
+    fixture.uncheckpointed_copy(&fixture.feature, "ai.txt");
+    fixture.commit_all(&fixture.feature, &[]);
+    fixture.assert_committed(&fixture.feature, &[("ai.txt", false)]);
+}
+
+#[test]
+fn worktree_added_elsewhere_under_a_removed_name_does_not_inherit_pending_ai() {
+    let fixture = LinkedFeature::new();
+    fixture.ai_edit(&fixture.feature, "ai.txt");
+    fixture
+        .worktree(&["remove", "--force", path_arg(&fixture.feature)])
+        .unwrap();
+    let elsewhere = fixture.worktrees.path().join("elsewhere").join("feature");
+    fixture
+        .worktree(&["add", "--detach", path_arg(&elsewhere)])
+        .unwrap();
+    fixture.uncheckpointed_copy(&elsewhere, "ai.txt");
+    fixture.commit_all(&elsewhere, &[]);
+    fixture.assert_committed(&elsewhere, &[("ai.txt", false)]);
+}
+
+#[test]
+fn delayed_worktree_add_keeps_checkpoints_of_the_new_worktree() {
+    let gates = tempfile::tempdir().unwrap();
+    let gate = gates.path().join("gate");
+    let entered = gate.with_extension("entered");
+    let spec = format!("worktree={}", gate.display());
+    let fixture = LinkedFeature::with_repo(crate::repos::test_repo::TestRepo::new_with_daemon_env(
+        &[("GIT_AI_TEST_SIDE_EFFECT_GATE_FOR_COMMAND", &spec)],
+    ));
+    let feature = path_arg(&fixture.feature);
+    fixture.ai_edit(&fixture.feature, "ai.txt");
+    fixture.worktree(&["remove", "--force", feature]).unwrap();
+
+    // Hold the add's effect until the new worktree has checkpointed.
+    fs::write(&gate, "hold").unwrap();
+    let _ = fs::remove_file(&entered);
+    fixture
+        .repo
+        .git_without_test_sync_for_test(&["worktree", "add", feature, "feature"], &[])
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !entered.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "worktree add never reached its side-effect gate"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    fixture.uncheckpointed_copy(&fixture.feature, "ai.txt");
+    fs::write(fixture.feature.join("later.txt"), "AI line\n").unwrap();
+    let checkpoint = fixture
+        .repo
+        .git_ai_command_without_pre_sync_for_test(&["checkpoint", "mock_ai", "later.txt"], &[])
+        .current_dir(&fixture.feature)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    fs::remove_file(&gate).unwrap();
+    let output = checkpoint.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    fixture.commit_all(&fixture.feature, &[]);
+    // `assert_committed` would use the shared daemon, not this test's daemon.
+    fixture.repo.sync_daemon();
+    let head = fixture.feature_tip();
+    let log = fixture.repo.require_authorship_log(&head);
+    let attested: Vec<_> = log
+        .attestations
+        .iter()
+        .map(|file| file.file_path.as_str())
+        .collect();
+    assert_eq!(attested, ["later.txt"]);
+}
+
+#[test]
+fn moved_worktree_keeps_pending_ai() {
+    let fixture = LinkedFeature::new();
+    let moved = fixture.worktrees.path().join("moved");
+    fixture.ai_edit(&fixture.feature, "ai.txt");
+    fixture
+        .worktree(&["move", path_arg(&fixture.feature), path_arg(&moved)])
+        .unwrap();
+    fixture.commit_all(&moved, &[]);
+    fixture.assert_committed(&moved, &[("ai.txt", true)]);
+}
+
+#[test]
+fn repaired_worktree_keeps_pending_ai() {
+    let fixture = LinkedFeature::new();
+    let moved = fixture.worktrees.path().join("moved");
+    fixture.ai_edit(&fixture.feature, "ai.txt");
+    fs::rename(&fixture.feature, &moved).unwrap();
+    fixture.worktree(&["repair", path_arg(&moved)]).unwrap();
+    fixture.commit_all(&moved, &[]);
+    fixture.assert_committed(&moved, &[("ai.txt", true)]);
+}
+
+#[test]
+fn failed_move_of_locked_worktree_keeps_pending_ai() {
+    let fixture = LinkedFeature::new();
+    let feature = path_arg(&fixture.feature);
+    let moved = fixture.worktrees.path().join("moved");
+    fixture.ai_edit(&fixture.feature, "ai.txt");
+    fixture.worktree(&["lock", feature]).unwrap();
+    assert!(
+        fixture
+            .worktree(&["move", feature, path_arg(&moved)])
+            .is_err()
+    );
+    fixture.worktree(&["unlock", feature]).unwrap();
+    fixture.commit_all(&fixture.feature, &[]);
+    fixture.assert_committed(&fixture.feature, &[("ai.txt", true)]);
+}
+
+#[test]
+fn failed_worktree_add_at_a_live_worktree_keeps_its_pending_ai() {
+    let fixture = LinkedFeature::new();
+    fixture.ai_edit(&fixture.feature, "ai.txt");
+    assert!(
+        fixture
+            .worktree(&["add", "--detach", path_arg(&fixture.feature)])
+            .is_err()
+    );
+    fixture.commit_all(&fixture.feature, &[]);
+    fixture.assert_committed(&fixture.feature, &[("ai.txt", true)]);
+}
+
+#[test]
+fn worktree_added_at_a_moved_worktrees_old_path_leaves_its_pending_ai() {
+    let fixture = LinkedFeature::new();
+    let feature = path_arg(&fixture.feature);
+    let moved = fixture.worktrees.path().join("moved");
+    fixture.ai_edit(&fixture.feature, "ai.txt");
+    fixture
+        .worktree(&["move", feature, path_arg(&moved)])
+        .unwrap();
+    // The moved worktree keeps its name, so this one gets a new name.
+    fixture.worktree(&["add", "--detach", feature]).unwrap();
+    fixture.uncheckpointed_copy(&fixture.feature, "ai.txt");
+    fixture.commit_all(&moved, &[]);
+    // Without a different message both commits would be the same object.
+    fixture.commit_all(&fixture.feature, &["-m", "new worktree"]);
+    fixture.assert_committed(&moved, &[("ai.txt", true)]);
+    fixture.assert_committed(&fixture.feature, &[("ai.txt", false)]);
+}
+
+#[test]
+fn recreating_a_worktree_leaves_other_worktrees_pending_ai() {
+    let fixture = LinkedFeature::new();
+    let feature = path_arg(&fixture.feature);
+    let other = fixture.worktrees.path().join("other");
+    fixture
+        .worktree(&["add", "-b", "other", path_arg(&other)])
+        .unwrap();
+    fixture.ai_edit(&fixture.feature, "ai.txt");
+    fixture.ai_edit(&other, "other.txt");
+    fixture.worktree(&["remove", "--force", feature]).unwrap();
+    fixture.worktree(&["add", feature, "feature"]).unwrap();
+    fixture.commit_all(&other, &[]);
+    fixture.assert_committed(&other, &[("other.txt", true)]);
 }
 
 // ── Linked-worktree checkpoint routing ──────────────────────────────────────

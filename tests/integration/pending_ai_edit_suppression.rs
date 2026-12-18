@@ -622,6 +622,9 @@ fn test_person_edit_skipped_once_is_recorded_before_a_later_shell_edit() {
     fs::write(&file_path, format!("person\n{body}")).unwrap();
     fs::write(&other_path, "original\nperson\n").unwrap();
     codex_bash_call(&repo, || {});
+    // The daemon times pending AI edits from when it processes a checkpoint,
+    // so start the clock only after it has processed every one above.
+    repo.sync_daemon();
 
     // Outlast the daemon's 10 s limit on pending AI edits.
     thread::sleep(Duration::from_millis(10_500));

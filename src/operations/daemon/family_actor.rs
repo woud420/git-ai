@@ -60,9 +60,10 @@ async fn enrich_command_with_retries(
     cmd: &mut NormalizedCommand,
     state: &FamilyState,
 ) -> Result<HashMap<String, String>, GitAiError> {
-    // A command `git submodule` ran in a submodule has no command-start
-    // offsets. Without this family's cursor its reflog entries cannot be told
-    // apart from older ones with the same shape, so it fails closed.
+    // A routed child, such as a command `git submodule` ran in a submodule, has
+    // no command-start offsets. Without this family's cursor its reflog entries
+    // cannot be told apart from older ones with the same shape, so it fails
+    // closed.
     if is_routed_child(&cmd.root_sid)
         && !ref_cursor.head_cursor_initialized(cmd.worktree.as_deref())
     {

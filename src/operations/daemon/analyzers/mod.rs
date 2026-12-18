@@ -88,8 +88,6 @@ impl AnalyzerRegistry {
             registry.register_command(command, transport.clone());
         }
 
-        registry.register_command("worktree", Arc::new(worktree_add::WorktreeAnalyzer));
-
         registry
     }
 
@@ -107,6 +105,9 @@ impl AnalyzerRegistry {
         cmd: &NormalizedCommand,
         state: AnalysisView<'_>,
     ) -> Result<AnalysisResult, GitAiError> {
+        if worktree_add::is_worktree_add_checkout(cmd) {
+            return worktree_add::WorktreeAnalyzer.analyze(cmd, state);
+        }
         if let Some(command) = cmd.primary_command.as_ref() {
             let key = command.to_ascii_lowercase();
             if let Some(analyzer) = self.by_command.get(&key) {

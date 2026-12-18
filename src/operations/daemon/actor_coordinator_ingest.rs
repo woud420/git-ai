@@ -273,7 +273,7 @@ impl ActorDaemonCoordinator {
             // Bisect uses its child receipt in the worker; ordering it must not
             // add reflog reads to the critical ingestion path.
             && effective_primary.as_deref() != Some("bisect")
-            // A command `git submodule` ran adds no reflog reads to ingestion.
+            // A routed child adds no reflog reads to ingestion.
             && !is_routed_child(&root)
             && !ingress.root_reflog_start_offsets.contains_key(&root)
             && let Some(worktree) = worktree_hint

@@ -17,17 +17,12 @@ impl IndexVersions {
 }
 
 pub(super) fn record(pending: &mut PendingTraceCommand, payload: &Value, sid: &str, root: &str) {
-    let command = pending.root_cmd_name.as_deref();
-    let recorded = if sid == root {
-        matches!(
-            command,
+    if sid != root
+        || !matches!(
+            pending.root_cmd_name.as_deref(),
             Some("reset" | "switch" | "checkout" | "restore" | "mv")
         )
-    } else {
-        // `worktree add` checks the new worktree out in a child Git process.
-        command == Some("worktree")
-    };
-    if !recorded {
+    {
         return;
     }
     let category = payload.get("category").and_then(Value::as_str);
@@ -90,16 +85,14 @@ mod tests {
     use std::sync::Arc;
 
     fn normalized(frames: &[Value]) -> NormalizedCommand {
-        normalized_command(&["git", "reset", "--hard"], frames)
-    }
-
-    fn normalized_command(argv: &[&str], frames: &[Value]) -> NormalizedCommand {
         let mut normalizer = TraceNormalizer::new(Arc::new(MockBackend::default()));
         normalizer
-            .ingest_payload(&json!({"event":"start","sid":"root","ts":1,"argv":argv}))
+            .ingest_payload(
+                &json!({"event":"start","sid":"root","ts":1,"argv":["git","reset","--hard"]}),
+            )
             .unwrap();
         normalizer
-            .ingest_payload(&json!({"event":"cmd_name","sid":"root","ts":2,"name":argv[1]}))
+            .ingest_payload(&json!({"event":"cmd_name","sid":"root","ts":2,"name":"reset"}))
             .unwrap();
         for frame in frames {
             normalizer.ingest_payload(frame).unwrap();
@@ -201,21 +194,5 @@ mod tests {
             input[1]["sid"] = json!("root/child");
             assert!(normalized(&input).index_v2, "child receipt: {receipt}");
         }
-    }
-
-    #[test]
-    fn worktree_records_only_its_child_receipts() {
-        let add = ["git", "worktree", "add", "../feature"];
-        let receipt = frames()[1].clone();
-        let mut child = receipt.clone();
-        child["sid"] = json!("root/child");
-        assert!(matches!(
-            normalized_command(&add, &[child]).index_write,
-            IndexWriteEvidence::Exact(_)
-        ));
-        assert_eq!(
-            normalized_command(&add, &[receipt]).index_write,
-            IndexWriteEvidence::Missing
-        );
     }
 }

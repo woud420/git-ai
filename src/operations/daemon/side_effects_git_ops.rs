@@ -219,7 +219,9 @@ impl ActorDaemonCoordinator {
         Ok(())
     }
 
-    pub(crate) fn handle_bisect(
+    /// Moves the pending working log from the command's first HEAD to its last,
+    /// for `bisect` and `am`, whose own HEAD moves leave the edits in place.
+    pub(crate) fn move_working_log_with_head(
         cmd: &crate::model::domain::NormalizedCommand,
     ) -> Result<(), GitAiError> {
         let (old_head, new_head) = resolve_heads_for_command(cmd);

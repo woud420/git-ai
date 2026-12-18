@@ -68,6 +68,12 @@ impl ActorDaemonCoordinator {
         let rebase_mode =
             self.compute_rebase_mode_and_detect_non_ff(cmd, events, pull_uses_rebase)?;
 
+        // Before the failure return: a `git am` that stops at a patch has
+        // already committed the ones before it.
+        if primary == "am" {
+            Self::move_working_log_with_head(cmd)?;
+        }
+
         if cmd.exit_code != 0 {
             match self.handle_failed_command(family, cmd, events, pull_uses_rebase)? {
                 ControlFlow::Break(()) => return Ok(None),
@@ -84,7 +90,7 @@ impl ActorDaemonCoordinator {
         }
 
         if primary == "bisect" {
-            Self::handle_bisect(cmd)?;
+            Self::move_working_log_with_head(cmd)?;
         }
 
         if saw_pull_event || cmd.merge_fast_forward {
@@ -137,7 +143,7 @@ impl ActorDaemonCoordinator {
                 )
             }) || matches!(
                 cmd.primary_command.as_deref(),
-                Some("checkout" | "switch" | "branch" | "stash" | "bisect")
+                Some("checkout" | "switch" | "branch" | "stash" | "bisect" | "am")
             )
         };
         if !skip_non_ff && cmd.exit_code == 0 {

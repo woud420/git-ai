@@ -29,6 +29,7 @@ impl RefCursor {
         }
 
         match primary {
+            "am" => self.enrich_am(cmd, state),
             "bisect" => self.enrich_bisect(cmd, state),
             "commit" => self.enrich_commit(cmd, state),
             "revert" => self.enrich_revert(cmd, state),

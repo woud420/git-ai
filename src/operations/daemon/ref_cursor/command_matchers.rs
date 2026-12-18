@@ -327,7 +327,7 @@ pub(super) fn rebase_command_args(cmd: &NormalizedCommand) -> Vec<String> {
 pub(super) fn command_uses_ref_cursor(primary: &str) -> bool {
     matches!(
         primary,
-        "commit"
+        "am" | "commit"
             | "revert"
             | "reset"
             | "bisect"
@@ -347,7 +347,7 @@ pub(super) fn command_uses_ref_cursor(primary: &str) -> bool {
 pub(super) fn command_can_move_refs_on_nonzero(primary: Option<&str>) -> bool {
     matches!(
         primary,
-        Some("checkout" | "switch" | "stash" | "rebase" | "pull" | "branch" | "cherry-pick")
+        Some("am" | "checkout" | "switch" | "stash" | "rebase" | "pull" | "branch" | "cherry-pick")
     )
 }
 

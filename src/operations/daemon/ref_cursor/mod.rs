@@ -20,6 +20,7 @@ use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+mod am;
 mod bisect;
 mod branch_lifecycle;
 mod cherry_pick_revert;

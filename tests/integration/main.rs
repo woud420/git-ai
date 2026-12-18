@@ -12,6 +12,7 @@ mod agent_usage_repo_url;
 mod agent_v1;
 mod ai_reflow_attribution;
 mod allowed_repositories;
+mod am_carryover;
 mod amend;
 mod amp;
 mod attribution_tracker_comprehensive;

@@ -253,6 +253,8 @@ fn test_history_reword_git_process_count_does_not_grow_with_branches() {
             forks.push((name, commit_ai_file(&repo, &file, "f1\n", "add fork")));
             repo.git(&["checkout", &main]).unwrap();
         }
+        // Let background work from the commands above finish before counting.
+        repo.sync_daemon();
         fs::write(&log, "").unwrap();
 
         reword(&repo, &["HEAD~1"]);

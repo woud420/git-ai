@@ -592,10 +592,7 @@ mod tests {
     #[test]
     fn test_map_sqlite_error_busy_is_transient() {
         let err = rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error {
-                code: rusqlite::ffi::ErrorCode::DatabaseBusy,
-                extended_code: 5,
-            },
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
             Some("database is locked".to_string()),
         );
         let result = super::map_sqlite_error(err, "test operation");
@@ -615,10 +612,7 @@ mod tests {
     #[test]
     fn test_map_sqlite_error_other_is_fatal() {
         let err = rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error {
-                code: rusqlite::ffi::ErrorCode::DatabaseCorrupt,
-                extended_code: 11,
-            },
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
             Some("database disk image is malformed".to_string()),
         );
         let result = super::map_sqlite_error(err, "test operation");

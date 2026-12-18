@@ -252,8 +252,9 @@ pub enum SemanticEvent {
     RepoInitialized {
         path: PathBuf,
     },
+    /// A successful `git worktree add` created this administrative directory.
     WorktreeAdded {
-        path: PathBuf,
+        git_dir: PathBuf,
     },
     WorktreeRemoved {
         path: PathBuf,

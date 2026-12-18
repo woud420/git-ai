@@ -17,6 +17,7 @@ pub(crate) mod switch_discard;
 pub mod transport;
 pub mod workspace;
 mod workspace_evidence;
+mod worktree_add;
 
 pub(crate) use workspace_evidence::has_only_worktree_globals;
 
@@ -86,6 +87,8 @@ impl AnalyzerRegistry {
         for command in ["fetch", "fetch-pack", "pull", "push", "send-pack", "clone"] {
             registry.register_command(command, transport.clone());
         }
+
+        registry.register_command("worktree", Arc::new(worktree_add::WorktreeAnalyzer));
 
         registry
     }

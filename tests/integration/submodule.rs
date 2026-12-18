@@ -9,11 +9,13 @@
 //! A command `git submodule` runs has no command-start reflog offsets, so the
 //! daemon attributes it only once the submodule's family holds a reflog
 //! cursor: after a command run directly in the submodule. Each test that
-//! expects credit starts with such a command; a cold submodule fails closed.
+//! expects credit starts with such a command (`warm_up`); a cold submodule
+//! fails closed.
 
 use crate::repos::test_file::ExpectedLineExt;
 use crate::repos::test_repo::TestRepo;
 use git_ai::operations::git::path_format::normalize_to_posix;
+use std::fs;
 use std::path::Path;
 use std::thread;
 use std::time::Duration;
@@ -93,9 +95,49 @@ fn ai_edit_lib(sub: &TestRepo) {
     sub.ai_edit("lib.txt", "base\n", "base\nai line\n");
 }
 
-/// A command run directly in `repo`, which gives its family a reflog cursor.
+/// `-c core.hooksPath=...` for a command that gives `repo`'s family a reflog
+/// cursor. The daemon seeds that cursor only when it reads the command's start
+/// before Git writes the command's reflog entry. On a busy machine a fast
+/// command can win that race, so a `reference-transaction` hook holds each ref
+/// update back.
+fn seeds_cursor(repo: &TestRepo) -> String {
+    let hooks = repo
+        .git_og(&[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "seed-hooks",
+        ])
+        .unwrap();
+    let hooks = Path::new(hooks.trim());
+    fs::create_dir_all(hooks).unwrap();
+    let hook = hooks.join("reference-transaction");
+    fs::write(
+        &hook,
+        "#!/bin/sh\ncat >/dev/null\n[ \"$1\" = prepared ] && sleep 0.5\nexit 0\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    format!(
+        "core.hooksPath={}",
+        normalize_to_posix(&hooks.to_string_lossy())
+    )
+}
+
+/// Runs `args` directly in `repo`, which gives its family a reflog cursor.
+fn warm_up(repo: &TestRepo, args: &[&str]) {
+    let config = seeds_cursor(repo);
+    let mut warm = vec!["-c", config.as_str()];
+    warm.extend_from_slice(args);
+    repo.git(&warm).unwrap();
+}
+
 fn start_branch(repo: &TestRepo) {
-    repo.git(&["checkout", "-q", "-b", "work"]).unwrap();
+    warm_up(repo, &["checkout", "-q", "-b", "work"]);
 }
 
 #[test]
@@ -136,10 +178,10 @@ fn foreach_commit_in_submodule_keeps_ai_credit() {
 fn update_moves_pending_ai_edit(mode: &str) {
     let fixture = submodule();
     // The submodule is behind the commit the superproject records.
-    fixture
-        .sub
-        .git(&["checkout", "-q", "-B", "main", &fixture.base])
-        .unwrap();
+    warm_up(
+        &fixture.sub,
+        &["checkout", "-q", "-B", "main", &fixture.base],
+    );
     ai_edit_lib(&fixture.sub);
 
     fixture
@@ -169,10 +211,10 @@ fn update_merge_fast_forward_keeps_pending_ai_edit() {
 
 fn update_rewrites_local_ai_commit(mode: &str) -> Submodule {
     let fixture = submodule();
-    fixture
-        .sub
-        .git(&["checkout", "-q", "-b", "work", &fixture.base])
-        .unwrap();
+    warm_up(
+        &fixture.sub,
+        &["checkout", "-q", "-b", "work", &fixture.base],
+    );
     ai_edit_lib(&fixture.sub);
     fixture.sub.stage_all_and_commit("sub ai").unwrap();
 
@@ -324,10 +366,11 @@ fn submodule_outside_the_allowlist_gets_no_note_from_foreach_commit() {
         patch.allowed_repositories = Some(vec![REMOTE.to_string()]);
     });
     // Give the submodule's family a cursor in this test's own daemon.
+    let config = seeds_cursor(&fixture.sub);
     superproject
         .git_without_test_sync_from_working_dir_for_test(
             fixture.sub.path(),
-            &["checkout", "-q", "-b", "work"],
+            &["-c", &config, "checkout", "-q", "-b", "work"],
             &[],
         )
         .unwrap();

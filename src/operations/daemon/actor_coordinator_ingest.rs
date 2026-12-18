@@ -1,4 +1,4 @@
-use super::submodule_children::is_submodule_child;
+use super::routed_children::is_routed_child;
 use super::*;
 use crate::error::GitAiError;
 use crate::model::repository::error::PersistenceError;
@@ -274,7 +274,7 @@ impl ActorDaemonCoordinator {
             // add reflog reads to the critical ingestion path.
             && effective_primary.as_deref() != Some("bisect")
             // A command `git submodule` ran adds no reflog reads to ingestion.
-            && !is_submodule_child(&root)
+            && !is_routed_child(&root)
             && !ingress.root_reflog_start_offsets.contains_key(&root)
             && let Some(worktree) = worktree_hint
         {

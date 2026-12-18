@@ -20,19 +20,19 @@ const ROUTED_COMMANDS: &[&str] = &["checkout", "commit", "merge", "rebase"];
 const ROUTED_SID_SEPARATOR: &str = "|";
 
 /// Whether ingestion gave this root sid to a command `git submodule` ran.
-pub(crate) fn is_submodule_child(root_sid: &str) -> bool {
+pub(crate) fn is_routed_child(root_sid: &str) -> bool {
     root_sid.contains(ROUTED_SID_SEPARATOR)
 }
 
 /// `git submodule` roots and the children routed out of them. Both are bounded
 /// and outlive the root, because a child's frames can be read after it.
 #[derive(Debug, Default, Clone)]
-pub(crate) struct SubmoduleChildren {
+pub(crate) struct RoutedChildren {
     roots: CompletedRoots,
     children: CompletedRoots,
 }
 
-impl SubmoduleChildren {
+impl RoutedChildren {
     /// The root sid of a frame from a routed child or one of its descendants.
     /// `started` is the primary command of a `start` frame.
     pub(crate) fn route(&mut self, sid: &str, started: Option<&str>) -> Option<String> {
@@ -59,7 +59,7 @@ impl SubmoduleChildren {
 impl ActorDaemonCoordinator {
     /// Gives a frame from a command `git submodule` ran the root sid of that
     /// command. It reads no repository state.
-    pub(crate) fn route_submodule_child(&self, payload: &mut Value) -> Result<(), GitAiError> {
+    pub(crate) fn route_child(&self, payload: &mut Value) -> Result<(), GitAiError> {
         let Some(sid) = payload.get("sid").and_then(Value::as_str) else {
             return Ok(());
         };
@@ -75,7 +75,7 @@ impl ActorDaemonCoordinator {
             .map_err(|_| PersistenceError::LockPoisoned {
                 what: "trace ingress state",
             })?
-            .submodule_children
+            .routed_children
             .route(sid, started.as_deref());
         if let Some(routed) = routed {
             payload["sid"] = Value::String(routed);
@@ -102,8 +102,8 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::Arc;
 
-    fn submodule_root() -> SubmoduleChildren {
-        let mut routing = SubmoduleChildren::default();
+    fn submodule_root() -> RoutedChildren {
+        let mut routing = RoutedChildren::default();
         assert_eq!(routing.route("R", Some("submodule")), None);
         routing
     }
@@ -123,8 +123,8 @@ mod tests {
         );
         assert_eq!(routing.route("R/H", None), None);
         assert_eq!(routing.route("R/Q", Some("rev-parse")), None);
-        assert!(is_submodule_child("R|H|C"));
-        assert!(!is_submodule_child("R"));
+        assert!(is_routed_child("R|H|C"));
+        assert!(!is_routed_child("R"));
     }
 
     #[test]
@@ -142,7 +142,7 @@ mod tests {
 
     #[test]
     fn children_of_other_roots_keep_their_root() {
-        let mut routing = SubmoduleChildren::default();
+        let mut routing = RoutedChildren::default();
         assert_eq!(routing.route("P", Some("pull")), None);
         assert_eq!(routing.route("P/C", Some("commit")), None);
     }

@@ -6,7 +6,7 @@ use crate::model::domain::{
 use crate::operations::daemon::analyzers::{AnalyzerRegistry, command_args};
 use crate::operations::daemon::reducer;
 use crate::operations::daemon::ref_cursor::RefCursor;
-use crate::operations::daemon::submodule_children::is_submodule_child;
+use crate::operations::daemon::routed_children::is_routed_child;
 use crate::operations::git::cli_parser::is_commit_dry_run;
 use std::collections::HashMap;
 use std::time::Duration;
@@ -63,7 +63,7 @@ async fn enrich_command_with_retries(
     // A command `git submodule` ran in a submodule has no command-start
     // offsets. Without this family's cursor its reflog entries cannot be told
     // apart from older ones with the same shape, so it fails closed.
-    if is_submodule_child(&cmd.root_sid)
+    if is_routed_child(&cmd.root_sid)
         && !ref_cursor.head_cursor_initialized(cmd.worktree.as_deref())
     {
         cmd.ref_changes.clear();

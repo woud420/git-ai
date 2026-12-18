@@ -40,7 +40,7 @@ pub(crate) mod actor_coordinator_trace;
 pub(crate) mod actor_coordinator_worktree;
 pub(crate) mod actor_types;
 mod completed_roots;
-pub(crate) mod submodule_children;
+pub(crate) mod routed_children;
 // Compiled out of test-support library builds: the checkpoint path's
 // test-support stub never consults the limiter, while lib unit tests
 // (cfg(test)) exercise it directly.

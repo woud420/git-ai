@@ -338,6 +338,7 @@ pub(super) fn command_uses_ref_cursor(primary: &str) -> bool {
             | "rebase"
             | "pull"
             | "fetch"
+            | "history"
             | "branch"
             | "stash"
             | "update-ref"

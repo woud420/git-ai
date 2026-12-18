@@ -183,6 +183,10 @@ so no cursor predates the first traced command.
   time window only narrowing candidates.
 - **pull**: decomposes into fetch + merge/rebase; ownership follows the
   underlying HEAD/branch transitions.
+- **history** (`reword`, `fixup`, `drop`): one ref transaction writes the same
+  subcommand message to HEAD and every moved branch; the command owns each
+  unconsumed row with that message after the cursor. `--dry-run` writes no row
+  and owns none.
 - **merge-tree / commit-tree alone**: create objects, move no refs — no
   transition to own; nothing happens until a ref moves.
 - **push / fetch / clone**: authorship sync side effects are keyed off argv

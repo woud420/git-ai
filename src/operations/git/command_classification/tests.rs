@@ -173,6 +173,7 @@ fn mutating_commands_are_not_read_only_invocations() {
         "clone",
         "commit",
         "fetch",
+        "history",
         "init",
         "merge",
         "pull",
@@ -213,6 +214,7 @@ fn mutating_trace_commands_are_centrally_classified() {
         "clone",
         "commit",
         "fetch",
+        "history",
         "init",
         "merge",
         "pull",
@@ -254,7 +256,14 @@ fn clone_and_init_mutate_but_do_not_join_existing_family_sequencer() {
         );
     }
 
-    for cmd in ["commit", "rebase", "reset", "stash", "update-ref"] {
+    for cmd in [
+        "commit",
+        "history",
+        "rebase",
+        "reset",
+        "stash",
+        "update-ref",
+    ] {
         assert!(
             participates_in_family_sequencer_command(cmd),
             "{cmd} should be sequenced inside its repo family"

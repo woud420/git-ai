@@ -379,6 +379,25 @@ topology. If automation decomposes one source commit into an extracted parent
 and a rewritten child, range-diff's matched destination may retain the migrated
 record but additional sibling commits are not completed heuristically.
 
+### git history
+
+`git history` (experimental in Git) moves HEAD and every rewritten branch in
+one ref transaction. The cursor owns the command's rows by their shared
+reflog message (`reword: updating <commit>`, `fixup: updating <commit>`,
+`drop: dropping <commit>`); a dry run writes no row and migrates nothing.
+
+- `reword` changes one message and keeps every tree. With two `rev-list`
+  calls over all moved tips, each replaced commit pairs with the one new
+  commit that has its tree and its parents after replacement. Paired records
+  move unchanged; an ambiguous or missing pair keeps its old record only. This
+  covers the root commit and every `--update-refs` mode.
+- `fixup` and `drop` change trees, so no record migrates yet. Matching them
+  needs range-diff, which compares one branch at a time.
+- `split` is interactive and maps one commit to two; it is not handled.
+
+Every handled form moves the working log from the old HEAD to the new one when
+HEAD moved, so pending edits survive.
+
 ## What was removed (and must stay removed)
 
 The legacy machinery is deleted, not deprecated:

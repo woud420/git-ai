@@ -95,6 +95,10 @@ impl ActorDaemonCoordinator {
             Self::handle_update_ref_migrations(cmd, events)?;
         }
 
+        if primary == "history" {
+            super::git_history::apply(cmd)?;
+        }
+
         self.trigger_transcript_sweeps_for_command(cmd, events);
 
         transport_result?;
@@ -110,8 +114,8 @@ impl ActorDaemonCoordinator {
         pull_uses_rebase: bool,
     ) -> Result<RebaseMode, GitAiError> {
         // Non-FF rewrite detection: fires for commands that rewrite history via ref moves.
-        // Skip for: checkout/switch/branch (no rewriting), cherry-pick (handled separately),
-        // and plain commit/amend (CommitCreated/CommitAmended events handle those).
+        // Skip for: checkout/switch/branch (no rewriting), cherry-pick and history (handled
+        // separately), and plain commit/amend (CommitCreated/CommitAmended events handle those).
         // Do NOT skip for rebase — the CommitCreated events during rebase are intermediate
         // replayed commits; note transfer happens via non-FF detection on the final ref move.
         // But DO skip for rebase --abort, which restores state instead of finishing a rewrite.
@@ -137,7 +141,7 @@ impl ActorDaemonCoordinator {
                 )
             }) || matches!(
                 cmd.primary_command.as_deref(),
-                Some("checkout" | "switch" | "branch" | "stash" | "bisect")
+                Some("checkout" | "switch" | "branch" | "stash" | "bisect" | "history")
             )
         };
         if !skip_non_ff && cmd.exit_code == 0 {

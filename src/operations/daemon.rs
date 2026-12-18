@@ -61,6 +61,7 @@ pub(crate) mod commit_editor_wait;
 pub(crate) mod control_admission;
 pub(crate) mod control_connection;
 pub(crate) mod daemon_config;
+mod git_history;
 pub(crate) mod git_op_side_effects;
 pub(crate) mod health;
 #[cfg(any(target_os = "linux", target_os = "macos"))]

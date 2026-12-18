@@ -28,6 +28,7 @@ mod continuation;
 mod cursor_core;
 mod enrichment;
 mod fetch;
+mod git_history;
 mod merge;
 mod rebase_pull;
 mod reflog_io;
@@ -39,6 +40,7 @@ mod unseen_moves;
 
 pub use types::RefCursor;
 
+pub(crate) use git_history::history_subcommand;
 pub(crate) use reflog_io::capture_reflog_start_offsets_for_worktree;
 pub(crate) use unseen_moves::branch_tips_unseen_by_head;
 
@@ -58,6 +60,8 @@ mod tests_commit;
 mod tests_fetch;
 #[cfg(test)]
 mod tests_fixtures;
+#[cfg(test)]
+mod tests_git_history;
 #[cfg(test)]
 mod tests_pull_stash;
 #[cfg(test)]

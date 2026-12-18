@@ -12,6 +12,7 @@ mod range_diff;
 #[cfg(test)]
 mod range_diff_memory_tests;
 mod rebase_range;
+mod reword;
 mod squash_merge;
 
 pub(crate) use diff_tree::compute_diff_trees_batch;
@@ -244,6 +245,16 @@ pub(crate) fn handle_non_fast_forward_rewrite_with_operation(
     let mappings =
         range_diff::derive_mappings_from_range_diff(repo, old_tip, new_tip, onto, rebase_range)?;
     shift_notes_for_mappings(repo, &mappings, operation)
+}
+
+/// Moves notes across `git history reword`, which replaces commits without
+/// changing their trees. `ref_moves` are the command's `(old, new)` ref tips.
+pub(crate) fn handle_reword_rewrite(
+    repo: &Repository,
+    ref_moves: &[(String, String)],
+) -> Result<RewriteOutcome, GitAiError> {
+    let mappings = reword::reword_mappings(repo, ref_moves)?;
+    shift_notes_for_mappings(repo, &mappings, RewriteMetricOperation::NonFastForward)
 }
 
 /// Migrate the notes of exact `(source, new)` commit pairs and report the

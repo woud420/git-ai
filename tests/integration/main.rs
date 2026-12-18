@@ -76,6 +76,7 @@ mod fuzzer;
 mod gemini;
 mod git_alias_resolution;
 mod git_cli_arg_parsing;
+mod git_history;
 mod git_repository_comprehensive;
 mod git_wrapper_discovery;
 mod github_copilot;

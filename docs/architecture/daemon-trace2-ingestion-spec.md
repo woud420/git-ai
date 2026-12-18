@@ -284,7 +284,9 @@ place of `/`, becomes a root sid. Its descendants follow it. From then on,
 ingestion, the normalizer and the family actor treat it as a command run in
 the submodule, processed once by the family of the repository it reports. The
 root never sees its frames. The routing state is in memory, bounded, and
-outlives the root.
+outlives the root. The daemon often reads a routed child's whole connection,
+`atexit` included, before the ingest worker reaches its frames, so closing that
+connection always queues a close marker, and checkpoint fences wait for it.
 
 Ingestion captures no command-start reflog offsets for such a command, so it
 adds no reads there. It is therefore enriched only when its family already
@@ -411,7 +413,10 @@ the old behaviour: `--no-checkout`, which runs no checkout; aliases, whose root
 does not name `worktree`; missing or conflicting receipts, including
 filesystem-monitor and split-index receipts; a checkout whose `start` frame the
 daemon reads before the add's; and a checkout whose Trace2 never reached the
-daemon. An add run from a bare repository's root is not covered by tests.
+daemon. An add run from a bare repository's root is not covered by tests. A
+checkpoint that reaches the daemon before it accepts the checkout's connection
+is sequenced first, so the archive takes that checkpoint's AI lines too. This
+fails closed.
 
 ## Test obligations
 

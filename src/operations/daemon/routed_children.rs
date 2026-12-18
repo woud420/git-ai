@@ -222,4 +222,33 @@ mod tests {
         drop(ingress);
         coord.request_shutdown();
     }
+
+    // The daemon can read a routed child's whole connection, `atexit`
+    // included, long before the ingest worker reaches those frames.
+    #[tokio::test]
+    async fn a_closed_routed_child_holds_the_checkpoint_fence_until_processed() {
+        let coord = Arc::new(ActorDaemonCoordinator::new());
+        let sid = "W|R";
+        coord.trace_root_connection_opened(sid).unwrap();
+        for mut frame in [
+            json!({"event":"start", "sid":sid, "time_ns":1000, "argv":["git", "reset", "--hard"]}),
+            json!({"event":"atexit", "sid":sid, "code":0, "time_ns":1100}),
+        ] {
+            assert!(coord.prepare_trace_payload_for_ingest(&mut frame));
+        }
+
+        let close_markers = coord
+            .record_trace_connection_close(&[sid.to_string()])
+            .unwrap();
+
+        assert_eq!(close_markers, [sid.to_string()]);
+        assert!(
+            tokio::time::timeout(
+                std::time::Duration::from_millis(50),
+                coord.wait_for_trace_ingest_processed_through()
+            )
+            .await
+            .is_err()
+        );
+    }
 }

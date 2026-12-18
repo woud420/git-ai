@@ -264,6 +264,29 @@ Failed commands and commands without an exact source/worktree/index anchor leave
 pending evidence untouched. Native Git output, index updates, and exit status
 remain Git's responsibility.
 
+### Commands that `git submodule` runs in a submodule
+
+Git gives each process it spawns a session id under its parent's, so the
+checkout of `git submodule update` or the commit of `git submodule foreach`
+shares the superproject command's root sid. A descendant of a `git submodule`
+root whose argv names `checkout`, `commit`, `merge` or `rebase` is normalized
+as its own command, keyed by its own sid, and is processed by the family of the
+repository it reports. Its own descendants stay with it, and none of its frames
+reach the root, so the root never claims it. A child whose frames have not
+completed when the root finishes is dropped.
+
+Ingestion captures command-start reflog offsets only for a root's own
+repository; capturing them for children would add I/O to ingestion. Such a
+child is therefore enriched only when its family already holds a HEAD cursor
+for that worktree, set up by a command run directly in the submodule.
+Otherwise it fails closed and seeds no cursor. Collection policy is the
+submodule's own, and a superproject gitlink change is not line-level evidence
+for the submodule.
+
+Other roots that run Git in submodules (`--recurse-submodules` options,
+aliases of `git submodule`) and other child commands keep their existing
+behavior.
+
 ## Reads must not sync
 
 Production read commands (`show`, `blame`, `status`, ...) must not trigger a

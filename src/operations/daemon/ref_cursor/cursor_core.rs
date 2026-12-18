@@ -513,7 +513,7 @@ impl RefCursor {
         }
     }
 
-    pub(super) fn head_cursor_initialized(&self, worktree: Option<&Path>) -> bool {
+    pub(crate) fn head_cursor_initialized(&self, worktree: Option<&Path>) -> bool {
         let Some(worktree) = worktree else {
             return false;
         };

@@ -411,6 +411,9 @@ impl ActorDaemonCoordinator {
                         &cmd.index_write,
                     )?;
                 }
+                crate::model::domain::SemanticEvent::WorktreeAdded { git_dir } => {
+                    super::worktree_add::retire_stale_working_logs(cmd, git_dir)?;
+                }
                 crate::model::domain::SemanticEvent::CloneCompleted => {
                     apply_clone_notes_sync_side_effect(&worktree, cmd)?;
                 }

@@ -94,6 +94,7 @@ pub(crate) mod transport_error;
 mod transport_notes;
 mod working_log_discard;
 mod workspace_side_effects;
+mod worktree_add;
 
 // Re-export types and functions that external code accesses as
 // `crate::operations::daemon::X`.  Only modules that define such public items

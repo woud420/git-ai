@@ -428,27 +428,40 @@ impl RefCursor {
             return Ok(());
         };
 
-        let old = first.old.clone();
-        let mut new = first.new.clone();
-        let mut changes = vec![entry_to_ref_change(&first)];
-        self.mark_entry_consumed(&first);
-
         let rest = if limit > 1 {
             Self::entries_after(&first)?
         } else {
             Vec::new()
         };
         let mut rest = rest.iter();
-        while changes.len() < limit
-            && let Some(next) = self.next_span_entry(&mut rest, &new, message_prefixes)
+        let mut span = vec![first];
+        while span.len() < limit
+            && let Some(next) =
+                self.next_span_entry(&mut rest, &span[span.len() - 1].new, message_prefixes)
         {
-            new = next.new.clone();
-            self.mark_entry_consumed(next);
-            changes.push(entry_to_ref_change(next));
+            span.push(next.clone());
+        }
+        self.consume_head_span(cmd, span)
+    }
+
+    /// Consumes a chain of HEAD rows, oldest first, and records it as the
+    /// command's ref changes, with any branch row that made the same move.
+    pub(super) fn consume_head_span(
+        &mut self,
+        cmd: &mut NormalizedCommand,
+        span: Vec<CursorEntry>,
+    ) -> Result<(), GitAiError> {
+        let (Some(first), Some(last)) = (span.first(), span.last()) else {
+            return Ok(());
+        };
+        let mut changes = Vec::with_capacity(span.len());
+        for entry in &span {
+            self.mark_entry_consumed(entry);
+            changes.push(entry_to_ref_change(entry));
         }
         self.compact_consumed_entries(&first.key, &first.path, &first.reference)?;
 
-        self.consume_common_refs_matching_transition(&old, &new, &mut changes)?;
+        self.consume_common_refs_matching_transition(&first.old, &last.new, &mut changes)?;
         dedup_ref_changes(&mut changes);
         cmd.ref_changes = changes;
         Ok(())

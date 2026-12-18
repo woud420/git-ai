@@ -334,6 +334,33 @@ Merge commits, squash merges, failed commands and no-op merges do not enter
 this path. A custom `GIT_REFLOG_ACTION` that changes the reflog message is not
 recognized, and pending attribution then stays at the old base.
 
+### Mailbox application (`git am`)
+
+`git am` commits each patch on top of HEAD and writes one HEAD reflog row per
+commit, `am: <subject>`. `git am --abort` writes one `am --abort` row when it
+takes HEAD back to where the mailbox started. Git refuses to apply a patch to a
+file with local changes, so pending edits are in other files and stay in the
+worktree.
+
+Ref enrichment claims the command's own rows: unconsumed rows with that
+message, written in the command's time window, each starting where the
+previous one ended. A no-op `git am`, such as `--3way` on a patch that is
+already applied, writes no row; the time window keeps it from claiming an older
+one. Each command then moves the pending working log from its first old HEAD to
+its last new HEAD with `RepoStorage::rename_working_log`, as bisect does. This
+includes a command that fails after it committed some patches, so
+`--continue`, `--skip` and `--abort` find the log where they start. Git wrote
+these rows for parent-child commits it made or for the return to the start, so
+no ancestry check is needed. Ingestion is unchanged.
+
+The created commits get no authorship note, so imported lines stay untracked.
+Edits made while `git am` is stopped and then committed by `--continue` are not
+credited to that commit. A custom `GIT_REFLOG_ACTION`, or a
+`GIT_COMMITTER_DATE` outside the command's run, hides the rows, and pending
+attribution then stays at the old base. If the daemon falls behind, one
+`git am` can also claim the rows of another that ran within a second after it;
+the log still ends at the final commit.
+
 ### Squash merge
 
 Input: exact `source_head`, created `squash_commit`, exact `onto`.

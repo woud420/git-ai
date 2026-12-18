@@ -28,6 +28,7 @@ mod continuation;
 mod cursor_core;
 mod enrichment;
 mod fetch;
+mod git_history;
 mod merge;
 mod rebase_pull;
 mod reflog_io;
@@ -58,6 +59,8 @@ mod tests_commit;
 mod tests_fetch;
 #[cfg(test)]
 mod tests_fixtures;
+#[cfg(test)]
+mod tests_git_history;
 #[cfg(test)]
 mod tests_pull_stash;
 #[cfg(test)]

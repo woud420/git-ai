@@ -70,6 +70,7 @@ impl RefCursor {
             "rebase" => self.consume_rebase_transition(cmd, state),
             "pull" => self.consume_pull_transition(cmd, state),
             "fetch" => self.enrich_fetch(cmd),
+            "history" => self.enrich_history(cmd),
             "branch" => self.enrich_branch(cmd, state),
             "stash" => self.enrich_stash(cmd, state),
             "update-ref" => self.enrich_update_ref(cmd, state),

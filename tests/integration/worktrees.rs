@@ -743,12 +743,97 @@ fn worktree_added_elsewhere_under_a_removed_name_does_not_inherit_pending_ai() {
     fixture.assert_committed(&elsewhere, &[("ai.txt", false)]);
 }
 
+/// `git worktree add` checks the new worktree out in a child Git process, whose
+/// Trace2 the daemon can read after the add has finished.
+#[test]
+fn worktree_checkout_read_after_its_add_finished_does_not_inherit_pending_ai() {
+    use std::io::Write;
+    let fixture = LinkedFeature::new();
+    let feature = path_arg(&fixture.feature);
+    fixture.ai_edit(&fixture.feature, "ai.txt");
+    fixture.worktree(&["remove", "--force", feature]).unwrap();
+    let trace = fixture.worktrees.path().join("add.trace");
+    fixture
+        .repo
+        .git_without_test_sync_for_test(
+            &["worktree", "add", feature, "feature"],
+            &[("GIT_TRACE2_EVENT", path_arg(&trace))],
+        )
+        .unwrap();
+    let frames = fs::read_to_string(&trace).unwrap();
+    let checkout_sid = frames
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|frame| frame["event"] == "start" && frame["argv"][1] == "reset")
+        .and_then(|frame| frame["sid"].as_str().map(str::to_string))
+        .expect("the add's checkout wrote Trace2");
+    let (checkout, add): (Vec<&str>, Vec<&str>) = frames
+        .lines()
+        .partition(|line| line.contains(&format!("\"sid\":\"{checkout_sid}")));
+    let send = |lines: &[&str]| {
+        let mut socket = git_ai::operations::daemon::open_local_socket_stream_with_timeout(
+            &fixture.repo.daemon_trace_socket_path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+        socket
+            .write_all((lines.join("\n") + "\n").as_bytes())
+            .unwrap();
+        socket.flush().unwrap();
+    };
+
+    fixture.repo.sync_daemon();
+    let before = fixture.repo.daemon_total_completion_count();
+    send(&add);
+    fixture
+        .repo
+        .wait_for_daemon_total_completion_count(before, before + 1);
+    send(&checkout);
+
+    fixture.uncheckpointed_copy(&fixture.feature, "ai.txt");
+    fixture.commit_all(&fixture.feature, &[]);
+    fixture.assert_committed(&fixture.feature, &[("ai.txt", false)]);
+}
+
+/// Git keeps the new worktree when its `post-checkout` hook fails the add.
+#[test]
+fn worktree_add_failed_by_its_post_checkout_hook_does_not_inherit_pending_ai() {
+    let fixture = LinkedFeature::new();
+    let feature = path_arg(&fixture.feature);
+    fixture.ai_edit(&fixture.feature, "ai.txt");
+    fixture.worktree(&["remove", "--force", feature]).unwrap();
+    let hooks = fixture.worktrees.path().join("hooks");
+    fs::create_dir(&hooks).unwrap();
+    fs::write(hooks.join("post-checkout"), "#!/bin/sh\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            hooks.join("post-checkout"),
+            fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+    }
+    let hooks_path = format!("core.hooksPath={}", path_arg(&hooks));
+    assert!(
+        fixture
+            .repo
+            .git(&["-c", &hooks_path, "worktree", "add", feature, "feature"])
+            .is_err()
+    );
+    fixture.uncheckpointed_copy(&fixture.feature, "ai.txt");
+    fixture.commit_all(&fixture.feature, &[]);
+    fixture.assert_committed(&fixture.feature, &[("ai.txt", false)]);
+}
+
 #[test]
 fn delayed_worktree_add_keeps_checkpoints_of_the_new_worktree() {
     let gates = tempfile::tempdir().unwrap();
     let gate = gates.path().join("gate");
     let entered = gate.with_extension("entered");
-    let spec = format!("worktree={}", gate.display());
+    // Only the add's checkout runs `reset`, so the unsynced `worktree remove`
+    // cannot take the gate.
+    let spec = format!("reset={}", gate.display());
     let fixture = LinkedFeature::with_repo(crate::repos::test_repo::TestRepo::new_with_daemon_env(
         &[("GIT_AI_TEST_SIDE_EFFECT_GATE_FOR_COMMAND", &spec)],
     ));
@@ -756,7 +841,8 @@ fn delayed_worktree_add_keeps_checkpoints_of_the_new_worktree() {
     fixture.ai_edit(&fixture.feature, "ai.txt");
     fixture.worktree(&["remove", "--force", feature]).unwrap();
 
-    // Hold the add's effect until the new worktree has checkpointed.
+    // Hold the effect of the add's checkout until the new worktree has
+    // checkpointed.
     fs::write(&gate, "hold").unwrap();
     let _ = fs::remove_file(&entered);
     fixture
@@ -767,7 +853,7 @@ fn delayed_worktree_add_keeps_checkpoints_of_the_new_worktree() {
     while !entered.exists() {
         assert!(
             std::time::Instant::now() < deadline,
-            "worktree add never reached its side-effect gate"
+            "the add's checkout never reached its side-effect gate"
         );
         std::thread::sleep(std::time::Duration::from_millis(10));
     }

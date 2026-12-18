@@ -62,6 +62,10 @@ pub struct BisectCheckout {
     pub finished_at_ns: u128,
 }
 
+/// Ingestion gives a Git command that another Git command ran a root sid of its
+/// own by joining their sids with this in place of `/`.
+pub const ROUTED_SID_SEPARATOR: &str = "|";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NormalizedCommand {
     pub scope: CommandScope,

@@ -1,13 +1,21 @@
 use super::generic::GenericAnalyzer;
-use super::{AnalysisView, CommandAnalyzer, normalized_args};
+use super::{AnalysisView, CommandAnalyzer};
 use crate::error::GitAiError;
-use crate::model::domain::{AnalysisResult, IndexWriteEvidence, NormalizedCommand, SemanticEvent};
-use crate::operations::git::cli_parser::parse_git_cli_args;
+use crate::model::domain::{
+    AnalysisResult, IndexWriteEvidence, NormalizedCommand, ROUTED_SID_SEPARATOR, SemanticEvent,
+};
 use std::path::{Component, PathBuf};
 
-/// Keeps the generic analysis of every `worktree` form and adds the
-/// administrative directory that a successful `worktree add` created.
+/// Analyzes the `git reset --hard` that `git worktree add` runs to check the
+/// new worktree out. Ingestion routes it to a root of its own, so it is never
+/// read as part of the add, and it is processed as itself, not as a reset.
 pub struct WorktreeAnalyzer;
+
+/// Ingestion routes `reset` out of a `worktree` root only, so a routed `reset`
+/// is always this checkout.
+pub(crate) fn is_worktree_add_checkout(cmd: &NormalizedCommand) -> bool {
+    cmd.root_sid.contains(ROUTED_SID_SEPARATOR) && cmd.primary_command.as_deref() == Some("reset")
+}
 
 impl CommandAnalyzer for WorktreeAnalyzer {
     fn analyze(
@@ -27,14 +35,10 @@ impl CommandAnalyzer for WorktreeAnalyzer {
 }
 
 /// Git creates `<common-dir>/worktrees/<name>` with an exclusive `mkdir`, and
-/// the child that checks the new worktree out writes that directory's index.
-/// Forms without that receipt, such as `--no-checkout`, fail closed.
+/// the checkout writes that directory's index. `--no-checkout` runs no
+/// checkout, and a failed checkout makes Git delete the directory again.
 fn added_git_dir(cmd: &NormalizedCommand) -> Option<PathBuf> {
-    let parsed = parse_git_cli_args(&normalized_args(&cmd.raw_argv));
-    if cmd.exit_code != 0
-        || parsed.command.as_deref() != Some("worktree")
-        || parsed.command_args.first().map(String::as_str) != Some("add")
-    {
+    if !is_worktree_add_checkout(cmd) || cmd.exit_code != 0 {
         return None;
     }
     let IndexWriteEvidence::Exact(lock) = &cmd.index_write else {
@@ -51,26 +55,31 @@ fn added_git_dir(cmd: &NormalizedCommand) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::operations::daemon::analyzers::AnalyzerRegistry;
     use crate::operations::daemon::analyzers::tests::command;
     use std::collections::HashMap;
 
-    const ADD: &[&str] = &["git", "worktree", "add", "../feature"];
+    const CHECKOUT: &[&str] = &["git", "reset", "--hard", "--no-recurse-submodules"];
     const LOCK: &str = "/repo/.git/worktrees/feature/index.lock";
 
-    fn events(
-        argv: &[&str],
-        exit_code: i32,
-        index_write: IndexWriteEvidence,
-    ) -> Vec<SemanticEvent> {
-        let cmd = NormalizedCommand {
-            exit_code,
-            index_write,
-            ..command("worktree", argv)
-        };
-        WorktreeAnalyzer
+    fn events(cmd: NormalizedCommand) -> Vec<SemanticEvent> {
+        AnalyzerRegistry::new()
             .analyze(&cmd, AnalysisView::from_refs(&HashMap::new()))
             .unwrap()
             .events
+    }
+
+    fn checkout(
+        root_sid: &str,
+        exit_code: i32,
+        index_write: IndexWriteEvidence,
+    ) -> NormalizedCommand {
+        NormalizedCommand {
+            root_sid: root_sid.to_string(),
+            exit_code,
+            index_write,
+            ..command("reset", CHECKOUT)
+        }
     }
 
     fn receipt(path: &str) -> IndexWriteEvidence {
@@ -78,9 +87,9 @@ mod tests {
     }
 
     #[test]
-    fn successful_add_names_its_administrative_directory() {
+    fn successful_checkout_names_its_administrative_directory() {
         assert_eq!(
-            events(ADD, 0, receipt(LOCK)),
+            events(checkout("W|R", 0, receipt(LOCK))),
             [SemanticEvent::WorktreeAdded {
                 git_dir: PathBuf::from("/repo/.git/worktrees/feature"),
             }]
@@ -88,21 +97,27 @@ mod tests {
     }
 
     #[test]
-    fn other_forms_and_receipts_keep_the_generic_analysis() {
-        let remove = &["git", "worktree", "remove", "../feature"][..];
-        for (argv, exit_code, index_write) in [
-            (ADD, 128, receipt(LOCK)),
-            (remove, 0, receipt(LOCK)),
-            (ADD, 0, IndexWriteEvidence::Missing),
-            (ADD, 0, IndexWriteEvidence::Conflicting),
-            (ADD, 0, receipt("/repo/.git/index.lock")),
-            (ADD, 0, receipt("/repo/.git/worktrees/feature/index")),
-            (ADD, 0, receipt("/repo/.git/worktrees/../index.lock")),
+    fn other_commands_and_receipts_add_no_worktree() {
+        let add = NormalizedCommand {
+            index_write: receipt(LOCK),
+            ..command("worktree", &["git", "worktree", "add", "../feature"])
+        };
+        for cmd in [
+            add,
+            checkout("R", 0, receipt(LOCK)),
+            checkout("W|R", 128, receipt(LOCK)),
+            checkout("W|R", 0, IndexWriteEvidence::Missing),
+            checkout("W|R", 0, IndexWriteEvidence::Conflicting),
+            checkout("W|R", 0, receipt("/repo/.git/index.lock")),
+            checkout("W|R", 0, receipt("/repo/.git/worktrees/feature/index")),
+            checkout("W|R", 0, receipt("/repo/.git/worktrees/../index.lock")),
         ] {
-            assert_eq!(
-                events(argv, exit_code, index_write.clone()),
-                [SemanticEvent::OpaqueCommand],
-                "{argv:?} {exit_code} {index_write:?}"
+            let summary = format!("{} {} {:?}", cmd.root_sid, cmd.exit_code, cmd.index_write);
+            assert!(
+                !events(cmd)
+                    .iter()
+                    .any(|event| matches!(event, SemanticEvent::WorktreeAdded { .. })),
+                "{summary}"
             );
         }
     }

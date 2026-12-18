@@ -51,6 +51,9 @@ impl ActorDaemonCoordinator {
             .copied()
             .unwrap_or(false)
             || ingress.root_reflog_start_offsets.contains_key(root_sid)
+            // A routed child's connection is often read only after the command
+            // that ran it has finished, so fences must wait for its frames.
+            || super::routed_children::is_routed_child(root_sid)
     }
 
     pub(crate) fn clear_trace_ingress_root_locked(ingress: &mut TraceIngressState, root_sid: &str) {

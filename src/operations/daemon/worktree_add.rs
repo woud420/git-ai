@@ -1,8 +1,9 @@
 //! Git names a linked worktree's administrative directory after its path and
 //! gives the name to a new worktree once the old one is gone. Pending
 //! attribution that git-ai still holds under the name then belongs to a removed
-//! worktree. The family sequence orders the new worktree's checkpoints after its
-//! `worktree add`, so archiving the old logs at that point cannot touch them.
+//! worktree. The family sequence orders the new worktree's checkpoints after the
+//! checkout of its `worktree add`, so archiving the old logs at that point
+//! cannot touch them.
 
 use super::git_backend::family_key_for_common_dir;
 use crate::error::GitAiError;

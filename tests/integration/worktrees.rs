@@ -831,7 +831,9 @@ fn delayed_worktree_add_keeps_checkpoints_of_the_new_worktree() {
     let gates = tempfile::tempdir().unwrap();
     let gate = gates.path().join("gate");
     let entered = gate.with_extension("entered");
-    let spec = format!("worktree={}", gate.display());
+    // Only the add's checkout runs `reset`, so the unsynced `worktree remove`
+    // cannot take the gate.
+    let spec = format!("reset={}", gate.display());
     let fixture = LinkedFeature::with_repo(crate::repos::test_repo::TestRepo::new_with_daemon_env(
         &[("GIT_AI_TEST_SIDE_EFFECT_GATE_FOR_COMMAND", &spec)],
     ));
@@ -839,7 +841,8 @@ fn delayed_worktree_add_keeps_checkpoints_of_the_new_worktree() {
     fixture.ai_edit(&fixture.feature, "ai.txt");
     fixture.worktree(&["remove", "--force", feature]).unwrap();
 
-    // Hold the add's effect until the new worktree has checkpointed.
+    // Hold the effect of the add's checkout until the new worktree has
+    // checkpointed.
     fs::write(&gate, "hold").unwrap();
     let _ = fs::remove_file(&entered);
     fixture
@@ -850,7 +853,7 @@ fn delayed_worktree_add_keeps_checkpoints_of_the_new_worktree() {
     while !entered.exists() {
         assert!(
             std::time::Instant::now() < deadline,
-            "worktree add never reached its side-effect gate"
+            "the add's checkout never reached its side-effect gate"
         );
         std::thread::sleep(std::time::Duration::from_millis(10));
     }

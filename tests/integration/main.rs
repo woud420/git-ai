@@ -174,6 +174,7 @@ mod status_unit;
 mod streams_claude_reader;
 mod streams_e2e;
 mod subdirs;
+mod submodule;
 mod superuser_guard;
 mod sweep_e2e;
 mod telemetry_config;

@@ -1,7 +1,7 @@
 use crate::error::GitAiError;
 use crate::model::domain::{FamilyKey, NormalizedCommand};
 use crate::operations::daemon::git_backend::GitBackend;
-use crate::operations::daemon::trace_helpers::trace_argv_primary_command;
+use crate::operations::daemon::trace_helpers::{trace_argv_primary_command, trace_root_sid};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10,10 +10,7 @@ mod bisect;
 mod event_handlers;
 mod frame_helpers;
 mod index_write;
-mod submodule_children;
 mod transport_targets;
-
-pub(crate) use submodule_children::is_submodule_child;
 
 use frame_helpers::{payload_timestamp_ns, select_primary_command};
 
@@ -27,8 +24,6 @@ mod tests_frame_primitives;
 pub(super) mod tests_lifecycle;
 #[cfg(test)]
 mod tests_nested_repo;
-#[cfg(test)]
-mod tests_submodule_children;
 
 #[derive(Debug, Clone)]
 pub struct PendingTraceCommand {
@@ -63,8 +58,6 @@ pub struct TraceNormalizerState {
     pub sid_to_worktree: HashMap<String, PathBuf>,
     pub sid_to_family: HashMap<String, FamilyKey>,
     pub prestart_root_cmd_names: HashMap<String, String>,
-    /// Commands `git submodule` ran in a submodule, normalized on their own.
-    pub submodule_children: HashSet<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -118,7 +111,6 @@ impl<B: GitBackend> TraceNormalizer<B> {
     /// Drops the state of roots whose connection closed before `atexit`.
     pub fn sweep_orphans_for_roots(&mut self, roots: &[String]) {
         for root_sid in roots {
-            self.forget_submodule_children(root_sid);
             let pending = self.state.pending.remove(root_sid).is_some();
             // A non-atexit `exit` seen after `start` is deferred while the
             // command stays pending, so one root can own both entries.
@@ -205,7 +197,7 @@ impl<B: GitBackend> TraceNormalizer<B> {
                     "trace payload missing sid".to_string(),
                 )
             })?;
-        let root_sid = self.command_sid(payload, event, sid).to_string();
+        let root_sid = trace_root_sid(sid).to_string();
         if self.is_completed_root(&root_sid) {
             return Ok(None);
         }

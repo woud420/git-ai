@@ -518,7 +518,6 @@ impl<B: GitBackend> TraceNormalizer<B> {
             self.state.pending.len()
         ));
         self.mark_completed_root(root_sid);
-        self.forget_submodule_children(root_sid);
         let _ = self.state.sid_to_worktree.remove(root_sid);
         let _ = self.state.sid_to_family.remove(root_sid);
         let _ = self.state.prestart_root_cmd_names.remove(root_sid);

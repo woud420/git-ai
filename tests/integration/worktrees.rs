@@ -450,19 +450,20 @@ impl LinkedFeature {
     }
 
     fn with_repo(repo: crate::repos::test_repo::TestRepo) -> Self {
+        let fixture = Self::without_worktree(repo);
+        fixture
+            .worktree(&["add", "-b", "feature", path_arg(&fixture.feature)])
+            .unwrap();
+        fixture
+    }
+
+    /// The fixture before `feature`'s worktree is added.
+    fn without_worktree(repo: crate::repos::test_repo::TestRepo) -> Self {
         repo.filename("seed.txt")
             .set_contents(crate::lines!["seed".human()]);
         repo.stage_all_and_commit("initial").unwrap();
         let worktrees = tempfile::tempdir().unwrap();
         let feature = worktrees.path().join("feature");
-        repo.git(&[
-            "worktree",
-            "add",
-            "-b",
-            "feature",
-            feature.to_str().unwrap(),
-        ])
-        .unwrap();
         Self {
             repo,
             worktrees,
@@ -800,6 +801,42 @@ fn delayed_worktree_add_keeps_checkpoints_of_the_new_worktree() {
         .map(|file| file.file_path.as_str())
         .collect();
     assert_eq!(attested, ["later.txt"]);
+}
+
+/// The daemon cannot order a checkpoint after a `git worktree add` whose
+/// Trace2 it has not read yet. When it reads the add later, the add's effect
+/// archives the new worktree's checkpoint with any stale ones, so the AI line
+/// commits unattested.
+#[test]
+fn worktree_add_read_after_a_checkpoint_in_the_new_worktree_drops_its_pending_ai() {
+    use std::io::Write;
+    let fixture = LinkedFeature::without_worktree(crate::repos::test_repo::TestRepo::new());
+    let feature = path_arg(&fixture.feature);
+    let trace = fixture.worktrees.path().join("add.trace");
+    fixture
+        .repo
+        .git_without_test_sync_for_test(
+            &["worktree", "add", "-b", "feature", feature],
+            &[("GIT_TRACE2_EVENT", path_arg(&trace))],
+        )
+        .unwrap();
+    fixture.ai_edit(&fixture.feature, "ai.txt");
+
+    let before = fixture.repo.daemon_total_completion_count();
+    let mut socket = git_ai::operations::daemon::open_local_socket_stream_with_timeout(
+        &fixture.repo.daemon_trace_socket_path(),
+        std::time::Duration::from_secs(5),
+    )
+    .unwrap();
+    socket.write_all(&fs::read(&trace).unwrap()).unwrap();
+    socket.flush().unwrap();
+    drop(socket);
+    fixture
+        .repo
+        .wait_for_daemon_total_completion_count(before, before + 1);
+
+    fixture.commit_all(&fixture.feature, &[]);
+    fixture.assert_committed(&fixture.feature, &[("ai.txt", false)]);
 }
 
 #[test]

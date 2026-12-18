@@ -95,6 +95,10 @@ impl ActorDaemonCoordinator {
             Self::handle_update_ref_migrations(cmd, events)?;
         }
 
+        if primary == "history" {
+            super::git_history::apply(cmd)?;
+        }
+
         self.trigger_transcript_sweeps_for_command(cmd, events);
 
         transport_result?;

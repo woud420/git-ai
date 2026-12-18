@@ -7,7 +7,7 @@ renumbering or reusing old ones. The delivery's existing `schema_version`
 remains independently validated.
 
 `generated/checkpoint_capnp.rs` is the unmodified output of Cap'n Proto 1.5.0
-and `capnpc` 0.27.0. It is checked in so ordinary builds and cross-compiles need
+and `capnpc` 0.28.3. It is checked in so ordinary builds and cross-compiles need
 only the pure Rust `capnp` runtime, without a C++ compiler or a system Cap'n
 Proto installation. Generated code lives alongside its schema; handwritten
 Rust stays subject to the repository's source length policy.

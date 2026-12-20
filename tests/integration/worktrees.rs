@@ -890,9 +890,9 @@ fn delayed_worktree_add_keeps_checkpoints_of_the_new_worktree() {
 }
 
 /// The daemon cannot order a checkpoint after a `git worktree add` whose
-/// Trace2 it has not read yet. When it reads the add later, the add's effect
-/// archives the new worktree's checkpoint with any stale ones, so the AI line
-/// commits unattested.
+/// Trace2 it has not read yet. When it reads the add later, the effect of the
+/// add's checkout archives the new worktree's checkpoint with any stale ones,
+/// so the AI line commits unattested.
 #[test]
 fn worktree_add_read_after_a_checkpoint_in_the_new_worktree_drops_its_pending_ai() {
     use std::io::Write;

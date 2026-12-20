@@ -386,10 +386,20 @@ The normalizer keeps that child's existing Trace2 index-write receipt for
 `worktree` roots, so ingestion does no new IO. When the receipt's common
 directory belongs to the command's family, the side effect archives every
 pending working log still stored under `<name>`, using the `old-<base>` archive
-that commits already use. The family sequence orders the new worktree's
-checkpoints after the add, so a delayed effect cannot archive them, and the
-removed worktree's earlier commands have already been processed. Stash
-attribution under the name is kept, because it is keyed by the stash commit.
+that commits already use. Once the daemon has read the add's Trace2, the family
+sequence orders the new worktree's checkpoints after the add, so a delayed
+effect cannot archive them, and the removed worktree's earlier commands have
+already been processed. Stash attribution under the name is kept, because it is
+keyed by the stash commit.
+
+A checkpoint can still reach the daemon before the add's Trace2 does: the add
+may have exited while its connection waits to be accepted. That checkpoint is
+sequenced before the add, and the add's effect archives it with the stale
+logs, so its AI lines commit unattested. This fails closed. Nothing Git writes
+separates the checkpoint from one the removed worktree made, and timestamps
+cannot assign it. The integration harness therefore waits for each
+`git worktree add` before the test continues, and a test that replays the add's
+Trace2 after a checkpoint records the loss.
 
 `worktree move`, `repair`, `lock` and failed commands keep the directory and its
 attribution. These forms keep the old behaviour: `--no-checkout`, which writes

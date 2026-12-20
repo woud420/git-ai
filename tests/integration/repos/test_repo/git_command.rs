@@ -394,6 +394,9 @@ impl TestRepo {
             }
         } else if let Some(session) = session {
             self.record_daemon_family_expected_completion_session(session);
+            if git_invocation_adds_worktree(invocation) {
+                self.sync_daemon_force();
+            }
         }
     }
 }

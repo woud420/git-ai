@@ -110,7 +110,7 @@ pub fn process_trace_connection_line(
             bootstrap_complete: false,
         }));
     }
-    coordinator.route_submodule_child(&mut parsed)?;
+    coordinator.route_child(&mut parsed)?;
     #[cfg(not(windows))]
     let event = parsed
         .get("event")

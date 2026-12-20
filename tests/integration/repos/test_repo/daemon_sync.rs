@@ -207,8 +207,9 @@ pub(super) fn git_invocation_requires_daemon_sync(invocation: &ParsedGitInvocati
 }
 
 /// The daemon orders a checkpoint after `git worktree add` only if it has read
-/// the add's Trace2 first. Otherwise the add's effect archives the checkpoint
-/// with the stale logs it retires, so tests wait for the add.
+/// the Trace2 of the add's checkout first. Otherwise the checkout's effect
+/// archives the checkpoint with the stale logs it retires, so tests wait for
+/// the add.
 pub(super) fn git_invocation_adds_worktree(invocation: &ParsedGitInvocation) -> bool {
     invocation.command.as_deref() == Some("worktree")
         && invocation.command_args.first().map(String::as_str) == Some("add")

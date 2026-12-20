@@ -284,7 +284,9 @@ place of `/`, becomes a root sid. Its descendants follow it. From then on,
 ingestion, the normalizer and the family actor treat it as a command run in
 the submodule, processed once by the family of the repository it reports. The
 root never sees its frames. The routing state is in memory, bounded, and
-outlives the root.
+outlives the root. The daemon often reads a routed child's whole connection,
+`atexit` included, before the ingest worker reaches its frames, so closing that
+connection always queues a close marker, and checkpoint fences wait for it.
 
 Ingestion captures no command-start reflog offsets for such a command, so it
 adds no reads there. It is therefore enriched only when its family already
@@ -379,34 +381,39 @@ not separate the two lifetimes: the directory is recreated with the same name,
 its `gitdir` file is the same for the same path, HEAD can be equal, and the first
 HEAD log entry has only a seconds-resolution timestamp.
 
-The boundary is the successful `git worktree add` itself. Git creates the
-administrative directory with an exclusive `mkdir`, and the child Git process
-that checks the new worktree out writes `<common-dir>/worktrees/<name>/index.lock`.
-The normalizer keeps that child's existing Trace2 index-write receipt for
-`worktree` roots, so ingestion does no new IO. When the receipt's common
-directory belongs to the command's family, the side effect archives every
+The boundary is the checkout of a `git worktree add`. Git creates the
+administrative directory with an exclusive `mkdir`, then checks the new worktree
+out with a `git reset --hard` child that writes
+`<common-dir>/worktrees/<name>/index.lock`. The daemon can read that child's
+frames after the add has finished, so the trace connection routes it like the
+commands of `git submodule`: a `reset` started under a `worktree` root becomes a
+root of its own, and the normalizer keeps its existing Trace2 index-write
+receipt, so ingestion does no new IO. When the checkout succeeded and the
+receipt's common directory belongs to its family, the side effect archives every
 pending working log still stored under `<name>`, using the `old-<base>` archive
-that commits already use. Once the daemon has read the add's Trace2, the family
-sequence orders the new worktree's checkpoints after the add, so a delayed
-effect cannot archive them, and the removed worktree's earlier commands have
+that commits already use. Once the daemon has read the checkout's Trace2, the
+family sequence orders the new worktree's checkpoints after the checkout, so a
+delayed effect cannot archive them, and the removed worktree's earlier commands have
 already been processed. Stash attribution under the name is kept, because it is
 keyed by the stash commit.
 
-A checkpoint can still reach the daemon before the add's Trace2 does: the add
-may have exited while its connection waits to be accepted. That checkpoint is
-sequenced before the add, and the add's effect archives it with the stale
-logs, so its AI lines commit unattested. This fails closed. Nothing Git writes
+A checkpoint can still reach the daemon before the checkout's Trace2 does: the
+checkout may have exited while its connection waits to be accepted. That
+checkpoint is sequenced before the checkout, and the checkout's effect archives
+it with the stale logs, so its AI lines commit unattested. This fails closed. Nothing Git writes
 separates the checkpoint from one the removed worktree made, and timestamps
 cannot assign it. The integration harness therefore waits for each
 `git worktree add` before the test continues, and a test that replays the add's
 Trace2 after a checkpoint records the loss.
 
-`worktree move`, `repair`, `lock` and failed commands keep the directory and its
-attribution. These forms keep the old behaviour: `--no-checkout`, which writes
-no index; aliases; missing or conflicting receipts, including
-filesystem-monitor and split-index receipts; a failing `post-checkout` hook; and
-an add whose Trace2 never reached the daemon. An add run from a bare
-repository's root is not covered by tests.
+`worktree move`, `repair`, `lock` and failed checkouts keep the directory and
+its attribution. A failing `post-checkout` hook fails the add after the
+checkout, and the new worktree remains, so the archive stands. These forms keep
+the old behaviour: `--no-checkout`, which runs no checkout; aliases, whose root
+does not name `worktree`; missing or conflicting receipts, including
+filesystem-monitor and split-index receipts; a checkout whose `start` frame the
+daemon reads before the add's; and a checkout whose Trace2 never reached the
+daemon. An add run from a bare repository's root is not covered by tests.
 
 ## Test obligations
 

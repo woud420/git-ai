@@ -1,54 +1,66 @@
-//! Commands that `git submodule` runs inside a submodule.
+//! Git commands that another Git command runs, and that ingestion processes as
+//! commands of their own.
 //!
 //! Git gives a child process a session id under its parent's, so the
-//! `checkout` of `git submodule update` and the `commit` that `git submodule
-//! foreach` runs share the superproject command's root sid. Each child writes
-//! its frames on its own connection, and the daemon can read them after the
-//! superproject command has finished. So, before any other bookkeeping,
-//! ingestion gives such a child a root sid of its own, and every later stage
-//! treats it as a command run in the submodule.
+//! `checkout` of `git submodule update`, the `commit` that `git submodule
+//! foreach` runs and the `reset --hard` that checks out a new worktree for
+//! `git worktree add` share their parent's root sid. Each child writes its
+//! frames on its own connection, and the daemon can read them after the parent
+//! has finished. So, before any other bookkeeping, ingestion gives such a child
+//! a root sid of its own, and every later stage treats it as a command of its
+//! own: a command run in the submodule, or the new worktree's checkout.
 
 use super::ActorDaemonCoordinator;
 use super::completed_roots::CompletedRoots;
 use super::trace_helpers::{trace_argv_primary_command, trace_payload_argv};
 use crate::error::GitAiError;
+use crate::model::domain::ROUTED_SID_SEPARATOR;
 use crate::model::repository::error::PersistenceError;
 use serde_json::Value;
 
-const ROUTED_COMMANDS: &[&str] = &["checkout", "commit", "merge", "rebase"];
-/// Joins the sids of a routed child in place of `/`, which makes it a root sid.
-const ROUTED_SID_SEPARATOR: &str = "|";
+const SUBMODULE_COMMANDS: &[&str] = &["checkout", "commit", "merge", "rebase"];
+/// `worktree add` checks the new worktree out with `reset --hard`. No other
+/// routed child is a `reset`, which is how analysis recognizes this checkout.
+const WORKTREE_COMMANDS: &[&str] = &["reset"];
 
-/// Whether ingestion gave this root sid to a command `git submodule` ran.
-pub(crate) fn is_submodule_child(root_sid: &str) -> bool {
+/// Whether ingestion gave this root sid to a command another command ran.
+pub(crate) fn is_routed_child(root_sid: &str) -> bool {
     root_sid.contains(ROUTED_SID_SEPARATOR)
 }
 
-/// `git submodule` roots and the children routed out of them. Both are bounded
-/// and outlive the root, because a child's frames can be read after it.
+/// `git submodule` and `git worktree` roots and the children routed out of
+/// them. All are bounded and outlive the root, because a child's frames can be
+/// read after it.
 #[derive(Debug, Default, Clone)]
-pub(crate) struct SubmoduleChildren {
-    roots: CompletedRoots,
+pub(crate) struct RoutedChildren {
+    submodule_roots: CompletedRoots,
+    worktree_roots: CompletedRoots,
     children: CompletedRoots,
 }
 
-impl SubmoduleChildren {
+impl RoutedChildren {
     /// The root sid of a frame from a routed child or one of its descendants.
     /// `started` is the primary command of a `start` frame.
     pub(crate) fn route(&mut self, sid: &str, started: Option<&str>) -> Option<String> {
         let Some((root, _)) = sid.split_once('/') else {
-            if started == Some("submodule") {
-                self.roots.remember(sid);
+            match started {
+                Some("submodule") => self.submodule_roots.remember(sid),
+                Some("worktree") => self.worktree_roots.remember(sid),
+                _ => {}
             }
             return None;
         };
-        if !self.roots.contains(root) {
+        let routed_commands = if self.submodule_roots.contains(root) {
+            SUBMODULE_COMMANDS
+        } else if self.worktree_roots.contains(root) {
+            WORKTREE_COMMANDS
+        } else {
             return None;
-        }
+        };
         if let Some(child) = ancestors_and_self(sid).find(|sid| self.children.contains(sid)) {
             return Some(child.replace('/', ROUTED_SID_SEPARATOR) + &sid[child.len()..]);
         }
-        if started.is_some_and(|command| ROUTED_COMMANDS.contains(&command)) {
+        if started.is_some_and(|command| routed_commands.contains(&command)) {
             self.children.remember(sid);
             return Some(sid.replace('/', ROUTED_SID_SEPARATOR));
         }
@@ -57,16 +69,16 @@ impl SubmoduleChildren {
 }
 
 impl ActorDaemonCoordinator {
-    /// Gives a frame from a command `git submodule` ran the root sid of that
-    /// command. It reads no repository state.
-    pub(crate) fn route_submodule_child(&self, payload: &mut Value) -> Result<(), GitAiError> {
+    /// Gives a frame from a routed child the root sid of that child. It reads
+    /// no repository state.
+    pub(crate) fn route_child(&self, payload: &mut Value) -> Result<(), GitAiError> {
         let Some(sid) = payload.get("sid").and_then(Value::as_str) else {
             return Ok(());
         };
         let started = (payload.get("event").and_then(Value::as_str) == Some("start"))
             .then(|| trace_argv_primary_command(&trace_payload_argv(payload)))
             .flatten();
-        if !sid.contains('/') && started.as_deref() != Some("submodule") {
+        if !sid.contains('/') && !matches!(started.as_deref(), Some("submodule" | "worktree")) {
             return Ok(());
         }
         let routed = self
@@ -75,7 +87,7 @@ impl ActorDaemonCoordinator {
             .map_err(|_| PersistenceError::LockPoisoned {
                 what: "trace ingress state",
             })?
-            .submodule_children
+            .routed_children
             .route(sid, started.as_deref());
         if let Some(routed) = routed {
             payload["sid"] = Value::String(routed);
@@ -102,8 +114,8 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::Arc;
 
-    fn submodule_root() -> SubmoduleChildren {
-        let mut routing = SubmoduleChildren::default();
+    fn submodule_root() -> RoutedChildren {
+        let mut routing = RoutedChildren::default();
         assert_eq!(routing.route("R", Some("submodule")), None);
         routing
     }
@@ -123,8 +135,8 @@ mod tests {
         );
         assert_eq!(routing.route("R/H", None), None);
         assert_eq!(routing.route("R/Q", Some("rev-parse")), None);
-        assert!(is_submodule_child("R|H|C"));
-        assert!(!is_submodule_child("R"));
+        assert!(is_routed_child("R|H|C"));
+        assert!(!is_routed_child("R"));
     }
 
     #[test]
@@ -142,9 +154,23 @@ mod tests {
 
     #[test]
     fn children_of_other_roots_keep_their_root() {
-        let mut routing = SubmoduleChildren::default();
+        let mut routing = RoutedChildren::default();
         assert_eq!(routing.route("P", Some("pull")), None);
         assert_eq!(routing.route("P/C", Some("commit")), None);
+    }
+
+    #[test]
+    fn a_worktree_root_routes_only_its_checkout() {
+        let mut routing = RoutedChildren::default();
+        assert_eq!(routing.route("W", Some("worktree")), None);
+        assert_eq!(routing.route("W/B", Some("branch")), None);
+        assert_eq!(routing.route("W/S", Some("symbolic-ref")), None);
+        assert_eq!(routing.route("W/C", Some("commit")), None);
+        assert_eq!(routing.route("W/R", Some("reset")).as_deref(), Some("W|R"));
+        assert_eq!(routing.route("W/R", None).as_deref(), Some("W|R"));
+        // `git submodule foreach 'git reset --hard'` keeps its child.
+        let mut routing = submodule_root();
+        assert_eq!(routing.route("R/H/X", Some("reset")), None);
     }
 
     fn read_connection(
@@ -195,5 +221,34 @@ mod tests {
         assert!(!ingress.root_last_activity_ns.contains_key("R"));
         drop(ingress);
         coord.request_shutdown();
+    }
+
+    // The daemon can read a routed child's whole connection, `atexit`
+    // included, long before the ingest worker reaches those frames.
+    #[tokio::test]
+    async fn a_closed_routed_child_holds_the_checkpoint_fence_until_processed() {
+        let coord = Arc::new(ActorDaemonCoordinator::new());
+        let sid = "W|R";
+        coord.trace_root_connection_opened(sid).unwrap();
+        for mut frame in [
+            json!({"event":"start", "sid":sid, "time_ns":1000, "argv":["git", "reset", "--hard"]}),
+            json!({"event":"atexit", "sid":sid, "code":0, "time_ns":1100}),
+        ] {
+            assert!(coord.prepare_trace_payload_for_ingest(&mut frame));
+        }
+
+        let close_markers = coord
+            .record_trace_connection_close(&[sid.to_string()])
+            .unwrap();
+
+        assert_eq!(close_markers, [sid.to_string()]);
+        assert!(
+            tokio::time::timeout(
+                std::time::Duration::from_millis(50),
+                coord.wait_for_trace_ingest_processed_through()
+            )
+            .await
+            .is_err()
+        );
     }
 }

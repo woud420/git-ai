@@ -2,7 +2,6 @@ use crate::error::GitAiError;
 use crate::model::repository::error::PersistenceError;
 use rusqlite::{Connection, params};
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
 
 use super::MetricsDatabase;
 
@@ -83,9 +82,6 @@ pub(super) const MIGRATIONS: &[&str] = &[
     "#,
 ];
 
-/// Global database singleton
-pub(super) static METRICS_DB: OnceLock<Mutex<MetricsDatabase>> = OnceLock::new();
-
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn database_path_from_test_overrides(
     metrics_db_path: Option<PathBuf>,
@@ -105,21 +101,6 @@ impl MetricsDatabase {
     pub(super) const METRICS_RETENTION_SECS: u64 = 365 * 24 * 3600;
     /// Minimum interval between prune passes (24 hours).
     pub(super) const METRICS_PRUNE_INTERVAL_SECS: u64 = 24 * 3600;
-
-    /// Get or initialize the global database
-    pub fn global() -> Result<&'static Mutex<MetricsDatabase>, GitAiError> {
-        let db_mutex = METRICS_DB.get_or_init(|| match Self::new() {
-            Ok(db) => Mutex::new(db),
-            Err(e) => {
-                eprintln!("[Error] Failed to initialize metrics database: {}", e);
-                Mutex::new(
-                    Self::new_fallback().expect("Failed to create fallback metrics database"),
-                )
-            }
-        });
-
-        Ok(db_mutex)
-    }
 
     /// Create a new database connection
     pub(crate) fn new() -> Result<Self, GitAiError> {

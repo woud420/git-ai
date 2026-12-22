@@ -6,12 +6,12 @@
 use std::str::FromStr;
 
 /// The parsed value of `name`. Zero is a valid override.
-pub fn parsed<T: FromStr>(name: &str) -> Option<T> {
+pub(crate) fn parsed<T: FromStr>(name: &str) -> Option<T> {
     parse(&std::env::var(name).ok()?)
 }
 
 /// The parsed value of `name`, ignoring zero and negative values.
-pub fn positive<T: FromStr + PartialOrd + Default>(name: &str) -> Option<T> {
+pub(crate) fn positive<T: FromStr + PartialOrd + Default>(name: &str) -> Option<T> {
     keep_positive(parsed(name))
 }
 

@@ -10,10 +10,7 @@ pub(super) fn positive_byte_budget(
     file_value: Option<usize>,
     default: usize,
 ) -> usize {
-    std::env::var(env_key)
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .filter(|value| *value > 0)
+    crate::env_override::positive(env_key)
         .or(file_value.filter(|value| *value > 0))
         .unwrap_or(default)
 }

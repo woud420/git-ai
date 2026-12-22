@@ -27,8 +27,13 @@ impl PingHealth {
         }
     }
 
+    /// A zero threshold turns health pings off.
+    fn is_disabled(&self) -> bool {
+        self.threshold.is_zero()
+    }
+
     fn observe(&mut self, acknowledged: bool, now: Instant) -> Option<Duration> {
-        if self.threshold.is_zero() || acknowledged {
+        if self.is_disabled() || acknowledged {
             self.unacked_since = None;
             self.alerted = false;
             return None;
@@ -68,7 +73,7 @@ impl SocketHealthMonitor {
         control: &Path,
         trace: &Path,
     ) {
-        if self.control.threshold.is_zero() {
+        if self.control.is_disabled() {
             return;
         }
         let count = coordinator

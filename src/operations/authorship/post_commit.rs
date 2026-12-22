@@ -151,19 +151,19 @@ where
     let repo_storage = &repo.storage;
     let working_log = repo_storage.working_log_for_base_commit(&parent_sha)?;
 
-    let mut parent_working_log = working_log.read_all_checkpoints()?;
+    let mut loaded = crate::operations::git::repo_storage::LoadedWorkingLog::read(&working_log)?;
 
-    let mut observed_snapshot = working_log.observed_file_snapshot()?;
-    let mut working_va = VirtualAttributions::from_persisted_working_log(
+    let mut observed_snapshot = loaded.observed_file_snapshot()?;
+    let mut working_va = VirtualAttributions::from_loaded_working_log(
         repo.clone(),
-        parent_sha.clone(),
+        &loaded,
         Some(human_author.clone()),
     )?;
 
     // Pathspecs from AI-relevant checkpoint entries only: human-only entries don't
     // affect authorship output and must not trigger expensive post-commit diff work.
     let mut pathspecs: HashSet<String> = HashSet::new();
-    for checkpoint in &parent_working_log {
+    for checkpoint in &loaded.checkpoints {
         for entry in &checkpoint.entries {
             if checkpoint_entry_requires_post_processing(checkpoint, entry) {
                 pathspecs.insert(entry.file.clone());
@@ -172,8 +172,7 @@ where
     }
 
     // INITIAL attributions for previously uncommitted files lack checkpoints.
-    let mut initial_attributions_for_pathspecs = working_log.read_initial_attributions();
-    for file_path in initial_attributions_for_pathspecs.files.keys() {
+    for file_path in loaded.initial.files.keys() {
         pathspecs.insert(file_path.clone());
     }
 
@@ -188,8 +187,8 @@ where
         repo,
         &commit_sha,
         PendingEvidence {
-            checkpoints: &mut parent_working_log,
-            initial: &mut initial_attributions_for_pathspecs,
+            checkpoints: &mut loaded.checkpoints,
+            initial: &mut loaded.initial,
             attributions: &mut working_va,
             observed: &mut observed_snapshot,
             pathspecs: &mut pathspecs,
@@ -238,8 +237,8 @@ where
 
     stale_checkpoint::CheckpointEvidence {
         working_log: &working_log,
-        checkpoints: &parent_working_log,
-        initial: &initial_attributions_for_pathspecs,
+        checkpoints: &loaded.checkpoints,
+        initial: &loaded.initial,
         observed: &observed_snapshot,
         renames: &renames,
         attribution_metadata: &working_va,
@@ -334,7 +333,7 @@ where
                 &human_author,
                 &authorship_note_str,
                 &computed,
-                &parent_working_log,
+                &loaded.checkpoints,
                 hunks_json.as_deref(),
             );
             stats = Some(computed);
@@ -425,10 +424,11 @@ pub(crate) fn post_commit_amend_with_recovery_timestamps_detailed(
     // Compute pathspecs: changed files in the amended commit + working log touched files
     let changed_files = repo.list_commit_files(amended_commit, None)?;
     let mut pathspecs: HashSet<String> = changed_files.into_iter().collect();
-    let touched_files = working_log.all_touched_files()?;
-    pathspecs.extend(touched_files);
-    let mut initial_attributions_for_pathspecs = working_log.read_initial_attributions();
-    for file_path in initial_attributions_for_pathspecs.files.keys() {
+    let mut loaded = crate::operations::git::repo_storage::LoadedWorkingLog::read(&working_log)?;
+    for checkpoint in &loaded.checkpoints {
+        pathspecs.extend(checkpoint.entries.iter().map(|entry| entry.file.clone()));
+    }
+    for file_path in loaded.initial.files.keys() {
         pathspecs.insert(file_path.clone());
     }
     // The working log and the blame below belong to the original commit, so
@@ -439,7 +439,7 @@ pub(crate) fn post_commit_amend_with_recovery_timestamps_detailed(
         .map(|path| moves.parent_path(path).to_string())
         .collect();
     let pathspecs_vec: Vec<String> = original_paths.into_iter().collect();
-    let observed_snapshot = working_log.observed_file_snapshot()?;
+    let observed_snapshot = loaded.observed_file_snapshot()?;
     let mut final_state_snapshot =
         commit_tree_snapshot_for_files(repo, amended_commit, &pathspecs)?;
     final_state_snapshot.extend(observed_snapshot);
@@ -467,7 +467,7 @@ pub(crate) fn post_commit_amend_with_recovery_timestamps_detailed(
     let mut working_va = crate::tokio_runtime::block_on(async {
         VirtualAttributions::from_working_log_for_commit_snapshot(
             repo.clone(),
-            original_commit.to_string(),
+            &loaded,
             &pathspecs_vec,
             if has_existing_data {
                 None
@@ -484,8 +484,8 @@ pub(crate) fn post_commit_amend_with_recovery_timestamps_detailed(
         repo,
         amended_commit,
         PendingEvidence {
-            checkpoints: &mut working_log.read_all_checkpoints()?,
-            initial: &mut initial_attributions_for_pathspecs,
+            checkpoints: &mut loaded.checkpoints,
+            initial: &mut loaded.initial,
             attributions: &mut working_va,
             observed: &mut final_state_snapshot,
             pathspecs: &mut pathspecs,

@@ -1,7 +1,10 @@
 use super::types::VirtualAttributions;
-use super::working_log_state::{WorkingLogContentSource, load_working_log_state};
+use super::working_log_state::{
+    WorkingLogContentSource, load_working_log_state, replay_loaded_working_log,
+};
 use crate::error::GitAiError;
 use crate::model::authorship_log::metadata_key;
+use crate::operations::git::repo_storage::LoadedWorkingLog;
 use crate::operations::git::repository::Repository;
 use std::collections::HashMap;
 
@@ -23,11 +26,25 @@ impl VirtualAttributions {
         )
     }
 
+    /// [`Self::from_persisted_working_log`] for a working log the caller already read.
+    pub(crate) fn from_loaded_working_log(
+        repo: Repository,
+        loaded: &LoadedWorkingLog<'_>,
+        human_author: Option<String>,
+    ) -> Result<Self, GitAiError> {
+        replay_loaded_working_log(
+            repo,
+            loaded,
+            human_author,
+            WorkingLogContentSource::Persisted,
+        )
+    }
+
     /// Build amend attributions from the original commit's blame data, persisted
     /// working-log checkpoints, and an explicit final-state snapshot.
-    pub async fn from_working_log_for_commit_snapshot(
+    pub(crate) async fn from_working_log_for_commit_snapshot(
         repo: Repository,
-        base_commit: String,
+        loaded: &LoadedWorkingLog<'_>,
         pathspecs: &[String],
         human_author: Option<String>,
         blame_start_commit: Option<String>,
@@ -35,14 +52,13 @@ impl VirtualAttributions {
     ) -> Result<Self, GitAiError> {
         let blame_va = Self::new_for_base_commit(
             repo.clone(),
-            base_commit.clone(),
+            loaded.log.base_commit.clone(),
             pathspecs,
             blame_start_commit,
         )
         .await?;
 
-        let checkpoint_va =
-            Self::from_persisted_working_log(repo.clone(), base_commit.clone(), human_author)?;
+        let checkpoint_va = Self::from_loaded_working_log(repo, loaded, human_author)?;
 
         // Save session prompt IDs before the merge consumes checkpoint_va.
         // Exclude INITIAL-only prompts from prior commits.

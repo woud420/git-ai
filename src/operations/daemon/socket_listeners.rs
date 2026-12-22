@@ -144,10 +144,7 @@ pub fn windows_pipe_connecting_server(
 #[cfg(windows)]
 pub fn windows_trace_pipe_worker_count() -> usize {
     #[cfg(feature = "test-support")]
-    if let Ok(raw) = std::env::var("GIT_AI_TEST_WINDOWS_TRACE_PIPE_WORKERS")
-        && let Ok(count) = raw.parse::<usize>()
-        && count > 0
-    {
+    if let Some(count) = crate::env_override::positive("GIT_AI_TEST_WINDOWS_TRACE_PIPE_WORKERS") {
         return count;
     }
 
@@ -157,10 +154,7 @@ pub fn windows_trace_pipe_worker_count() -> usize {
 #[cfg(windows)]
 pub fn windows_control_pipe_worker_count() -> usize {
     #[cfg(feature = "test-support")]
-    if let Ok(raw) = std::env::var("GIT_AI_TEST_WINDOWS_CONTROL_PIPE_WORKERS")
-        && let Ok(count) = raw.parse::<usize>()
-        && count > 0
-    {
+    if let Some(count) = crate::env_override::positive("GIT_AI_TEST_WINDOWS_CONTROL_PIPE_WORKERS") {
         return count;
     }
 
@@ -291,10 +285,8 @@ pub fn trace_listener_loop_actor(
                 tracing::debug!(%error, "trace connection bootstrap timeout clear failed");
             }
             #[cfg(feature = "test-support")]
-            if let Ok(raw_delay_ms) =
-                std::env::var("GIT_AI_TEST_TRACE_LISTENER_WORKER_SPAWN_DELAY_MS")
-                && let Ok(delay_ms) = raw_delay_ms.parse::<u64>()
-                && delay_ms > 0
+            if let Some(delay_ms) =
+                crate::env_override::positive("GIT_AI_TEST_TRACE_LISTENER_WORKER_SPAWN_DELAY_MS")
             {
                 std::thread::sleep(std::time::Duration::from_millis(delay_ms));
             }

@@ -338,9 +338,8 @@ impl ActorDaemonCoordinator {
 
     pub(crate) fn trace_ingest_queue_capacity() -> usize {
         #[cfg(feature = "test-support")]
-        if let Ok(raw) = std::env::var("GIT_AI_TEST_TRACE_INGEST_QUEUE_CAPACITY")
-            && let Ok(capacity) = raw.parse::<usize>()
-            && capacity > 0
+        if let Some(capacity) =
+            crate::env_override::positive("GIT_AI_TEST_TRACE_INGEST_QUEUE_CAPACITY")
         {
             return capacity;
         }
@@ -365,10 +364,8 @@ impl ActorDaemonCoordinator {
         let coordinator = self.clone();
         tokio::spawn(async move {
             #[cfg(feature = "test-support")]
-            if let Ok(raw_delay_ms) =
-                std::env::var("GIT_AI_TEST_TRACE_INGEST_WORKER_START_DELAY_MS")
-                && let Ok(delay_ms) = raw_delay_ms.parse::<u64>()
-                && delay_ms > 0
+            if let Some(delay_ms) =
+                crate::env_override::positive("GIT_AI_TEST_TRACE_INGEST_WORKER_START_DELAY_MS")
             {
                 tokio::time::sleep(Duration::from_millis(delay_ms)).await;
             }

@@ -86,17 +86,13 @@ pub const DAEMON_MAX_UPTIME_SECS: u64 = 24 * 3600 + 30 * 60;
 
 /// Returns the update check interval, respecting an env var override for testing.
 pub fn daemon_update_check_interval() -> u64 {
-    std::env::var("GIT_AI_DAEMON_UPDATE_CHECK_INTERVAL")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
+    crate::env_override::parsed("GIT_AI_DAEMON_UPDATE_CHECK_INTERVAL")
         .unwrap_or(DAEMON_UPDATE_CHECK_INTERVAL_SECS)
 }
 
 /// Returns the maximum uptime in nanoseconds, respecting an env var override for testing.
 pub fn daemon_max_uptime_ns() -> u128 {
-    let secs = std::env::var("GIT_AI_DAEMON_MAX_UPTIME_SECS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
+    let secs = crate::env_override::parsed("GIT_AI_DAEMON_MAX_UPTIME_SECS")
         .unwrap_or(DAEMON_MAX_UPTIME_SECS);
     secs as u128 * 1_000_000_000
 }
@@ -104,9 +100,7 @@ pub fn daemon_max_uptime_ns() -> u128 {
 pub const DAEMON_SOCKET_HEALTH_CHECK_SECS: u64 = 30;
 
 pub fn daemon_socket_health_check_interval() -> u64 {
-    std::env::var("GIT_AI_DAEMON_SOCKET_HEALTH_CHECK_SECS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
+    crate::env_override::parsed("GIT_AI_DAEMON_SOCKET_HEALTH_CHECK_SECS")
         .unwrap_or(DAEMON_SOCKET_HEALTH_CHECK_SECS)
 }
 
@@ -143,9 +137,7 @@ pub fn spawn_self_restart() -> Result<(), String> {
 pub const DAEMON_MIN_UPTIME_FOR_SELF_RESTART_SECS: u64 = 60;
 
 pub fn daemon_min_uptime_for_self_restart() -> u64 {
-    std::env::var("GIT_AI_DAEMON_MIN_UPTIME_FOR_RESTART_SECS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
+    crate::env_override::parsed("GIT_AI_DAEMON_MIN_UPTIME_FOR_RESTART_SECS")
         .unwrap_or(DAEMON_MIN_UPTIME_FOR_SELF_RESTART_SECS)
 }
 

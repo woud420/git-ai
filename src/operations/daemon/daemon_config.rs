@@ -54,9 +54,8 @@ static DAEMON_PROCESS_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn trace_root_idle_timeout() -> Duration {
     #[cfg(feature = "test-support")]
-    if let Ok(raw) = std::env::var("GIT_AI_TEST_TRACE_ROOT_IDLE_TIMEOUT_MS")
-        && let Ok(milliseconds) = raw.parse::<u64>()
-        && milliseconds > 0
+    if let Some(milliseconds) =
+        crate::env_override::positive("GIT_AI_TEST_TRACE_ROOT_IDLE_TIMEOUT_MS")
     {
         return Duration::from_millis(milliseconds);
     }

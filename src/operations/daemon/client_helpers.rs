@@ -88,9 +88,7 @@ pub fn local_socket_name<'a>(socket_path: &'a Path) -> Result<Name<'a>, GitAiErr
 /// without a code change. A value of `0` disables the buffer bump entirely.
 #[cfg(not(windows))]
 fn trace_socket_recv_buffer_bytes() -> usize {
-    std::env::var("GIT_AI_TRACE_SOCKET_RECV_BUFFER_BYTES")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
+    crate::env_override::parsed("GIT_AI_TRACE_SOCKET_RECV_BUFFER_BYTES")
         .unwrap_or(TRACE_SOCKET_RECV_BUFFER_BYTES)
 }
 

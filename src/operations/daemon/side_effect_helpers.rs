@@ -12,14 +12,6 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-pub fn matches_any_pathspec(file: &str, pathspecs: &[String]) -> bool {
-    pathspecs.iter().any(|pathspec| {
-        file == pathspec
-            || (pathspec.ends_with('/') && file.starts_with(pathspec))
-            || file.starts_with(&format!("{}/", pathspec))
-    })
-}
-
 pub fn resolve_stash_sha(cmd: &crate::model::domain::NormalizedCommand) -> Option<&str> {
     cmd.stash_target_oid.as_deref().or_else(|| {
         cmd.ref_changes

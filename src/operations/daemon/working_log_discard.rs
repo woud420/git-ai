@@ -1,4 +1,3 @@
-use super::side_effect_helpers::matches_any_pathspec;
 use crate::clients::git_cli::exec_git_stdin;
 use crate::error::GitAiError;
 use crate::model::domain::IndexWriteEvidence;
@@ -135,6 +134,14 @@ pub(super) fn apply_path_discard(
         remove_matching_attributions(&repo, head, |file| file == path)?;
     }
     Ok(())
+}
+
+fn matches_any_pathspec(file: &str, pathspecs: &[String]) -> bool {
+    pathspecs.iter().any(|pathspec| {
+        file == pathspec
+            || (pathspec.ends_with('/') && file.starts_with(pathspec))
+            || file.starts_with(&format!("{}/", pathspec))
+    })
 }
 
 pub fn remove_working_log_attributions_for_pathspecs(

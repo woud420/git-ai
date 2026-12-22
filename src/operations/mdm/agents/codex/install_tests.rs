@@ -1,5 +1,6 @@
 use super::CodexInstaller;
 use super::tests::{test_binary_path, with_temp_home};
+use crate::operations::mdm::codex_config_edit::{is_git_ai_codex_command, parse_config_toml};
 use crate::operations::mdm::hook_installer::{HookInstaller, HookInstallerParams};
 use serde_json::json;
 use serial_test::serial;
@@ -25,7 +26,7 @@ fn test_install_hooks_writes_inline_toml_and_check_reports_up_to_date() {
         assert!(diff.is_some(), "install should report a config diff");
 
         let content = fs::read_to_string(&config_path).unwrap();
-        let parsed = CodexInstaller::parse_config_toml(&content).unwrap();
+        let parsed = parse_config_toml(&content).unwrap();
         assert_eq!(
             parsed
                 .get("features")
@@ -79,7 +80,7 @@ fn test_install_hooks_respects_codex_home() {
         );
 
         let content = fs::read_to_string(&config_path).unwrap();
-        let parsed = CodexInstaller::parse_config_toml(&content).unwrap();
+        let parsed = parse_config_toml(&content).unwrap();
         assert!(
             CodexInstaller::config_has_inline_hooks(&parsed),
             "inline hooks should be in CODEX_HOME/config.toml"
@@ -133,7 +134,7 @@ notify = ["/usr/local/bin/git-ai", "checkpoint", "codex", "--hook-input"]
             .expect("install should succeed");
 
         let config_content = fs::read_to_string(&config_path).unwrap();
-        let parsed = CodexInstaller::parse_config_toml(&config_content).unwrap();
+        let parsed = parse_config_toml(&config_content).unwrap();
         assert!(
             CodexInstaller::notify_args_from_config(&parsed).is_none(),
             "git-ai notify should be removed during migration"
@@ -179,7 +180,7 @@ notify = ["/Users/svarlamov/.git-ai/bin/git-ai", "checkpoint", "codex", "--via-c
             .expect("install should succeed");
 
         let config_content = fs::read_to_string(&config_path).unwrap();
-        let parsed = CodexInstaller::parse_config_toml(&config_content).unwrap();
+        let parsed = parse_config_toml(&config_content).unwrap();
         assert!(
             CodexInstaller::notify_args_from_config(&parsed).is_none(),
             "legacy git-ai notify should be removed during migration"
@@ -213,7 +214,7 @@ notify = ["notify-send", "Codex finished"]
             .expect("install should succeed");
 
         let config_content = fs::read_to_string(&config_path).unwrap();
-        let parsed = CodexInstaller::parse_config_toml(&config_content).unwrap();
+        let parsed = parse_config_toml(&config_content).unwrap();
         assert_eq!(
             CodexInstaller::notify_args_from_config(&parsed),
             Some(vec![
@@ -293,7 +294,7 @@ fn test_install_hooks_idempotent() {
         );
 
         let content = fs::read_to_string(&config_path).unwrap();
-        let parsed = CodexInstaller::parse_config_toml(&content).unwrap();
+        let parsed = parse_config_toml(&content).unwrap();
         assert!(CodexInstaller::config_has_inline_hooks(&parsed));
     });
 }
@@ -339,7 +340,7 @@ codex_hooks = true
             .expect("install should succeed");
 
         let config_content = fs::read_to_string(&config_path).unwrap();
-        let parsed = CodexInstaller::parse_config_toml(&config_content).unwrap();
+        let parsed = parse_config_toml(&config_content).unwrap();
         assert_eq!(
             parsed
                 .get("features")
@@ -424,7 +425,7 @@ fn test_install_hooks_migrates_hooks_json_preserves_non_git_ai_entries() {
                     hooks.iter().any(|hook| {
                         hook["command"]
                             .as_str()
-                            .map(CodexInstaller::is_git_ai_codex_command)
+                            .map(is_git_ai_codex_command)
                             .unwrap_or(false)
                     })
                 })
@@ -460,7 +461,7 @@ fn test_install_hooks_creates_missing_codex_dir() {
         assert!(config_path.exists(), "config.toml should be created");
 
         let content = fs::read_to_string(&config_path).unwrap();
-        let parsed = CodexInstaller::parse_config_toml(&content).unwrap();
+        let parsed = parse_config_toml(&content).unwrap();
         assert!(
             CodexInstaller::config_has_inline_hooks(&parsed),
             "config.toml should contain inline hooks"

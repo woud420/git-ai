@@ -1,6 +1,6 @@
 use super::CodexInstaller;
-use super::config_edit::update_config;
 use super::tests::{test_binary_path, with_temp_home};
+use crate::operations::mdm::codex_config_edit::{parse_config_toml, update_config};
 use crate::operations::mdm::hook_installer::{HookInstaller, HookInstallerParams};
 use serial_test::serial;
 use std::fs;
@@ -27,7 +27,7 @@ fn install_preserves_config_text_and_custom_hook_comments() {
         assert!(installed.contains("# Search stays enabled\nweb_search_request = true\n"));
         assert!(installed.contains("# My hook\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = 'command'\ncommand = 'notify-send done' # keep this note\n"));
         assert!(CodexInstaller::config_has_inline_hooks(
-            &CodexInstaller::parse_config_toml(&installed).unwrap()
+            &parse_config_toml(&installed).unwrap()
         ));
         assert!(installer.install_hooks(&params, false).unwrap().is_none());
         assert_eq!(fs::read_to_string(&config_path).unwrap(), installed);
@@ -43,22 +43,16 @@ fn install_preserves_config_text_and_custom_hook_comments() {
 }
 
 fn install_and_remove(source: &str) -> (String, String) {
-    let before = CodexInstaller::parse_config_toml(source).unwrap();
+    let before = parse_config_toml(source).unwrap();
     let desired =
         CodexInstaller::config_with_installed_hooks(&before, &test_binary_path()).unwrap();
     let installed = update_config(source, &desired).unwrap();
-    assert_eq!(
-        CodexInstaller::parse_config_toml(&installed).unwrap(),
-        desired
-    );
+    assert_eq!(parse_config_toml(&installed).unwrap(), desired);
     assert_eq!(update_config(&installed, &desired).unwrap(), installed);
     let (without_hooks, _) = CodexInstaller::remove_inline_hooks_from_config(&desired).unwrap();
     let removed = CodexInstaller::remove_feature_flags(&without_hooks).unwrap();
     let uninstalled = update_config(&installed, &removed).unwrap();
-    assert_eq!(
-        CodexInstaller::parse_config_toml(&uninstalled).unwrap(),
-        removed
-    );
+    assert_eq!(parse_config_toml(&uninstalled).unwrap(), removed);
     (installed, uninstalled)
 }
 
@@ -126,7 +120,7 @@ fn preserves_unrelated_text_across_toml_representations() {
 #[test]
 fn preserves_non_finite_floats_and_unicode() {
     let source = "# café\ncustom = nan # user setting\nmodel = '模型'\n# Custom hook\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ncommand = 'notify-send done'\ncustom_weight = nan # keep\n";
-    let before = CodexInstaller::parse_config_toml(source).unwrap();
+    let before = parse_config_toml(source).unwrap();
     let desired =
         CodexInstaller::config_with_installed_hooks(&before, &test_binary_path()).unwrap();
     let updated = update_config(source, &desired).unwrap();
@@ -253,7 +247,7 @@ fn preserves_text_during_both_hook_format_migrations() {
         installer.install_hooks(&params, false).unwrap();
         let inline_mode = fs::read_to_string(&config_path).unwrap();
         assert!(CodexInstaller::config_has_inline_hooks(
-            &CodexInstaller::parse_config_toml(&inline_mode).unwrap()
+            &parse_config_toml(&inline_mode).unwrap()
         ));
         assert!(!home.join(".codex/hooks.json").exists());
         for output in [&json_mode, &inline_mode] {

@@ -1,4 +1,5 @@
 pub mod agents;
+mod codex_config_edit;
 pub mod editor_cli;
 pub(crate) mod extension_manifests;
 pub mod file_ops;

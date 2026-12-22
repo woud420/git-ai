@@ -1,5 +1,6 @@
 use crate::config::{CodexHooksFormat, Config};
 use crate::error::GitAiError;
+use crate::operations::mdm::codex_config_edit::{parse_config_toml, update_config};
 use crate::operations::mdm::editor_cli::binary_exists;
 use crate::operations::mdm::file_ops::{generate_diff, join_diffs, read_optional, write_atomic};
 use crate::operations::mdm::hook_installer::{HookCheckResult, HookInstaller, HookInstallerParams};
@@ -62,7 +63,7 @@ impl CodexInstaller {
         old_content: &str,
         dry_run: bool,
     ) -> Result<String, GitAiError> {
-        let new_content = super::config_edit::update_config(old_content, config)?;
+        let new_content = update_config(old_content, config)?;
         Self::write_with_diff(&Self::config_path(), old_content, &new_content, dry_run)
     }
 
@@ -109,8 +110,7 @@ impl HookInstaller for CodexInstaller {
         }
 
         // Both parsers read a missing (empty) file as an empty document.
-        let config =
-            Self::parse_config_toml(&read_optional(&Self::config_path())?.unwrap_or_default())?;
+        let config = parse_config_toml(&read_optional(&Self::config_path())?.unwrap_or_default())?;
         let hooks_json =
             Self::parse_hooks_json(&read_optional(&Self::hooks_json_path())?.unwrap_or_default())?;
 
@@ -148,7 +148,7 @@ impl HookInstaller for CodexInstaller {
         let hooks_json_path = Self::hooks_json_path();
 
         let existing_config_content = read_optional(&Self::config_path())?.unwrap_or_default();
-        let existing_config = Self::parse_config_toml(&existing_config_content)?;
+        let existing_config = parse_config_toml(&existing_config_content)?;
 
         let existing_hooks_content = read_optional(&hooks_json_path)?.unwrap_or_default();
         let existing_hooks = Self::parse_hooks_json(&existing_hooks_content)?;
@@ -217,7 +217,7 @@ impl HookInstaller for CodexInstaller {
         }
 
         let existing_config_content = read_optional(&config_path)?.unwrap_or_default();
-        let existing_config = Self::parse_config_toml(&existing_config_content)?;
+        let existing_config = parse_config_toml(&existing_config_content)?;
 
         // Remove inline hooks from config.toml
         let config_without_notify =

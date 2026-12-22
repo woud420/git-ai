@@ -103,33 +103,25 @@ pub(super) fn overlay_ai_authorship(
                         // Known human attestation (h_-prefixed hash from KnownHuman checkpoint)
                         if options.use_prompt_hashes_as_names {
                             line_authors.insert(current_line_num, hash.clone());
-                        } else if options.return_human_authors_as_human {
+                        } else {
                             line_authors.insert(
                                 current_line_num,
-                                CheckpointKind::Human.to_str().to_string(),
+                                non_ai_line_author(options, &author.username),
                             );
-                        } else {
-                            line_authors.insert(current_line_num, author.username.clone());
                         }
                     } else {
                         // Has authorship log but line not AI and not KnownHuman = unattested
-                        if options.return_human_authors_as_human {
-                            line_authors.insert(
-                                current_line_num,
-                                CheckpointKind::Human.to_str().to_string(),
-                            );
-                        } else {
-                            line_authors.insert(current_line_num, author.username.clone());
-                        }
+                        line_authors.insert(
+                            current_line_num,
+                            non_ai_line_author(options, &author.username),
+                        );
                     }
                 } else {
                     // Has authorship log but no attribution found = unattested (unknown)
-                    if options.return_human_authors_as_human {
-                        line_authors
-                            .insert(current_line_num, CheckpointKind::Human.to_str().to_string());
-                    } else {
-                        line_authors.insert(current_line_num, hunk.original_author.clone());
-                    }
+                    line_authors.insert(
+                        current_line_num,
+                        non_ai_line_author(options, &hunk.original_author),
+                    );
                 }
             }
         } else if let Some(tool) =
@@ -201,10 +193,9 @@ pub(super) fn overlay_ai_authorship(
                 if options.mark_unknown {
                     // User wants explicit distinction - mark as Unknown
                     line_authors.insert(line_num, "Unknown".to_string());
-                } else if options.return_human_authors_as_human {
-                    line_authors.insert(line_num, CheckpointKind::Human.to_str().to_string());
                 } else {
-                    line_authors.insert(line_num, hunk.original_author.clone());
+                    line_authors
+                        .insert(line_num, non_ai_line_author(options, &hunk.original_author));
                 }
             }
         }
@@ -233,4 +224,14 @@ pub(super) fn overlay_ai_authorship(
         prompt_commits_vec,
         commits_with_notes,
     ))
+}
+
+/// Author recorded for a line that has no AI attribution: `name`, or the human
+/// checkpoint kind when the caller asked for human authors to be collapsed.
+fn non_ai_line_author(options: &GitAiBlameOptions, name: &str) -> String {
+    if options.return_human_authors_as_human {
+        CheckpointKind::Human.to_str().to_string()
+    } else {
+        name.to_string()
+    }
 }

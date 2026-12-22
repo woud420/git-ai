@@ -172,6 +172,18 @@ impl ReferenceServer {
         self.shutdown_inner();
     }
 
+    /// Block the current thread until the accept loop exits.
+    fn park_until_stopped(&self) {
+        if let Some(handle) = self.join.as_ref() {
+            // Park the calling thread; the OS will deliver SIGINT to the process
+            // and tear everything down. We park in a loop because spurious wakeups
+            // would otherwise cause this to return early.
+            while !handle.is_finished() {
+                std::thread::park();
+            }
+        }
+    }
+
     fn shutdown_inner(&mut self) {
         self.shutdown.store(true, Ordering::SeqCst);
         // Wake the accept loop by connecting to ourselves.
@@ -200,14 +212,7 @@ pub fn run_blocking(bind_addr: &str) -> Result<(), GitAiError> {
     );
     // Block until the spawned thread exits — which only happens via shutdown,
     // which the CLI never triggers, so this is effectively `park forever`.
-    if let Some(handle) = server.join.as_ref() {
-        // Park the main thread; the OS will deliver SIGINT to the process and
-        // tear everything down. We park in a loop because spurious wakeups
-        // would otherwise cause this to return early.
-        while !handle.is_finished() {
-            std::thread::park();
-        }
-    }
+    server.park_until_stopped();
     Ok(())
 }
 

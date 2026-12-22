@@ -11,7 +11,8 @@
 use crate::error::GitAiError;
 use crate::operations::mdm::editor_cli::binary_exists;
 use crate::operations::mdm::file_ops::{generate_diff, read_optional, write_atomic};
-use crate::operations::mdm::hook_installer::{HookCheckResult, HookInstaller, HookInstallerParams};
+use crate::operations::mdm::hook_installer::HookInstaller;
+use crate::operations::mdm::hook_types::{HookCheckResult, HookInstallerParams};
 use std::fs;
 use std::path::{Path, PathBuf};
 

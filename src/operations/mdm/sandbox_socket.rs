@@ -1,7 +1,7 @@
 mod formats;
 mod ownership;
 
-use super::hook_installer::{InstallResult, UninstallResult};
+use super::hook_types::{InstallResult, UninstallResult};
 use super::paths::{claude_config_dir, codex_home_dir};
 use crate::config::Config;
 use crate::error::GitAiError;

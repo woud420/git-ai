@@ -1,4 +1,16 @@
+use super::command_capture::{capture_result, command_output_to_result};
+use super::committer_identity::{GitCommitterIdentityInfo, RepositoryCommitterIdentity};
+use super::configuration::{collect_git_environment_entries, is_debug_git_env_key};
+use super::git_binary::{GitVersion, MIN_GIT_VERSION, parse_git_version, select_lookup_path};
+use super::redact::redact_git_config_line;
 use super::*;
+use crate::operations::git::repository::{
+    GitAuthorIdentity, GitConfigIdentityResolution, GitIdentityResolution,
+};
+use crate::process_spawn::format_posix_shell_command as format_command_for_error;
+use crate::process_timeout::TimedCommandOutput;
+use std::fs;
+use std::time::Duration;
 
 #[test]
 fn login_user_id_is_redacted_without_losing_availability() {

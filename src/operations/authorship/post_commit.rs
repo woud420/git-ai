@@ -11,11 +11,11 @@ use crate::operations::authorship::attribution_recovery::{
     AttributionRecoveryContext, FileTimestampsByPath, UnknownLinesByFile,
 };
 use crate::operations::authorship::diff_base::{empty_tree_for, single_commit_diff_base};
+use crate::operations::authorship::diff_tree::DiffTreeResult;
 use crate::operations::authorship::ignore::{
     build_ignore_matcher, effective_ignore_patterns, should_ignore_file_with_matcher,
 };
 use crate::operations::authorship::recovery_stores::RecoveryStores;
-use crate::operations::authorship::rewrite::DiffTreeResult;
 use crate::operations::authorship::stats::{post_commit_stats_from_diff, write_stats_to_terminal};
 use crate::operations::authorship::virtual_attribution::{
     AuthorshipLogDiffContext, CommitRenames, PendingEvidence, VirtualAttributions,

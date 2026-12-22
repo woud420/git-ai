@@ -4,9 +4,10 @@ use crate::config::Config;
 use crate::error::GitAiError;
 use crate::operations::git::repository::Repository;
 
+use super::diff_tree;
+
 #[cfg(test)]
 mod batch_input_tests;
-mod diff_tree;
 mod note_shift;
 mod range_diff;
 #[cfg(test)]
@@ -15,7 +16,7 @@ mod rebase_range;
 mod reword;
 mod squash_merge;
 
-pub(crate) use diff_tree::compute_diff_trees_batch;
+pub(crate) use diff_tree::{DiffTreeResult, compute_diff_trees_batch};
 pub(crate) use note_shift::{
     shift_authorship_log, shift_authorship_notes_merging_existing_with_notes,
 };
@@ -23,14 +24,6 @@ pub(crate) use range_diff::list_commits_in_range;
 pub(crate) use rebase_range::RebaseRange;
 
 pub use crate::model::domain::RewriteEvent;
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct DiffTreeResult {
-    pub hunks_by_file: HashMap<String, Vec<crate::model::hunk_shift::DiffHunk>>,
-    pub truncated_files: HashSet<String>,
-    pub added_lines_by_file: HashMap<String, Vec<u32>>,
-    pub renames: Vec<(String, String)>,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum RewriteMetricOperation {

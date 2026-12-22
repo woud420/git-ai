@@ -9,7 +9,7 @@ use crate::model::attribution_tracker::{LineAttribution, line_attributions_to_at
 use crate::model::hunk_shift::{DiffHunk, apply_hunk_shifts_to_line_attributions};
 use crate::model::working_log::{Checkpoint, InitialAttributions, WorkingLogEntry};
 use crate::operations::authorship::diff_base::is_empty_tree;
-use crate::operations::authorship::rewrite::DiffTreeResult;
+use crate::operations::authorship::diff_tree::DiffTreeResult;
 use crate::operations::git::repository::Repository;
 use std::collections::{HashMap, HashSet};
 use unicode_normalization::UnicodeNormalization;

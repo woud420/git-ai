@@ -62,7 +62,7 @@ impl<'a> CommitDiffText<'a> {
 }
 
 pub(super) fn recovery_committed_hunks(
-    precomputed_parent_diff: Option<&crate::operations::authorship::rewrite::DiffTreeResult>,
+    precomputed_parent_diff: Option<&crate::operations::authorship::diff_tree::DiffTreeResult>,
     commit_diff: &mut CommitDiffText<'_>,
 ) -> Result<HashMap<String, Vec<crate::model::authorship_log::LineRange>>, GitAiError> {
     if let Some(diff) = precomputed_parent_diff {

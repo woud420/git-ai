@@ -28,7 +28,8 @@ pub struct VirtualAttributions {
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct AuthorshipLogDiffContext<'a> {
-    pub precomputed_parent_diff: Option<&'a crate::operations::authorship::rewrite::DiffTreeResult>,
+    pub precomputed_parent_diff:
+        Option<&'a crate::operations::authorship::diff_tree::DiffTreeResult>,
     pub fallback_committed_diff_base: Option<&'a str>,
     /// The `-U0` diff from `fallback_committed_diff_base` to the commit with
     /// no pathspec, when the caller already has it for its own use.

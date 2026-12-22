@@ -6,19 +6,27 @@ use test_patch::apply_test_config_patch;
 use std::collections::HashMap;
 use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::str::FromStr;
+
+mod git_binary;
+pub use git_binary::is_real_git_candidate;
+#[cfg(all(test, unix))]
+pub(crate) use git_binary::path_is_git_ai_binary;
 
 mod git_path;
 use git_path::resolve_git_path;
 
+mod schema;
+#[cfg(any(test, feature = "test-support"))]
+pub use schema::ConfigPatch;
+pub use schema::{CodexHooksFormat, FileConfig, UpdateChannel};
+
 use glob::Pattern;
-use serde::{Deserialize, Serialize};
 
 use crate::feature_flags::FeatureFlags;
 use crate::operations::mdm::paths::git_ai_home_dir;
 
-use super::author::AuthorConfig;
 use super::notes_backend::{NotesBackendConfig, NotesBackendKind};
 use super::{
     Config, DEFAULT_API_BASE_URL, DEFAULT_MAX_CHECKPOINT_FILE_SIZE_BYTES,
@@ -31,198 +39,6 @@ use std::sync::RwLock;
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) static TEST_FEATURE_FLAGS_OVERRIDE: RwLock<Option<FeatureFlags>> = RwLock::new(None);
-
-/// Which Codex hook file git-ai should use when installing Codex hooks.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum CodexHooksFormat {
-    /// Default: install git-ai Codex hooks inline in ~/.codex/config.toml.
-    #[default]
-    ConfigToml,
-    /// Install git-ai Codex hooks in ~/.codex/hooks.json.
-    HooksJson,
-}
-
-impl CodexHooksFormat {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            CodexHooksFormat::ConfigToml => "config_toml",
-            CodexHooksFormat::HooksJson => "hooks_json",
-        }
-    }
-
-    pub(crate) fn from_str(input: &str) -> Option<Self> {
-        match input.trim().to_lowercase().as_str() {
-            "config_toml" | "config-toml" => Some(CodexHooksFormat::ConfigToml),
-            "hooks_json" | "hooks-json" => Some(CodexHooksFormat::HooksJson),
-            _ => None,
-        }
-    }
-}
-
-impl std::fmt::Display for CodexHooksFormat {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.as_str())
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum UpdateChannel {
-    #[default]
-    Latest,
-    Next,
-    EnterpriseLatest,
-    EnterpriseNext,
-}
-
-impl UpdateChannel {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            UpdateChannel::Latest => "latest",
-            UpdateChannel::Next => "next",
-            UpdateChannel::EnterpriseLatest => "enterprise-latest",
-            UpdateChannel::EnterpriseNext => "enterprise-next",
-        }
-    }
-
-    pub(crate) fn from_str(input: &str) -> Option<Self> {
-        match input.trim().to_lowercase().as_str() {
-            "latest" => Some(UpdateChannel::Latest),
-            "next" => Some(UpdateChannel::Next),
-            "enterprise-latest" => Some(UpdateChannel::EnterpriseLatest),
-            "enterprise-next" => Some(UpdateChannel::EnterpriseNext),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Deserialize, Serialize, Default)]
-pub struct FileConfig {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub git_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exclude_prompts_in_repositories: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub include_prompts_in_repositories: Option<Vec<String>>,
-    #[serde(
-        default,
-        alias = "allow_repositories",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub allowed_repositories: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exclude_repositories: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub telemetry: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub telemetry_oss: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub telemetry_enterprise_dsn: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub disable_version_checks: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub disable_auto_updates: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub update_channel: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub feature_flags: Option<serde_json::Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub api_base_url: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prompt_storage: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_prompt_storage: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub api_key: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub quiet: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub allow_superuser: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub author: Option<AuthorConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub custom_attributes: Option<HashMap<String, String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub git_ai_hooks: Option<HashMap<String, Vec<String>>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub codex_hooks_format: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub notes_backend: Option<NotesBackendConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub transcript_streaming_lookback_days: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_checkpoint_file_size_bytes: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_checkpoint_total_size_bytes: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_checkpoint_total_lines: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_transcript_line_bytes: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_transcript_batch_bytes: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_transcript_file_bytes: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_metrics_flush_chunk_bytes: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub daemon_memory_limit_mb: Option<u64>,
-}
-
-/// Serializable config patch for test overrides
-/// All fields are optional to allow patching only specific properties
-#[cfg(any(test, feature = "test-support"))]
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct ConfigPatch {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub git_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exclude_prompts_in_repositories: Option<Vec<String>>,
-    #[serde(
-        default,
-        alias = "allow_repositories",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub allowed_repositories: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub telemetry_oss_disabled: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub telemetry: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub disable_version_checks: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub disable_auto_updates: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prompt_storage: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub author: Option<AuthorConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub custom_attributes: Option<HashMap<String, String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub feature_flags: Option<serde_json::Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub codex_hooks_format: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub notes_backend: Option<NotesBackendConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub transcript_streaming_lookback_days: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_checkpoint_file_size_bytes: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_checkpoint_total_size_bytes: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_checkpoint_total_lines: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_transcript_line_bytes: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_transcript_batch_bytes: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_transcript_file_bytes: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_metrics_flush_chunk_bytes: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub daemon_memory_limit_mb: Option<u64>,
-}
 
 pub(crate) fn load_file_config() -> Option<FileConfig> {
     let data = fs::read(config_file_path()?).ok()?;
@@ -619,86 +435,6 @@ fn build_feature_flags(mut file_flags_value: Option<serde_json::Value>) -> Featu
     });
 
     FeatureFlags::from_env_and_file(file_flags)
-}
-
-fn is_executable(path: &Path) -> bool {
-    if !path.exists() || !path.is_file() {
-        return false;
-    }
-    // Basic check: existence is sufficient for our purposes; OS will enforce exec perms.
-    // On Unix we could check permissions, but many filesystems differ. Keep it simple.
-    true
-}
-
-/// Check whether two paths refer to the same underlying file.
-/// On Unix this compares (dev, ino); on other platforms it falls back to
-/// comparing canonicalized paths.
-#[cfg(not(windows))]
-fn same_file(a: &Path, b: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if let (Ok(ma), Ok(mb)) = (fs::metadata(a), fs::metadata(b)) {
-            return ma.dev() == mb.dev() && ma.ino() == mb.ino();
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        if let (Ok(ca), Ok(cb)) = (a.canonicalize(), b.canonicalize()) {
-            return ca == cb;
-        }
-    }
-    false
-}
-
-/// Detect if a path is actually the git-ai binary (or a symlink to it).
-/// This prevents `git_cmd()` from returning the git-ai shim, which would
-/// cause infinite recursion: handle_git() → proxy_to_git() → shim → handle_git() → ...
-pub(crate) fn path_is_git_ai_binary(path: &Path) -> bool {
-    // Check canonical path — if the path resolves to a binary whose name
-    // is git-ai (or a variant), it is the git-ai binary regardless of what
-    // the original path looks like (catches symlinks like `git → git-ai`).
-    if let Ok(canonical) = path.canonicalize()
-        && let Some(name) = canonical.file_name().and_then(|n| n.to_str())
-    {
-        let stem = name.strip_suffix(".exe").unwrap_or(name);
-        if stem == "git-ai" || stem.starts_with("git-ai-") || stem.starts_with("git_ai") {
-            return true;
-        }
-    }
-
-    // Check if a sibling "git-ai" exists in the same directory.
-    // On Windows the installer copies git-ai.exe to git.exe (not a symlink or
-    // hard-link), so same_file() would return false. A sibling git-ai.exe
-    // existing is sufficient to identify this as the git-ai install directory.
-    // On Unix, additionally verify both refer to the same underlying file
-    // (hard-link / bind-mount) to avoid false-positives in environments where
-    // a real git binary legitimately coexists with a git-ai symlink (e.g.
-    // Docker images that compile git from source into /usr/local/bin).
-    if let Some(parent) = path.parent() {
-        #[cfg(windows)]
-        let sibling = parent.join("git-ai.exe");
-        #[cfg(not(windows))]
-        let sibling = parent.join("git-ai");
-
-        #[cfg(windows)]
-        if sibling.exists() {
-            return true;
-        }
-        #[cfg(not(windows))]
-        if sibling.exists() && same_file(path, &sibling) {
-            return true;
-        }
-    }
-
-    false
-}
-
-/// Returns true if `p` is an executable git binary that is NOT git-ai.
-/// Used by test infrastructure to probe for the real git binary independently
-/// of `Config::get()` (which reads HOME and must not be called before HOME is isolated).
-pub fn is_real_git_candidate(p: &Path) -> bool {
-    is_executable(p) && !path_is_git_ai_binary(p)
 }
 
 fn normalize_daemon_memory_limit_mb(limit_mb: u64) -> Option<u64> {

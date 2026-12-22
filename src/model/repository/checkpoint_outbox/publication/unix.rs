@@ -30,7 +30,7 @@ pub(super) fn publish_encoded(
     collision::reject_existing_delivery(root, &secure_root, ready_name.as_c_str(), bytes)?;
     enforce_capacity(&secure_root, bytes.len(), limits)?;
 
-    let mut temporary = write_synced_temporary_record(secure_root.directory(), bytes)?;
+    let mut temporary = write_synced_temporary_record(&secure_root, bytes)?;
 
     let rename_result = rename_no_replace(
         secure_root.as_raw_fd(),
@@ -69,7 +69,7 @@ pub(super) fn write_private_marker(
     // exhausted the bounded wait for this root's advisory lock. Unique,
     // private temporary files plus atomic replacement keep concurrent marker
     // writes complete without participating in ready-record serialization.
-    let mut temporary = write_synced_temporary_record(secure_root.directory(), bytes)?;
+    let mut temporary = write_synced_temporary_record(&secure_root, bytes)?;
     let marker_name = c_filename(name)?;
     rename_replace(
         secure_root.as_raw_fd(),
@@ -123,7 +123,8 @@ impl SecureRoot {
             .map_err(|error| E::from_io("sync outbox root", error))
     }
 
-    pub(super) fn directory(&self) -> &File {
+    #[cfg(test)]
+    fn directory(&self) -> &File {
         &self.directory
     }
 
@@ -334,12 +335,12 @@ pub(super) fn test_validate_acknowledged_path(
 }
 
 fn create_temporary_record(
-    directory: &File,
+    secure_root: &SecureRoot,
 ) -> Result<(File, TemporaryRecord), CheckpointOutboxError> {
     for _ in 0..TEMP_CREATE_ATTEMPTS {
         let name = c_filename(&format!(".{}.tmp", crate::uuid::generate_v4()))?;
         let error = match crate::unix_publication::create_new_file_at(
-            directory.as_raw_fd(),
+            secure_root.as_raw_fd(),
             &name,
             RECORD_MODE,
         ) {
@@ -347,7 +348,7 @@ fn create_temporary_record(
                 return Ok((
                     file,
                     TemporaryRecord {
-                        directory_fd: directory.as_raw_fd(),
+                        directory_fd: secure_root.as_raw_fd(),
                         name,
                         published: false,
                     },
@@ -366,10 +367,10 @@ fn create_temporary_record(
 }
 
 fn write_synced_temporary_record(
-    directory: &File,
+    secure_root: &SecureRoot,
     bytes: &[u8],
 ) -> Result<TemporaryRecord, CheckpointOutboxError> {
-    let (mut file, temporary) = create_temporary_record(directory)?;
+    let (mut file, temporary) = create_temporary_record(secure_root)?;
     file.set_permissions(fs::Permissions::from_mode(RECORD_MODE))
         .map_err(|error| E::from_io("set record permissions", error))?;
     platform_acl::clear_inherited(&file)?;

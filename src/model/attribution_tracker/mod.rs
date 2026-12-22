@@ -15,6 +15,8 @@ mod transform;
 #[cfg(test)]
 mod tests_coverage;
 #[cfg(test)]
+mod tests_line_attribution;
+#[cfg(test)]
 mod tests_move;
 #[cfg(test)]
 mod tests_tracker;

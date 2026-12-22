@@ -22,6 +22,7 @@ use crate::operations::authorship::virtual_attribution::{
 };
 use crate::operations::git::notes_api::write_note;
 use crate::operations::git::patch_id::{PatchDiffMode, stable_patch_ids_for_commits};
+use crate::operations::git::repo_storage::LoadedWorkingLog;
 use crate::operations::git::repository::{Repository, parse_diff_added_lines};
 use commit_metadata::commit_metric_metadata;
 #[cfg(test)]
@@ -151,7 +152,7 @@ where
     let repo_storage = &repo.storage;
     let working_log = repo_storage.working_log_for_base_commit(&parent_sha)?;
 
-    let mut loaded = crate::operations::git::repo_storage::LoadedWorkingLog::read(&working_log)?;
+    let mut loaded = LoadedWorkingLog::read(&working_log)?;
 
     let mut observed_snapshot = loaded.observed_file_snapshot()?;
     let mut working_va = VirtualAttributions::from_loaded_working_log(
@@ -424,7 +425,7 @@ pub(crate) fn post_commit_amend_with_recovery_timestamps_detailed(
     // Compute pathspecs: changed files in the amended commit + working log touched files
     let changed_files = repo.list_commit_files(amended_commit, None)?;
     let mut pathspecs: HashSet<String> = changed_files.into_iter().collect();
-    let mut loaded = crate::operations::git::repo_storage::LoadedWorkingLog::read(&working_log)?;
+    let mut loaded = LoadedWorkingLog::read(&working_log)?;
     for checkpoint in &loaded.checkpoints {
         pathspecs.extend(checkpoint.entries.iter().map(|entry| entry.file.clone()));
     }

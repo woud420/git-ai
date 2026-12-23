@@ -4,7 +4,9 @@
 //! still pending upload; delivered rows are retained as the local history.
 //! Server handles idempotency.
 
+use crate::error::GitAiError;
 use rusqlite::Connection;
+use std::sync::{Mutex, OnceLock};
 
 mod backfill;
 mod dequeue;
@@ -49,7 +51,27 @@ mod tests_status_queries;
 #[cfg(test)]
 mod tests_upload_queue;
 
+/// Global database singleton
+static METRICS_DB: OnceLock<Mutex<MetricsDatabase>> = OnceLock::new();
+
 /// Database wrapper for metrics storage
 pub struct MetricsDatabase {
     conn: Connection,
+}
+
+impl MetricsDatabase {
+    /// Get or initialize the global database
+    pub fn global() -> Result<&'static Mutex<MetricsDatabase>, GitAiError> {
+        let db_mutex = METRICS_DB.get_or_init(|| match Self::new() {
+            Ok(db) => Mutex::new(db),
+            Err(e) => {
+                eprintln!("[Error] Failed to initialize metrics database: {}", e);
+                Mutex::new(
+                    Self::new_fallback().expect("Failed to create fallback metrics database"),
+                )
+            }
+        });
+
+        Ok(db_mutex)
+    }
 }

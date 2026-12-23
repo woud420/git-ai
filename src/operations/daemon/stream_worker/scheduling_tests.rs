@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::checkpoint_request::StreamFormat as CheckpointStreamFormat;
 use tempfile::TempDir;
 
 fn make_worker() -> (

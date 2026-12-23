@@ -1,5 +1,6 @@
 use super::CodexInstaller;
 use super::tests::{test_binary_path, with_temp_home};
+use crate::operations::mdm::codex_config_edit::parse_config_toml;
 use crate::operations::mdm::hook_installer::{HookInstaller, HookInstallerParams};
 use serde_json::json;
 use serial_test::serial;
@@ -52,7 +53,7 @@ fn test_install_hooks_prefers_hooks_json_when_configured() {
             .expect("install should succeed");
 
         let config_content = fs::read_to_string(&config_path).unwrap();
-        let parsed = CodexInstaller::parse_config_toml(&config_content).unwrap();
+        let parsed = parse_config_toml(&config_content).unwrap();
         assert_eq!(
             parsed
                 .get("features")
@@ -145,7 +146,7 @@ command = "/usr/local/bin/git-ai checkpoint codex --hook-input stdin"
             .expect("install should succeed");
 
         let config_content = fs::read_to_string(&config_path).unwrap();
-        let parsed = CodexInstaller::parse_config_toml(&config_content).unwrap();
+        let parsed = parse_config_toml(&config_content).unwrap();
         assert!(
             !CodexInstaller::config_has_inline_hooks(&parsed),
             "old git-ai inline hooks should be removed in hooks_json mode"
@@ -232,8 +233,7 @@ command = "/usr/local/bin/git-ai checkpoint codex --hook-input stdin"
             .expect("uninstall should succeed");
         assert!(diff.is_some(), "uninstall should report a diff");
 
-        let parsed =
-            CodexInstaller::parse_config_toml(&fs::read_to_string(&config_path).unwrap()).unwrap();
+        let parsed = parse_config_toml(&fs::read_to_string(&config_path).unwrap()).unwrap();
         assert!(
             parsed.get("features").is_none(),
             "features section should be removed"
@@ -290,8 +290,7 @@ codex_hooks = true
             .expect("uninstall should succeed");
         assert!(diff.is_some(), "uninstall should report a diff");
 
-        let parsed =
-            CodexInstaller::parse_config_toml(&fs::read_to_string(&config_path).unwrap()).unwrap();
+        let parsed = parse_config_toml(&fs::read_to_string(&config_path).unwrap()).unwrap();
         assert!(
             parsed.get("features").is_none(),
             "feature flags should be removed"
@@ -376,7 +375,7 @@ fn test_install_hooks_writes_trust_state() {
             .expect("install should succeed");
 
         let content = fs::read_to_string(&config_path).unwrap();
-        let parsed = CodexInstaller::parse_config_toml(&content).unwrap();
+        let parsed = parse_config_toml(&content).unwrap();
 
         let state = parsed
             .get("hooks")
@@ -425,7 +424,7 @@ fn test_uninstall_hooks_removes_trust_state() {
 
         // Verify state exists before uninstall
         let content = fs::read_to_string(&config_path).unwrap();
-        let parsed = CodexInstaller::parse_config_toml(&content).unwrap();
+        let parsed = parse_config_toml(&content).unwrap();
         assert!(
             parsed
                 .get("hooks")
@@ -440,7 +439,7 @@ fn test_uninstall_hooks_removes_trust_state() {
             .expect("uninstall should succeed");
 
         let content = fs::read_to_string(&config_path).unwrap();
-        let parsed = CodexInstaller::parse_config_toml(&content).unwrap();
+        let parsed = parse_config_toml(&content).unwrap();
         assert!(
             parsed.get("hooks").is_none(),
             "hooks table should be removed after uninstall"
@@ -477,7 +476,7 @@ trusted_hash = "sha256:abcdef1234567890abcdef1234567890abcdef1234567890abcdef123
             .expect("install should succeed");
 
         let content = fs::read_to_string(&config_path).unwrap();
-        let parsed = CodexInstaller::parse_config_toml(&content).unwrap();
+        let parsed = parse_config_toml(&content).unwrap();
         let state = parsed
             .get("hooks")
             .and_then(|v| v.get("state"))

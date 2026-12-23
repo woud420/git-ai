@@ -1,5 +1,5 @@
 use crate::error::GitAiError;
-use crate::operations::mdm::hooks_merge::is_git_ai_checkpoint_command;
+use crate::operations::mdm::codex_config_edit::is_git_ai_codex_command;
 use serde_json::Value as JsonValue;
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -11,23 +11,6 @@ use super::{CODEX_HOOK_EVENTS, CodexInstaller};
 // --- Parsing ---
 
 impl CodexInstaller {
-    pub(super) fn parse_config_toml(content: &str) -> Result<TomlValue, GitAiError> {
-        if content.trim().is_empty() {
-            return Ok(TomlValue::Table(Map::new()));
-        }
-
-        let parsed: TomlValue = toml::from_str(content)
-            .map_err(|e| GitAiError::Generic(format!("Failed to parse Codex config.toml: {e}")))?;
-
-        if !parsed.is_table() {
-            return Err(GitAiError::Generic(
-                "Codex config.toml root must be a TOML table".to_string(),
-            ));
-        }
-
-        Ok(parsed)
-    }
-
     pub(super) fn notify_args_from_config(config: &TomlValue) -> Option<Vec<String>> {
         let arr = config.get("notify")?.as_array()?;
         let mut out = Vec::with_capacity(arr.len());
@@ -35,10 +18,6 @@ impl CodexInstaller {
             out.push(item.as_str()?.to_string());
         }
         Some(out)
-    }
-
-    pub(super) fn is_git_ai_codex_command(cmd: &str) -> bool {
-        is_git_ai_checkpoint_command(cmd) && cmd.contains("checkpoint codex")
     }
 
     pub(super) fn is_git_ai_codex_notify_args(args: &[String]) -> bool {
@@ -176,7 +155,7 @@ impl CodexInstaller {
                                     hooks.iter().any(|hook| {
                                         hook.get("command")
                                             .and_then(|value| value.as_str())
-                                            .map(Self::is_git_ai_codex_command)
+                                            .map(is_git_ai_codex_command)
                                             .unwrap_or(false)
                                     })
                                 })
@@ -212,7 +191,7 @@ impl CodexInstaller {
                 .filter(|hook| {
                     hook.get("command")
                         .and_then(|value| value.as_str())
-                        .map(|cmd| !Self::is_git_ai_codex_command(cmd))
+                        .map(|cmd| !is_git_ai_codex_command(cmd))
                         .unwrap_or(true)
                 })
                 .collect::<Vec<_>>();

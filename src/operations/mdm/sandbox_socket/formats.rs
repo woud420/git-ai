@@ -1,6 +1,6 @@
 use super::{Agent, invalid_config};
 use crate::error::GitAiError;
-use crate::operations::mdm::agents::update_codex_config;
+use crate::operations::mdm::codex_config_edit::update_config as update_codex_config;
 use serde_json::{Value as Json, json};
 use std::path::Path;
 use toml::Value as Toml;

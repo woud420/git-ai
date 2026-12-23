@@ -1,8 +1,32 @@
-use super::CodexInstaller;
+//! Parsing and comment-preserving edits of Codex's `config.toml`.
+
 use crate::error::GitAiError;
+use crate::operations::mdm::hooks_merge::is_git_ai_checkpoint_command;
 use toml::Value;
+use toml::map::Map;
 use toml_edit::visit_mut::{self, VisitMut};
 use toml_edit::{DocumentMut, Item, TableLike};
+
+pub(super) fn parse_config_toml(content: &str) -> Result<Value, GitAiError> {
+    if content.trim().is_empty() {
+        return Ok(Value::Table(Map::new()));
+    }
+
+    let parsed: Value = toml::from_str(content)
+        .map_err(|e| GitAiError::Generic(format!("Failed to parse Codex config.toml: {e}")))?;
+
+    if !parsed.is_table() {
+        return Err(GitAiError::Generic(
+            "Codex config.toml root must be a TOML table".to_string(),
+        ));
+    }
+
+    Ok(parsed)
+}
+
+pub(super) fn is_git_ai_codex_command(cmd: &str) -> bool {
+    is_git_ai_checkpoint_command(cmd) && cmd.contains("checkpoint codex")
+}
 
 struct ExpandTables;
 
@@ -19,8 +43,8 @@ impl VisitMut for ExpandTables {
     }
 }
 
-pub(crate) fn update_config(source: &str, desired: &Value) -> Result<String, GitAiError> {
-    let before = CodexInstaller::parse_config_toml(source)?;
+pub(super) fn update_config(source: &str, desired: &Value) -> Result<String, GitAiError> {
+    let before = parse_config_toml(source)?;
     if equivalent(&before, desired) {
         return Ok(source.to_owned());
     }
@@ -53,7 +77,7 @@ pub(crate) fn update_config(source: &str, desired: &Value) -> Result<String, Git
 fn validate_config(result: &str, desired: &Value) -> Result<(), GitAiError> {
     // The existing transformation owns the intended semantics; the editing
     // library owns syntax. Validate their agreement before the atomic write.
-    if !equivalent(&CodexInstaller::parse_config_toml(result)?, desired) {
+    if !equivalent(&parse_config_toml(result)?, desired) {
         return Err(invalid_edit(
             "edited config does not match the intended configuration",
         ));
@@ -303,7 +327,7 @@ fn same_hook_group(before: &Value, after: &Value) -> bool {
         !hook
             .get("command")
             .and_then(Value::as_str)
-            .is_some_and(CodexInstaller::is_git_ai_codex_command)
+            .is_some_and(is_git_ai_codex_command)
     };
     let old_custom: Vec<_> = old.iter().filter(custom).collect();
     let new_custom: Vec<_> = new.iter().filter(custom).collect();

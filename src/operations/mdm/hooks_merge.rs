@@ -14,7 +14,7 @@
 //!   `hooks_merge_flat` module.
 use crate::error::GitAiError;
 use crate::operations::mdm::file_ops::{generate_diff, read_optional, write_atomic};
-use crate::operations::mdm::hook_installer::HookCheckResult;
+use crate::operations::mdm::hook_types::HookCheckResult;
 use crate::operations::mdm::hooks_merge_flat::has_command;
 use serde_json::{Value, json};
 use std::fs;

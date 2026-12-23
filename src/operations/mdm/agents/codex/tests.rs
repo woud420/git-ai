@@ -1,5 +1,6 @@
 use super::CODEX_HOOK_EVENTS;
 use super::CodexInstaller;
+use crate::operations::mdm::codex_config_edit::parse_config_toml;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use tempfile::tempdir;
@@ -81,7 +82,7 @@ fn test_is_git_ai_codex_notify_args_false_for_non_git_ai_command() {
 
 #[test]
 fn test_remove_notify_if_git_ai_removes_only_git_ai_notify() {
-    let config = CodexInstaller::parse_config_toml(
+    let config = parse_config_toml(
         r#"
 model = "gpt-5"
 notify = ["/usr/local/bin/git-ai", "checkpoint", "codex", "--hook-input"]
@@ -98,7 +99,7 @@ notify = ["/usr/local/bin/git-ai", "checkpoint", "codex", "--hook-input"]
 
 #[test]
 fn test_remove_notify_if_git_ai_removes_legacy_via_codex_notify_args() {
-    let config = CodexInstaller::parse_config_toml(
+    let config = parse_config_toml(
         r#"
 model = "gpt-5"
 notify = ["/Users/svarlamov/.git-ai/bin/git-ai", "checkpoint", "codex", "--via-codex-notify", "--hook-input", "stdin"]
@@ -115,7 +116,7 @@ notify = ["/Users/svarlamov/.git-ai/bin/git-ai", "checkpoint", "codex", "--via-c
 
 #[test]
 fn test_remove_notify_if_git_ai_preserves_custom_notify() {
-    let config = CodexInstaller::parse_config_toml(
+    let config = parse_config_toml(
         r#"
 model = "gpt-5"
 notify = ["notify-send", "Codex"]
@@ -132,7 +133,7 @@ notify = ["notify-send", "Codex"]
 
 #[test]
 fn test_config_with_installed_hooks_sets_new_feature_flag_and_inline_hooks() {
-    let existing = CodexInstaller::parse_config_toml(
+    let existing = parse_config_toml(
         r#"
 model = "gpt-5"
 notify = ["/usr/local/bin/git-ai", "checkpoint", "codex", "--hook-input"]
@@ -171,7 +172,7 @@ notify = ["/usr/local/bin/git-ai", "checkpoint", "codex", "--hook-input"]
 
 #[test]
 fn test_config_with_installed_hooks_migrates_legacy_codex_hooks_flag() {
-    let existing = CodexInstaller::parse_config_toml(
+    let existing = parse_config_toml(
         r#"
 model = "gpt-5"
 
@@ -202,7 +203,7 @@ codex_hooks = true
 
 #[test]
 fn test_config_with_installed_hooks_adds_inline_hooks_for_all_events() {
-    let existing = CodexInstaller::parse_config_toml("model = \"gpt-5\"\n").unwrap();
+    let existing = parse_config_toml("model = \"gpt-5\"\n").unwrap();
 
     let merged =
         CodexInstaller::config_with_installed_hooks(&existing, &test_binary_path()).unwrap();
@@ -235,7 +236,7 @@ fn test_config_with_installed_hooks_adds_inline_hooks_for_all_events() {
 
 #[test]
 fn test_config_with_installed_hooks_preserves_existing_matched_hooks() {
-    let existing = CodexInstaller::parse_config_toml(
+    let existing = parse_config_toml(
         r#"
 model = "gpt-5"
 
@@ -276,7 +277,7 @@ command = "echo keep-me"
 
 #[test]
 fn test_config_hooks_feature_enabled_detects_new_flag() {
-    let config = CodexInstaller::parse_config_toml(
+    let config = parse_config_toml(
         r#"
 [features]
 hooks = true
@@ -288,7 +289,7 @@ hooks = true
 
 #[test]
 fn test_config_hooks_feature_enabled_detects_legacy_flag() {
-    let config = CodexInstaller::parse_config_toml(
+    let config = parse_config_toml(
         r#"
 [features]
 codex_hooks = true
@@ -300,7 +301,7 @@ codex_hooks = true
 
 #[test]
 fn test_remove_inline_hooks_from_config() {
-    let config = CodexInstaller::parse_config_toml(
+    let config = parse_config_toml(
         r#"
 model = "gpt-5"
 
@@ -338,7 +339,7 @@ command = "/usr/local/bin/git-ai checkpoint codex --hook-input stdin"
 
 #[test]
 fn test_remove_inline_hooks_preserves_non_git_ai_hooks() {
-    let config = CodexInstaller::parse_config_toml(
+    let config = parse_config_toml(
         r#"
 model = "gpt-5"
 
@@ -376,7 +377,7 @@ command = "echo keep-me"
 
 #[test]
 fn test_remove_feature_flags_removes_both_old_and_new() {
-    let config = CodexInstaller::parse_config_toml(
+    let config = parse_config_toml(
         r#"
 model = "gpt-5"
 
@@ -430,13 +431,13 @@ fn test_remove_codex_hooks_from_json_removes_only_git_ai_entries() {
 
 #[test]
 fn test_parse_config_toml_malformed() {
-    let result = CodexInstaller::parse_config_toml("invalid [[ toml");
+    let result = parse_config_toml("invalid [[ toml");
     assert!(result.is_err(), "Malformed TOML should return Err");
 }
 
 #[test]
 fn test_parse_config_toml_non_table_root() {
-    let result = CodexInstaller::parse_config_toml("42");
+    let result = parse_config_toml("42");
     assert!(result.is_err(), "Non-table root value should return Err");
 }
 

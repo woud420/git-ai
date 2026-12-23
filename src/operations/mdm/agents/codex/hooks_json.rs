@@ -1,4 +1,5 @@
 use crate::error::GitAiError;
+use crate::operations::mdm::codex_config_edit::is_git_ai_codex_command;
 use serde_json::{Value as JsonValue, json};
 use std::path::Path;
 
@@ -59,7 +60,7 @@ impl CodexInstaller {
                     .filter(|hook| {
                         hook.get("command")
                             .and_then(|value| value.as_str())
-                            .map(|cmd| !Self::is_git_ai_codex_command(cmd))
+                            .map(|cmd| !is_git_ai_codex_command(cmd))
                             .unwrap_or(true)
                     })
                     .collect::<Vec<_>>();
@@ -177,7 +178,7 @@ impl CodexInstaller {
                                 hooks.iter().any(|hook| {
                                     hook.get("command")
                                         .and_then(|value| value.as_str())
-                                        .map(Self::is_git_ai_codex_command)
+                                        .map(is_git_ai_codex_command)
                                         .unwrap_or(false)
                                 })
                             })

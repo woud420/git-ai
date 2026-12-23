@@ -9,7 +9,7 @@ use crate::model::authorship_log_serialization::{
     generate_human_short_hash, generate_session_id, generate_short_hash,
 };
 use crate::model::working_log::{Checkpoint, CheckpointKind, InitialAttributions, WorkingLogEntry};
-use crate::operations::git::repo_storage::PersistedWorkingLog;
+use crate::operations::git::repo_storage::{LoadedWorkingLog, PersistedWorkingLog};
 use crate::operations::git::repository::Repository;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -43,27 +43,34 @@ pub(super) fn load_working_log_state(
     source: WorkingLogContentSource<'_>,
 ) -> Result<VirtualAttributions, GitAiError> {
     let working_log = repo.storage.working_log_for_base_commit(&base_commit)?;
-    let initial_attributions = working_log.read_initial_attributions();
-    let checkpoints = working_log.read_all_checkpoints().unwrap_or_default();
+    let loaded = LoadedWorkingLog {
+        log: &working_log,
+        initial: working_log.read_initial_attributions(),
+        checkpoints: working_log.read_all_checkpoints().unwrap_or_default(),
+    };
+    replay_loaded_working_log(repo, &loaded, human_author, source)
+}
+
+pub(super) fn replay_loaded_working_log(
+    repo: Repository,
+    loaded: &LoadedWorkingLog<'_>,
+    human_author: Option<String>,
+    source: WorkingLogContentSource<'_>,
+) -> Result<VirtualAttributions, GitAiError> {
+    let working_log = loaded.log;
     let mut state = WorkingLogState::default();
 
-    seed_initial_metadata(&mut state, &initial_attributions);
-    apply_initial_attributions(
-        &mut state,
-        &repo,
-        &working_log,
-        &initial_attributions,
-        &source,
-    )?;
+    seed_initial_metadata(&mut state, &loaded.initial);
+    apply_initial_attributions(&mut state, &repo, working_log, &loaded.initial, &source)?;
 
-    for checkpoint in &checkpoints {
+    for checkpoint in &loaded.checkpoints {
         apply_checkpoint_metadata(&mut state, checkpoint, &human_author);
 
         for entry in &checkpoint.entries {
             if entry.line_attributions.is_empty() && entry.attributions.is_empty() {
                 continue;
             }
-            apply_checkpoint_entry(&mut state, &repo, &working_log, entry, &source)?;
+            apply_checkpoint_entry(&mut state, &repo, working_log, entry, &source)?;
         }
     }
 
@@ -76,7 +83,7 @@ pub(super) fn load_working_log_state(
 
     Ok(VirtualAttributions {
         repo,
-        base_commit,
+        base_commit: working_log.base_commit.clone(),
         attributions: state.attributions,
         file_contents: state.file_contents,
         prompts: state.prompts,

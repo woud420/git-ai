@@ -2,14 +2,20 @@ use crate::error::GitAiError;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+/// The path in environment variable `key`, unless it is unset, empty or not Unicode.
+fn non_empty_env_path(key: &str) -> Option<PathBuf> {
+    std::env::var(key)
+        .ok()
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
 /// Get the user's home directory
 pub fn home_dir() -> PathBuf {
     #[cfg(windows)]
     {
-        if let Ok(userprofile) = std::env::var("USERPROFILE")
-            && !userprofile.is_empty()
-        {
-            return PathBuf::from(userprofile);
+        if let Some(userprofile) = non_empty_env_path("USERPROFILE") {
+            return userprofile;
         }
 
         if let (Ok(home_drive), Ok(home_path)) =
@@ -19,26 +25,11 @@ pub fn home_dir() -> PathBuf {
         {
             return PathBuf::from(format!("{}{}", home_drive, home_path));
         }
-
-        if let Ok(home) = std::env::var("HOME")
-            && !home.is_empty()
-        {
-            return PathBuf::from(home);
-        }
-
-        dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
     }
 
-    #[cfg(not(windows))]
-    {
-        if let Ok(home) = std::env::var("HOME")
-            && !home.is_empty()
-        {
-            return PathBuf::from(home);
-        }
-
-        dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
-    }
+    non_empty_env_path("HOME")
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// git-ai's home directory: `GIT_AI_HOME` when set to an absolute path,
@@ -65,34 +56,21 @@ pub fn owns_git_ai_home() -> bool {
 /// Claude config directory, respecting the CLAUDE_CONFIG_DIR env var.
 /// Falls back to ~/.claude when unset.
 pub fn claude_config_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("CLAUDE_CONFIG_DIR")
-        && !dir.is_empty()
-    {
-        return PathBuf::from(dir);
-    }
-    home_dir().join(".claude")
+    non_empty_env_path("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home_dir().join(".claude"))
 }
 
 /// Codex home directory, respecting the CODEX_HOME env var.
 /// Falls back to ~/.codex when unset.
 pub fn codex_home_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("CODEX_HOME")
-        && !dir.is_empty()
-    {
-        return PathBuf::from(dir);
-    }
-    home_dir().join(".codex")
+    non_empty_env_path("CODEX_HOME").unwrap_or_else(|| home_dir().join(".codex"))
 }
 
 /// Gemini CLI config directory, respecting the GEMINI_CLI_HOME env var.
 /// GEMINI_CLI_HOME points to the user home root, and Gemini stores config under .gemini.
 pub fn gemini_config_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("GEMINI_CLI_HOME")
-        && !dir.is_empty()
-    {
-        return PathBuf::from(dir).join(".gemini");
-    }
-    home_dir().join(".gemini")
+    non_empty_env_path("GEMINI_CLI_HOME")
+        .unwrap_or_else(home_dir)
+        .join(".gemini")
 }
 
 /// Strip the Windows extended-length path prefix (`\\?\`) if present.

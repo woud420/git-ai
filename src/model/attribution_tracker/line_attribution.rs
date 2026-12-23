@@ -9,6 +9,7 @@ use crate::model::attribution::{
 };
 use crate::model::authorship_log::is_ai_author_id;
 use crate::model::working_log::CheckpointKind;
+use std::cell::LazyCell;
 
 /// Helper struct to track line boundaries in content
 struct LineBoundaries {
@@ -118,7 +119,7 @@ pub fn attributions_to_line_attributions_for_checkpoint(
     let mut active_indices: Vec<usize> = Vec::new();
 
     // For each line, determine the dominant author using a sweep over overlapping ranges.
-    let mut line_authors: Vec<(String, Option<String>)> =
+    let mut line_authors: Vec<(&str, Option<&str>)> =
         Vec::with_capacity(boundaries.line_ranges.len());
 
     for &(line_start, line_end) in &boundaries.line_ranges {
@@ -134,19 +135,14 @@ pub fn attributions_to_line_attributions_for_checkpoint(
             attr.start < line_end && attr.end > line_start
         });
 
-        let line_content = &content[line_start..line_end];
-        let is_line_empty =
-            line_content.is_empty() || line_content.chars().all(|c| c.is_whitespace());
-        let (author, overrode) = find_dominant_author_for_line_candidates(
+        line_authors.push(find_dominant_author_for_line_candidates(
             line_start,
             line_end,
-            is_line_empty,
             &active_indices,
             attributions,
             content,
             is_ai_checkpoint,
-        );
-        line_authors.push((author, overrode));
+        ));
     }
 
     // Merge consecutive lines with the same author
@@ -160,106 +156,106 @@ pub fn attributions_to_line_attributions_for_checkpoint(
 }
 
 /// Find the dominant author for a specific line from overlapping attribution candidates.
-fn find_dominant_author_for_line_candidates(
+fn find_dominant_author_for_line_candidates<'a>(
     line_start: usize,
     line_end: usize,
-    is_line_empty: bool,
     candidate_indices: &[usize],
-    attributions: &[Attribution],
+    attributions: &'a [Attribution],
     full_content: &str,
     is_ai_checkpoint: bool,
-) -> (String, Option<String>) {
-    let mut candidate_attrs: Vec<&Attribution> = Vec::new();
+) -> (&'a str, Option<&'a str>) {
+    let is_line_blank = LazyCell::new(|| is_whitespace(&full_content[line_start..line_end]));
+    // The latest timestamp wins (first match on ties).
+    let mut latest: Option<&Attribution> = None;
+    let mut last_ai_edit: Option<&Attribution> = None;
+    let mut last_human_edit: Option<&Attribution> = None;
+
     for &attr_idx in candidate_indices {
         let attribution = &attributions[attr_idx];
         if !attribution.overlaps(line_start, line_end) {
             continue;
         }
 
-        // Get the substring of the content on this line that is covered by the attribution
-        let slice_start = std::cmp::max(line_start, attribution.start);
-        let slice_end = std::cmp::min(line_end, attribution.end);
-        let mut has_non_whitespace = false;
-        if slice_start < slice_end {
-            let safe_start = if full_content.is_char_boundary(slice_start) {
-                slice_start
-            } else {
-                floor_char_boundary(full_content, slice_start).max(line_start)
-            };
-            let safe_end = if full_content.is_char_boundary(slice_end) {
-                slice_end
-            } else {
-                ceil_char_boundary(full_content, slice_end).min(line_end)
-            };
-
-            if safe_start < safe_end {
-                let content_slice = &full_content[safe_start..safe_end];
-                has_non_whitespace = content_slice.chars().any(|c| !c.is_whitespace());
-            }
-        }
+        // Both legacy "human" and KnownHuman h_<hash> IDs are human edits.
+        let is_ai_author = is_ai_author_id(&attribution.author_id);
+        // A range over the whole line always counts: the line either has
+        // non-whitespace text or is blank.
+        let covers_line = attribution.start <= line_start && attribution.end >= line_end;
         // Zero-length attributions are deletion markers - they indicate the author
         // deleted content at this position, so they should influence line attribution
         let is_deletion_marker = attribution.start == attribution.end;
         // h_<hash> IDs are known-human attestations; treat them like "human" for
         // whitespace-inclusion purposes so their newline ranges don't bleed into
         // adjacent lines during an AI checkpoint.
-        let include_ai_whitespace = is_ai_checkpoint && is_ai_author_id(&attribution.author_id);
-        // An attribution covering only whitespace is discarded.
-        if has_non_whitespace || is_line_empty || is_deletion_marker || include_ai_whitespace {
-            candidate_attrs.push(attribution);
+        let include_ai_whitespace = is_ai_checkpoint && is_ai_author;
+        // An attribution covering only whitespace is discarded, except on a blank line.
+        if !(covers_line
+            || is_deletion_marker
+            || include_ai_whitespace
+            || has_non_whitespace_on_line(attribution, line_start, line_end, full_content)
+            || *is_line_blank)
+        {
+            continue;
         }
-    }
 
-    if candidate_attrs.is_empty() {
-        return (CheckpointKind::Human.to_str().to_string(), None);
-    }
-
-    // Choose the author with the latest timestamp (keep first match on ties).
-    let mut latest_author = candidate_attrs[0];
-    for attr in candidate_attrs.iter().skip(1) {
-        if attr.ts > latest_author.ts {
-            latest_author = attr;
+        if latest.is_none_or(|latest| attribution.ts > latest.ts) {
+            latest = Some(attribution);
         }
-    }
-
-    let mut last_ai_edit: Option<&Attribution> = None;
-    let mut last_human_edit: Option<&Attribution> = None;
-    for attr in &candidate_attrs {
-        // Both legacy "human" and KnownHuman h_<hash> IDs are human edits.
-        if is_ai_author_id(&attr.author_id) {
-            last_ai_edit = Some(attr);
+        if is_ai_author {
+            last_ai_edit = Some(attribution);
         } else {
-            last_human_edit = Some(attr);
+            last_human_edit = Some(attribution);
         }
     }
+
+    let Some(latest) = latest else {
+        return (CheckpointKind::Human.to_str(), None);
+    };
     let overrode = match (last_ai_edit, last_human_edit) {
-        (Some(ai), Some(h)) => {
-            if h.ts > ai.ts {
-                Some(ai.author_id.clone())
-            } else {
-                None
-            }
-        }
+        (Some(ai), Some(h)) if h.ts > ai.ts => Some(ai.author_id.as_str()),
         _ => None,
     };
-    (latest_author.author_id.clone(), overrode)
+    (&latest.author_id, overrode)
+}
+
+/// Whether the part of the line that the attribution covers has non-whitespace text.
+fn has_non_whitespace_on_line(
+    attribution: &Attribution,
+    line_start: usize,
+    line_end: usize,
+    full_content: &str,
+) -> bool {
+    let Some((start, end)) = attribution.intersection(line_start, line_end) else {
+        return false;
+    };
+    // Lines start and end on char boundaries, so rounding outward stays inside the line.
+    let start = floor_char_boundary(full_content, start);
+    let end = ceil_char_boundary(full_content, end);
+    !is_whitespace(&full_content[start..end])
+}
+
+fn is_whitespace(text: &str) -> bool {
+    text.chars().all(char::is_whitespace)
 }
 
 /// Merge consecutive lines with the same author into LineAttribution ranges
 fn merge_consecutive_line_attributions(
-    line_authorship: Vec<(String, Option<String>)>,
+    line_authorship: Vec<(&str, Option<&str>)>,
 ) -> Vec<LineAttribution> {
     let mut result: Vec<LineAttribution> = Vec::new();
     for (idx, (author_id, overrode)) in line_authorship.into_iter().enumerate() {
         let line_num = (idx + 1) as u32;
         if let Some(last) = result.last_mut()
             && last.author_id == author_id
-            && last.overrode == overrode
+            && last.overrode.as_deref() == overrode
         {
             last.end_line = line_num;
         } else {
             result.push(LineAttribution::new(
-                line_num, line_num, author_id, overrode,
+                line_num,
+                line_num,
+                author_id.to_string(),
+                overrode.map(str::to_string),
             ));
         }
     }

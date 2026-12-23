@@ -8,6 +8,7 @@ pub mod cli;
 pub mod clients;
 pub mod config;
 pub mod diagnostic_sentinels;
+pub(crate) mod env_override;
 pub mod error;
 pub mod feature_flags;
 pub mod hex;

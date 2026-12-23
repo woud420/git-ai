@@ -27,9 +27,8 @@ pub(super) fn bounded_new_base(
 
 fn commit_limit() -> usize {
     #[cfg(feature = "test-support")]
-    if let Ok(raw) = std::env::var("GIT_AI_TEST_RANGE_DIFF_COMMIT_LIMIT")
-        && let Ok(limit) = raw.parse::<usize>()
-        && limit > 0
+    if let Some(limit) =
+        crate::env_override::positive::<usize>("GIT_AI_TEST_RANGE_DIFF_COMMIT_LIMIT")
     {
         return limit.min(MAX_RANGE_DIFF_COMMITS);
     }

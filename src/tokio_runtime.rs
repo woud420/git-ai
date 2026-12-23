@@ -22,10 +22,7 @@ pub(crate) fn configure_daemon_allocator() -> Result<(), String> {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         const DEFAULT_ARENA_MAX: i32 = 2;
-        let arena_max = std::env::var("MALLOC_ARENA_MAX")
-            .ok()
-            .and_then(|value| value.parse::<i32>().ok())
-            .filter(|value| *value > 0)
+        let arena_max = crate::env_override::positive::<i32>("MALLOC_ARENA_MAX")
             .map_or(DEFAULT_ARENA_MAX, |value| value.min(DEFAULT_ARENA_MAX));
 
         // SAFETY: mallopt is process-global and this runs before either Tokio
@@ -66,10 +63,7 @@ fn build_bounded_runtime(
 
 pub(crate) fn build_daemon_runtime() -> Result<tokio::runtime::Runtime, String> {
     #[cfg(feature = "test-support")]
-    let workers = std::env::var("GIT_AI_TEST_DAEMON_RUNTIME_WORKER_THREADS")
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .filter(|workers| *workers > 0)
+    let workers = crate::env_override::positive("GIT_AI_TEST_DAEMON_RUNTIME_WORKER_THREADS")
         .unwrap_or(DAEMON_RUNTIME_WORKER_THREADS);
     #[cfg(not(feature = "test-support"))]
     let workers = DAEMON_RUNTIME_WORKER_THREADS;

@@ -12,10 +12,7 @@ pub(super) fn exec_notes_transport(
 
 fn notes_transport_timeout() -> Duration {
     #[cfg(any(test, feature = "test-support"))]
-    if let Ok(value) = std::env::var("GIT_AI_TEST_NOTES_SYNC_TIMEOUT_MS")
-        && let Ok(millis) = value.parse::<u64>()
-        && millis > 0
-    {
+    if let Some(millis) = crate::env_override::positive("GIT_AI_TEST_NOTES_SYNC_TIMEOUT_MS") {
         return Duration::from_millis(millis);
     }
     Duration::from_secs(30)

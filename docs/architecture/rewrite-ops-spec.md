@@ -422,7 +422,8 @@ completed commands — is a regression against this spec.
   `tests/integration/stash_attribution.rs`, `tests/integration/squash_merge.rs`,
   `tests/integration/pull_rebase_ff.rs`, `tests/integration/rebase*.rs`,
   `tests/commit_tree_update_ref.rs`, plus unit tests under
-  `src/operations/authorship/rewrite/` and in `src/model/hunk_shift.rs`.
+  `src/operations/authorship/rewrite/`, `src/operations/authorship/diff_tree/`
+  and in `src/model/hunk_shift.rs`.
 - Every conflict-resolution mode (keep-ours, keep-theirs, keep-both in both
   orders, AI rewrite, known-human rewrite, uncheckpointed rewrite, delete-both)
   must have a deterministic test asserting all three attribution classes.

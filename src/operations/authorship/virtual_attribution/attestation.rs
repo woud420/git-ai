@@ -117,7 +117,7 @@ pub(super) fn build_attestations_from_attributions(
 /// would return for the same pair. The new-side hunk ranges are the lines added
 /// by the commit. Filtered by `pathspecs` when provided.
 pub(crate) fn committed_hunks_from_diff_result(
-    diff: &crate::operations::authorship::rewrite::DiffTreeResult,
+    diff: &crate::operations::authorship::diff_tree::DiffTreeResult,
     pathspecs: Option<&std::collections::HashSet<String>>,
 ) -> HashMap<String, Vec<LineRange>> {
     let mut committed_hunks: HashMap<String, Vec<LineRange>> = HashMap::new();

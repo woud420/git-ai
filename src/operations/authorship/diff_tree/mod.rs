@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::clients::git_cli::{exec_git_stdin, exec_git_stdin_streaming};
 use crate::error::GitAiError;
@@ -8,12 +8,18 @@ use crate::operations::git::oid::is_full_oid;
 use crate::operations::git::path_format::{parse_diff_path_from_header_line, unquote_path};
 use crate::operations::git::repository::Repository;
 
-use super::DiffTreeResult;
-
 #[cfg(test)]
 mod tests;
 
 const DIFF_TREE_STREAM_CHUNK_SIZE: usize = 50;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct DiffTreeResult {
+    pub hunks_by_file: HashMap<String, Vec<crate::model::hunk_shift::DiffHunk>>,
+    pub truncated_files: HashSet<String>,
+    pub added_lines_by_file: HashMap<String, Vec<u32>>,
+    pub renames: Vec<(String, String)>,
+}
 
 pub(super) fn unique_pair_shas(pairs: &[(String, String)]) -> Vec<String> {
     let mut unique_shas = Vec::new();

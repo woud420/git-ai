@@ -52,25 +52,29 @@ pub(super) fn payload_cwd(payload: &Value) -> Option<PathBuf> {
         .map(|path| worktree_root_for_path(&path).unwrap_or(path))
 }
 
-pub(super) fn payload_reflog_start_offsets(payload: &Value) -> HashMap<String, u64> {
+fn reflog_start_offset_entries(payload: &Value) -> impl Iterator<Item = (&String, u64)> {
     payload
         .get(crate::operations::daemon::TRACE_ROOT_REFLOG_START_OFFSETS_FIELD)
         .and_then(Value::as_object)
-        .map(|object| {
-            object
-                .iter()
-                .filter_map(|(key, value)| value.as_u64().map(|offset| (key.clone(), offset)))
-                .collect()
-        })
-        .unwrap_or_default()
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, value)| value.as_u64().map(|offset| (key, offset)))
+}
+
+pub(super) fn payload_reflog_start_offsets(payload: &Value) -> HashMap<String, u64> {
+    reflog_start_offset_entries(payload)
+        .map(|(key, offset)| (key.clone(), offset))
+        .collect()
 }
 
 pub(super) fn merge_reflog_start_offsets_from_payload(
     pending: &mut PendingTraceCommand,
     payload: &Value,
 ) {
-    for (key, offset) in payload_reflog_start_offsets(payload) {
-        pending.reflog_start_offsets.entry(key).or_insert(offset);
+    for (key, offset) in reflog_start_offset_entries(payload) {
+        if !pending.reflog_start_offsets.contains_key(key) {
+            pending.reflog_start_offsets.insert(key.clone(), offset);
+        }
     }
 }
 

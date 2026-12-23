@@ -160,18 +160,16 @@ impl ActorDaemonCoordinator {
         let event = payload
             .get("event")
             .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+            .unwrap_or_default();
         let sid = payload
             .get("sid")
             .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+            .unwrap_or_default();
         if sid.is_empty() {
             return true;
         }
 
-        let root = trace_root_sid(&sid).to_string();
+        let root = trace_root_sid(sid).to_string();
         let argv = trace_payload_argv(payload);
         let has_own_argv = !argv.is_empty();
         let early_primary =
@@ -223,19 +221,26 @@ impl ActorDaemonCoordinator {
             ingress.root_worktrees.insert(root.clone(), worktree);
         }
 
-        let effective_argv = if has_own_argv {
-            argv.as_slice()
-        } else {
-            ingress
-                .root_argv
-                .get(&root)
-                .map(Vec::as_slice)
-                .unwrap_or_default()
-        };
-        let effective_primary =
-            early_primary.or_else(|| trace_argv_primary_command(effective_argv));
-        let command_mutates_refs =
-            trace_invocation_may_mutate_refs(effective_primary.as_deref(), effective_argv);
+        // A root keeps its first classification, so later frames need one only
+        // to decide the reflog capture on the root's own def_repo.
+        let root_def_repo = sid == root && event == "def_repo";
+        let (effective_primary, command_mutates_refs) =
+            if root_def_repo || !ingress.root_mutating.contains_key(&root) {
+                let effective_argv = if has_own_argv {
+                    argv.as_slice()
+                } else {
+                    ingress
+                        .root_argv
+                        .get(&root)
+                        .map(Vec::as_slice)
+                        .unwrap_or_default()
+                };
+                let primary = early_primary.or_else(|| trace_argv_primary_command(effective_argv));
+                let mutates = trace_invocation_may_mutate_refs(primary.as_deref(), effective_argv);
+                (primary, mutates)
+            } else {
+                (None, false)
+            };
         if root_start && has_own_argv {
             if event_is_read_only {
                 ingress.root_definitely_read_only.insert(root.clone());
@@ -254,11 +259,10 @@ impl ActorDaemonCoordinator {
                 .or_insert(target_repo_only);
         }
 
-        let terminal = is_terminal_root_trace_event(&event, &sid, &root);
+        let terminal = is_terminal_root_trace_event(event, sid, &root);
         // Only the root's primary def_repo identifies its repository with
         // authority: -C can conflict with GIT_DIR, and children can use other repos.
-        if sid == root
-            && event == "def_repo"
+        if root_def_repo
             && command_mutates_refs
             // Order optional notes export without reading unrelated local reflogs.
             && effective_primary.as_deref() != Some("send-pack")
@@ -323,7 +327,7 @@ impl ActorDaemonCoordinator {
             if object.get("argv").is_none()
                 && let Some(root_argv) = inherited.0
             {
-                object.insert(TRACE_ROOT_ARGV_FIELD.to_string(), json!(root_argv));
+                object.insert(TRACE_ROOT_ARGV_FIELD.to_string(), Value::from(root_argv));
             }
             if object.get(TRACE_ROOT_STARTED_AT_NS_FIELD).is_none()
                 && let Some(started_at_ns) = inherited.1
@@ -339,7 +343,7 @@ impl ActorDaemonCoordinator {
             {
                 object.insert(
                     TRACE_ROOT_REFLOG_START_OFFSETS_FIELD.to_string(),
-                    json!(offsets),
+                    offsets.into_iter().collect(),
                 );
             }
             if object.get(TRACE_ROOT_WORKTREE_FIELD).is_none()
@@ -349,7 +353,7 @@ impl ActorDaemonCoordinator {
             {
                 object.insert(
                     TRACE_ROOT_WORKTREE_FIELD.to_string(),
-                    json!(worktree.to_string_lossy().to_string()),
+                    Value::from(worktree.to_string_lossy()),
                 );
             }
         }
@@ -357,3 +361,6 @@ impl ActorDaemonCoordinator {
         !read_only_root
     }
 }
+
+#[cfg(test)]
+mod tests;

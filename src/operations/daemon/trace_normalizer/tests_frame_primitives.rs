@@ -3,7 +3,13 @@ use crate::operations::daemon::trace_helpers::{
     trace_token_is_git_executable_ascii_case_insensitive,
 };
 
+use super::TraceNormalizer;
 use super::frame_helpers::{canonical_invocation, payload_timestamp_ns};
+use super::tests_lifecycle::{MockBackend, atexit_payload, payload};
+use crate::operations::daemon::TRACE_ROOT_REFLOG_START_OFFSETS_FIELD;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::Arc;
 
 #[test]
 fn timestamp_aggregators_retain_distinct_precedence_and_fallback_semantics() {
@@ -42,4 +48,68 @@ fn canonical_invocation_keeps_case_insensitive_executable_prefix_policy() {
         canonical_invocation(&raw_argv, None),
         (Some("status".to_string()), vec!["--short".to_string()])
     );
+}
+
+/// `merge_reflog_start_offsets_from_payload` as it was when it copied a frame's
+/// whole offset map before merging it.
+fn reference_merge(merged: &mut HashMap<String, u64>, payload: &Value) {
+    let copied: HashMap<String, u64> = payload
+        .get(TRACE_ROOT_REFLOG_START_OFFSETS_FIELD)
+        .and_then(Value::as_object)
+        .map(|object| {
+            object
+                .iter()
+                .filter_map(|(key, value)| value.as_u64().map(|offset| (key.clone(), offset)))
+                .collect()
+        })
+        .unwrap_or_default();
+    for (key, offset) in copied {
+        merged.entry(key).or_insert(offset);
+    }
+}
+
+#[test]
+fn merging_reflog_start_offsets_matches_the_previous_implementation() {
+    let offsets = [
+        None,
+        Some(json!(null)),
+        Some(json!([1, 2])),
+        Some(json!({})),
+        Some(json!({"HEAD": 1, "common:refs/heads/main": 2})),
+        Some(json!({"HEAD": 9, "common:refs/heads/topic": 3})),
+        Some(json!({"HEAD": "9", "negative": -1, "fraction": 1.5, "text": "4"})),
+        Some(json!({"negative": 5, "text": 6, "largest": u64::MAX})),
+    ];
+    for first in 0..offsets.len() {
+        for step in [1, 3, 5, 7] {
+            let mut frames = [
+                payload("start", "root", 1),
+                payload("def_repo", "root", 2),
+                payload("def_repo", "root", 3),
+                payload("cmd_name", "root", 4),
+                payload("exit", "root", 5),
+                atexit_payload("root", 6),
+            ];
+            frames[0]["argv"] = json!(["git", "commit"]);
+            frames[1]["worktree"] = json!("/repo");
+            frames[2]["repo"] = json!(2);
+            frames[3]["name"] = json!("commit");
+
+            let mut normalizer = TraceNormalizer::new(Arc::new(MockBackend::default()));
+            let mut expected = HashMap::new();
+            let mut command = None;
+            for (index, frame) in frames.iter_mut().enumerate() {
+                if let Some(offsets) = &offsets[(first + index * step) % offsets.len()] {
+                    frame[TRACE_ROOT_REFLOG_START_OFFSETS_FIELD] = offsets.clone();
+                }
+                reference_merge(&mut expected, frame);
+                command = normalizer.ingest_payload(frame).unwrap();
+            }
+            assert_eq!(
+                command.unwrap().reflog_start_offsets,
+                expected,
+                "first {first}, step {step}"
+            );
+        }
+    }
 }

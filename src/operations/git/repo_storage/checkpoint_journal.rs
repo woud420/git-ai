@@ -22,6 +22,7 @@ mod wire_v2;
 
 pub(crate) use cache::JournalLease;
 pub(super) use cache::reset;
+pub(super) use reader::read_for_merge_locked;
 
 #[cfg(test)]
 mod cache_tests;
@@ -194,7 +195,7 @@ fn decode_record(bytes: &[u8]) -> Result<(Checkpoint, bool), CheckpointJournalEr
     Ok((serde_json::from_value(value)?, false))
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(super) fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     crate::hex::encode(&hasher.finalize())
@@ -235,10 +236,25 @@ pub(super) fn rewrite(
     let _lock = acquire_lock(location)?;
     let path = location.checkpoints_file();
     let temp_path = path.with_extension("jsonl.tmp");
+    stage_locked(location, checkpoints, &temp_path)?;
+    replace_file_durably(&temp_path, &path)?;
+    crate::observability::wltrace::record("working_log.rewrite.end", &path, || {
+        format!("checkpoints={}", checkpoints.len())
+    });
+    Ok(())
+}
+
+/// Migration holds both journal locks and publishes the staged files together.
+pub(super) fn stage_locked(
+    location: &JournalLocation<'_>,
+    checkpoints: &[Checkpoint],
+    temp_path: &Path,
+) -> Result<(), GitAiError> {
+    let path = location.checkpoints_file();
     crate::observability::wltrace::record("working_log.rewrite.begin", &path, || {
         format!("checkpoints={}", checkpoints.len())
     });
-    let mut output = BufWriter::new(fs::File::create(&temp_path)?);
+    let mut output = BufWriter::new(fs::File::create(temp_path)?);
 
     sync_checkpoint_blobs(location, checkpoints.iter(), true)?;
     for checkpoint in checkpoints {
@@ -251,10 +267,6 @@ pub(super) fn rewrite(
         .into_inner()
         .map_err(|error| error.into_error())?
         .sync_all()?;
-    replace_file_durably(&temp_path, &path)?;
-    crate::observability::wltrace::record("working_log.rewrite.end", &path, || {
-        format!("checkpoints={}", checkpoints.len())
-    });
     Ok(())
 }
 
@@ -424,7 +436,7 @@ pub(super) fn prune_old_char_attributions(checkpoints: &mut [Checkpoint]) {
     }
 }
 
-fn acquire_lock(location: &JournalLocation<'_>) -> Result<LockFile, GitAiError> {
+pub(super) fn acquire_lock(location: &JournalLocation<'_>) -> Result<LockFile, GitAiError> {
     let path = location.lock_file();
     let started = Instant::now();
     loop {
@@ -462,13 +474,13 @@ fn reset_file_durably(path: &Path) -> Result<(), GitAiError> {
 }
 
 #[cfg(not(windows))]
-fn replace_file_durably(temp_path: &Path, path: &Path) -> Result<(), GitAiError> {
+pub(super) fn replace_file_durably(temp_path: &Path, path: &Path) -> Result<(), GitAiError> {
     fs::rename(temp_path, path)?;
     sync_parent_directory(path)
 }
 
 #[cfg(windows)]
-fn replace_file_durably(temp_path: &Path, path: &Path) -> Result<(), GitAiError> {
+pub(super) fn replace_file_durably(temp_path: &Path, path: &Path) -> Result<(), GitAiError> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
         MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
@@ -504,7 +516,7 @@ fn replace_file_durably(temp_path: &Path, path: &Path) -> Result<(), GitAiError>
     Ok(())
 }
 
-fn sync_directory(path: &Path) -> Result<(), GitAiError> {
+pub(super) fn sync_directory(path: &Path) -> Result<(), GitAiError> {
     #[cfg(unix)]
     fs::File::open(path)?.sync_all()?;
     #[cfg(not(unix))]

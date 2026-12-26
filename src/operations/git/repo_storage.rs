@@ -1,5 +1,6 @@
 mod initial;
 mod loaded_log;
+mod merge;
 
 use crate::error::GitAiError;
 use crate::model::attribution_tracker::LineAttribution;
@@ -91,6 +92,7 @@ impl RepoStorage {
     ) -> Result<PersistedWorkingLog, GitAiError> {
         let working_log_dir = self.working_logs.join(sha);
         create_directory_durably(&working_log_dir)?;
+        merge::recover(&working_log_dir)?;
         let canonical_workdir =
             crate::operations::git::canonicalize::canonicalize_or_self(&self.repo_workdir);
         Ok(PersistedWorkingLog::new(
@@ -183,89 +185,34 @@ impl RepoStorage {
         }
     }
 
-    /// Move a working log directory from one commit SHA to another.
-    /// If the destination already has checkpoints, preserve the old-base entries first and
-    /// append the destination entries after them.
+    /// Move pending edits, reconciling shared paths before retiring either log.
     pub fn rename_working_log(&self, old_sha: &str, new_sha: &str) -> Result<(), GitAiError> {
-        let old_dir = self.working_logs.join(old_sha);
-        let new_dir = self.working_logs.join(new_sha);
-        if !old_dir.exists() {
+        if old_sha == new_sha {
             return Ok(());
         }
-        if !new_dir.exists() {
+        let old_dir = self.working_logs.join(old_sha);
+        let new_dir = self.working_logs.join(new_sha);
+        merge::recover(&new_dir)?;
+        if !old_dir.try_exists()? {
+            return Ok(());
+        }
+        merge::recover(&old_dir)?;
+        if !new_dir.try_exists()? {
             fs::rename(&old_dir, &new_dir)?;
             crate::observability::wltrace::record("working_log.rename", &old_dir, || {
                 format!("to={:?}", new_dir)
             });
-            tracing::debug!("Renamed working log from {} to {}", old_sha, new_sha);
         } else {
-            self.merge_working_log_dirs(old_sha, new_sha, &old_dir, &new_dir)?;
-            fs::remove_dir_all(&old_dir)?;
+            merge::merge_logs(
+                &self.working_log_for_base_commit(old_sha)?,
+                &self.working_log_for_base_commit(new_sha)?,
+            )?;
             crate::observability::wltrace::record("working_log.merge", &old_dir, || {
                 format!("to={:?}", new_dir)
             });
-            tracing::debug!("Merged working log from {} into {}", old_sha, new_sha);
         }
         Ok(())
     }
-
-    fn merge_working_log_dirs(
-        &self,
-        old_sha: &str,
-        new_sha: &str,
-        old_dir: &Path,
-        new_dir: &Path,
-    ) -> Result<(), GitAiError> {
-        copy_dir_contents(&old_dir.join("blobs"), &new_dir.join("blobs"))?;
-
-        let canonical =
-            crate::operations::git::canonicalize::canonicalize_or_self(&self.repo_workdir);
-        let old_log = PersistedWorkingLog::new(
-            old_dir.to_path_buf(),
-            old_sha,
-            self.repo_workdir.clone(),
-            canonical.clone(),
-            None,
-        );
-        let new_log = PersistedWorkingLog::new(
-            new_dir.to_path_buf(),
-            new_sha,
-            self.repo_workdir.clone(),
-            canonical,
-            None,
-        );
-
-        // Preserve OLD-base entries first (per rename_working_log's contract):
-        // start from the old INITIAL and only insert a new-base entry when its
-        // key is absent, so old wins on any shared key. HashMap::extend would do
-        // the opposite (new clobbers old). The checkpoints Vec below is already
-        // old-then-new, so it needs no such guard.
-        let mut merged_initial = old_log.read_initial_attributions();
-        merged_initial.merge_missing_from(new_log.read_initial_attributions());
-        new_log.write_initial(merged_initial)?;
-
-        let mut checkpoints = old_log.read_all_checkpoints()?;
-        checkpoints.extend(new_log.read_all_checkpoints()?);
-        new_log.write_all_checkpoints(&checkpoints)?;
-        Ok(())
-    }
-}
-
-fn copy_dir_contents(src: &Path, dst: &Path) -> Result<(), GitAiError> {
-    if !src.exists() {
-        return Ok(());
-    }
-    fs::create_dir_all(dst)?;
-    for entry in fs::read_dir(src)?.flatten() {
-        let src_path = entry.path();
-        let dst_path = dst.join(entry.file_name());
-        if src_path.is_dir() {
-            copy_dir_contents(&src_path, &dst_path)?;
-        } else {
-            fs::copy(&src_path, &dst_path)?;
-        }
-    }
-    Ok(())
 }
 
 fn create_directory_durably(path: &Path) -> Result<(), GitAiError> {

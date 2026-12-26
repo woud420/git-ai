@@ -1,5 +1,7 @@
 //! Reconcile independent working logs under the family actor's ordering.
 //! Only shared paths require comparison. No worktree or Git reads.
+mod conflicts;
+
 use super::{
     InitialAttributions, PersistedWorkingLog, checkpoint_journal as journal,
     create_directory_durably,
@@ -7,7 +9,7 @@ use super::{
 use crate::error::GitAiError;
 use crate::model::working_log::{
     Checkpoint, CheckpointKind, WorkingLogEntry,
-    reconcile::{Observation, reconcile},
+    reconcile::{Observation, ReconcileError, reconcile},
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -22,6 +24,7 @@ fn invalid(reason: impl Into<String>) -> GitAiError {
     .into()
 }
 
+#[derive(serde::Serialize)]
 struct Input {
     initial: InitialAttributions,
     checkpoints: Vec<Checkpoint>,
@@ -109,21 +112,36 @@ fn observations<'a>(
         .collect()
 }
 
+#[derive(Default)]
+struct Resolution {
+    merged: BTreeMap<String, WorkingLogEntry>,
+    disputed: conflicts::Disputes,
+}
+
 fn reconcile_paths(
     a: &Input,
     b: &Input,
     source: &PersistedWorkingLog,
     target: &PersistedWorkingLog,
-) -> Result<BTreeMap<String, WorkingLogEntry>, GitAiError> {
+) -> Result<Resolution, GitAiError> {
     let seeds_a = a.seeds();
     let seeds_b = b.seeds();
     let left = a.histories(&seeds_a);
     let right = b.histories(&seeds_b);
-    let mut merged = BTreeMap::new();
+    let mut paths = Resolution::default();
     for (path, first) in left {
         let Some(second) = right.get(path) else {
             continue;
         };
+        // Plain pre-edit checkpoints carry no claim. Keep both observations
+        // in journal order without trying to establish an author or chronology.
+        if first
+            .iter()
+            .chain(second)
+            .all(|(entry, _)| entry.line_attributions.is_empty() && entry.attributions.is_empty())
+        {
+            continue;
+        }
         // Bound the blob cache to the one history being reconciled.
         let mut contents = HashMap::new();
         for (history, log) in [(&first, source), (second, target)] {
@@ -135,24 +153,28 @@ fn reconcile_paths(
                 }
             }
         }
-        let entry = reconcile(
+        match reconcile(
             &observations(&first, &contents),
             &observations(second, &contents),
-        )
-        .map_err(|e| invalid(format!("{path}: {e}")))?;
-        if entry.line_attributions.is_empty()
-            && first
-                .iter()
-                .chain(second)
-                .any(|(e, _)| !e.line_attributions.is_empty())
-        {
-            return Err(invalid(format!(
-                "{path}: empty tip supersedes earlier claims"
-            )));
+        ) {
+            Err(ReconcileError::Invalid(reason)) => {
+                return Err(invalid(format!("{path}: {reason}")));
+            }
+            Err(ReconcileError::Ambiguous(reason)) => {
+                paths.disputed.insert(path.to_owned(), reason);
+            }
+            Ok(entry) if entry.line_attributions.is_empty() => {
+                // Readers skip empty entries, which would revive an earlier claim.
+                paths
+                    .disputed
+                    .insert(path.to_owned(), "no surviving claims");
+            }
+            Ok(entry) => {
+                paths.merged.insert(path.to_owned(), entry);
+            }
         }
-        merged.insert(path.to_owned(), entry);
     }
-    Ok(merged)
+    Ok(paths)
 }
 
 // The first entry for a path is the original delivery. Subsequent
@@ -237,7 +259,7 @@ const PENDING: &str = ".pending-log-merge";
 fn prepare_blobs(
     log: &PersistedWorkingLog,
     input: &Input,
-    target: &PersistedWorkingLog,
+    target: &Path,
 ) -> Result<(), GitAiError> {
     let mut seen = HashSet::new();
     let hashes = input.initial.file_blobs.values().chain(
@@ -251,12 +273,14 @@ fn prepare_blobs(
             continue;
         }
         let content = blob(log, sha)?;
-        if log.dir != target.dir {
-            let dest = target.dir.join("blobs").join(sha);
+        if log.dir != target {
+            let dest = target.join("blobs").join(sha);
             if dest.try_exists()? {
-                blob(target, sha)?;
+                if fs::read(&dest)? != content.as_bytes() {
+                    return Err(invalid(format!("corrupt snapshot {sha}")));
+                }
             } else {
-                let mut file = tempfile::NamedTempFile::new_in(target.dir.join("blobs"))?;
+                let mut file = tempfile::NamedTempFile::new_in(target.join("blobs"))?;
                 file.write_all(content.as_bytes())?;
                 file.as_file().sync_all()?;
                 file.persist_noclobber(dest).map_err(|e| e.error)?;
@@ -301,13 +325,21 @@ fn stage(source: &PersistedWorkingLog, target: &PersistedWorkingLog) -> Result<(
     let b = Input::read(target)?;
     let paths = reconcile_paths(&a, &b, source, target)?;
     create_directory_durably(&target.dir.join("blobs"))?;
-    prepare_blobs(target, &b, target)?;
-    prepare_blobs(source, &a, target)?;
+    prepare_blobs(target, &b, &target.dir)?;
+    prepare_blobs(source, &a, &target.dir)?;
     journal::sync_directory(&target.dir.join("blobs"))?;
-    let data = combine(a, b, paths)?;
     let staged = tempfile::tempdir_in(&target.dir)?;
+    let replace_initial = !b.initial.files.is_empty();
+    if !paths.disputed.is_empty() {
+        conflicts::stage(staged.path(), &paths.disputed, (source, &a), (target, &b))?;
+    }
+    // Verify delivery identities before excluding any disputed entries.
+    let mut data = combine(a, b, paths.merged)?;
+    if !paths.disputed.is_empty() {
+        data.exclude(&paths.disputed);
+    }
     let initial = staged.path().join("INITIAL");
-    if !data.initial.files.is_empty() {
+    if replace_initial || !data.initial.files.is_empty() {
         let mut file = fs::File::create(&initial)?;
         file.write_all(&serde_json::to_vec_pretty(&data.initial)?)?;
         file.sync_all()?;
@@ -356,6 +388,7 @@ fn finish(dir: &Path) -> Result<(), GitAiError> {
         return Err(invalid("invalid merge staging directory"));
     }
     if pending.join("source").try_exists()? {
+        conflicts::publish(&pending, dir.parent().unwrap())?;
         for name in ["INITIAL", "checkpoints.jsonl"] {
             let from = pending.join(name);
             if from.try_exists()? {
@@ -376,6 +409,33 @@ fn finish(dir: &Path) -> Result<(), GitAiError> {
 mod tests {
     use super::*;
     use crate::model::attribution::LineAttribution;
+
+    #[test]
+    fn recovery_publishes_only_committed_disputes_and_never_duplicates_them() {
+        use super::super::tests::{archives, logs, snapshot};
+        for committed in [false, true] {
+            let (_tmp, storage, a, b) = logs();
+            for (log, who) in [(&a, "alice"), (&b, "bob")] {
+                log.write_all_checkpoints(&[snapshot(log, who, Some((1, who)))])
+                    .unwrap();
+            }
+            stage(&a, &b).unwrap();
+            if committed {
+                commit_stage(&a, &b).unwrap();
+                conflicts::publish(&b.dir.join(PENDING), &storage.working_logs).unwrap();
+            }
+            let reopened = storage.working_log_for_base_commit("b").unwrap();
+            assert_eq!(archives(&storage).len(), usize::from(committed));
+            assert_eq!(
+                reopened.observed_file_snapshot().unwrap().is_empty(),
+                committed
+            );
+            assert_eq!(a.dir.exists(), !committed);
+            storage.rename_working_log("a", "b").unwrap();
+            assert_eq!(archives(&storage).len(), 1);
+            assert!(b.observed_file_snapshot().unwrap().is_empty());
+        }
+    }
 
     #[test]
     fn reopening_between_publication_steps_completes_exactly_once() {

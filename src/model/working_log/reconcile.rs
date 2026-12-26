@@ -12,6 +12,14 @@ pub(crate) struct Observation<'a> {
     pub boundary: bool,
 }
 
+#[derive(Debug)]
+pub(crate) enum ReconcileError {
+    Invalid(&'static str),
+    Ambiguous(&'static str),
+}
+
+use ReconcileError::{Ambiguous, Invalid};
+
 // Keep byte ranges relative to the line while its absolute position changes.
 struct Claim {
     author: String,
@@ -20,7 +28,7 @@ struct Claim {
 }
 type Claims = BTreeMap<usize, Claim>;
 
-fn claims(tip: &Observation<'_>) -> Result<Claims, &'static str> {
+fn claims(tip: &Observation<'_>) -> Result<Claims, ReconcileError> {
     let entry = tip.entry;
     let text = tip.content;
     let offsets = offsets(text);
@@ -29,7 +37,7 @@ fn claims(tip: &Observation<'_>) -> Result<Claims, &'static str> {
             || !text.is_char_boundary(span.start)
             || !text.is_char_boundary(span.end)
         {
-            return Err("invalid byte range");
+            return Err(Invalid("invalid byte range"));
         }
     }
     let derived;
@@ -45,7 +53,7 @@ fn claims(tip: &Observation<'_>) -> Result<Claims, &'static str> {
             || line.start_line > line.end_line
             || line.end_line as usize >= offsets.len()
         {
-            return Err("invalid line range");
+            return Err(Invalid("invalid line range"));
         }
         if line.author_id == "human" && line.overrode.is_none() {
             continue;
@@ -57,7 +65,7 @@ fn claims(tip: &Observation<'_>) -> Result<Claims, &'static str> {
                 spans: vec![],
             };
             if result.insert(index, claim).is_some() {
-                return Err("overlapping line claims");
+                return Err(Invalid("overlapping line claims"));
             }
         }
     }
@@ -129,14 +137,39 @@ fn precedes(tip: &Observation<'_>, claims: &Claims, later: &[Observation<'_>]) -
         && carry(tip.content, first.content, claims).len() == claims.len()
 }
 
+/// Equal tips cannot prove a continuous history. A line removed anywhere
+/// in the other log may have been retyped, even when its final bytes match.
+fn removed_lines<'a>(history: &[Observation<'a>]) -> HashSet<&'a str> {
+    let mut removed = HashSet::new();
+    for pair in history.windows(2) {
+        if pair[0].content == pair[1].content {
+            continue;
+        }
+        let before: Vec<_> = pair[0].content.split_inclusive('\n').collect();
+        let after: Vec<_> = pair[1].content.split_inclusive('\n').collect();
+        for op in capture_diff_slices(&before, &after) {
+            if let DiffOp::Delete {
+                old_index, old_len, ..
+            }
+            | DiffOp::Replace {
+                old_index, old_len, ..
+            } = op
+            {
+                removed.extend(&before[old_index..old_index + old_len]);
+            }
+        }
+    }
+    removed
+}
+
 pub(crate) fn reconcile(
     left: &[Observation<'_>],
     right: &[Observation<'_>],
-) -> Result<WorkingLogEntry, &'static str> {
-    let a = left.last().ok_or("empty source history")?;
-    let b = right.last().ok_or("empty target history")?;
-    let ac = claims(a)?;
-    let bc = claims(b)?;
+) -> Result<WorkingLogEntry, ReconcileError> {
+    let a = left.last().ok_or(Invalid("empty source history"))?;
+    let b = right.last().ok_or(Invalid("empty target history"))?;
+    let mut ac = claims(a)?;
+    let mut bc = claims(b)?;
 
     // A direction is justified only when one side already observed the
     // other's claims at its first pre-edit boundary. Never sort by timestamp.
@@ -144,8 +177,25 @@ pub(crate) fn reconcile(
         match (precedes(a, &ac, right), precedes(b, &bc, left)) {
             (true, false) => (a.content, ac, right, bc),
             (false, true) => (b.content, bc, left, ac),
-            _ if a.content == b.content => return combine(a, ac, bc),
-            _ => return Err("no unique pre-edit boundary between pending versions"),
+            _ if a.content == b.content => {
+                let removed_left = removed_lines(left);
+                let removed_right = removed_lines(right);
+                for (i, line) in a.content.split_inclusive('\n').enumerate() {
+                    // Only import a one-sided claim if the other log hasn't
+                    // broken its continuity. Keep explicit conflicts visible.
+                    if !bc.contains_key(&i) && removed_right.contains(line) {
+                        ac.remove(&i);
+                    } else if !ac.contains_key(&i) && removed_left.contains(line) {
+                        bc.remove(&i);
+                    }
+                }
+                return combine(a, ac, bc);
+            }
+            _ => {
+                return Err(Ambiguous(
+                    "no unique pre-edit boundary between pending versions",
+                ));
+            }
         };
     let terminal = later.last().unwrap();
     for step in later {
@@ -161,7 +211,7 @@ pub(crate) fn reconcile(
                 .collect();
             for (i, line) in text.split_inclusive('\n').enumerate() {
                 if carried.contains_key(&i) && !mapped.contains_key(&i) && observed.contains(line) {
-                    return Err("ambiguous or reintroduced claim");
+                    return Err(Ambiguous("ambiguous or reintroduced claim"));
                 }
             }
         }
@@ -178,11 +228,11 @@ fn combine(
     tip: &Observation<'_>,
     mut claims: Claims,
     other: Claims,
-) -> Result<WorkingLogEntry, &'static str> {
+) -> Result<WorkingLogEntry, ReconcileError> {
     for (i, c) in other {
         if let Some(existing) = claims.get(&i) {
             if existing.author != c.author || existing.overrode != c.overrode {
-                return Err("conflicting pending authorship");
+                return Err(Ambiguous("conflicting pending authorship"));
             }
             if !existing.spans.is_empty() {
                 continue;
@@ -226,4 +276,74 @@ fn combine(
     }
     entry.attributions.sort_by_key(|a| a.start);
     Ok(entry)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(line: Option<(u32, &str)>) -> WorkingLogEntry {
+        let claims = line
+            .map(|(n, id)| LineAttribution::new(n, n, id.into(), None))
+            .into_iter()
+            .collect();
+        WorkingLogEntry::new("file".into(), "snapshot".into(), vec![], claims)
+    }
+
+    fn observe<'a>(entry: &'a WorkingLogEntry, content: &'a str) -> Observation<'a> {
+        Observation {
+            entry,
+            content,
+            boundary: entry.line_attributions.is_empty(),
+        }
+    }
+
+    #[test]
+    fn equal_tips_without_unique_order_do_not_restore_retyped_credit() {
+        let boundary = entry(None);
+        let first = entry(Some((1, "first")));
+        let last = entry(Some((3, "last")));
+        let tip = "first\nbase\nlast\n";
+        // Either both pre-edit boundaries witness the opposite claim, or
+        // neither does. Only `first` disappears and returns in the other log.
+        for both in [false, true] {
+            let a = [
+                observe(&boundary, if both { "base\nlast\n" } else { "base\n" }),
+                observe(&first, tip),
+            ];
+            let b = [
+                observe(&boundary, if both { tip } else { "scratch\n" }),
+                observe(&boundary, tip),
+                observe(&boundary, "base\nlast\n"),
+                observe(&boundary, "first\nbase\n"),
+                observe(&last, tip),
+            ];
+            for (left, right) in [(&a[..], &b[..]), (&b[..], &a[..])] {
+                let result = reconcile(left, right).unwrap();
+                assert_eq!(result.line_attributions, last.line_attributions);
+                assert_eq!(result.attributions.len(), 1);
+                assert_eq!(result.attributions[0].author_id, "last");
+            }
+        }
+    }
+
+    #[test]
+    fn equal_tips_preserve_disjoint_claims_through_prefix_changes() {
+        let boundary = entry(None);
+        let first = entry(Some((1, "first")));
+        let last = entry(Some((3, "last")));
+        let tip = "first\nbase\nlast\n";
+        let a = [observe(&first, tip)];
+        let b = [
+            observe(&boundary, "base\n"),
+            observe(&boundary, "prefix\nfirst\nbase\n"),
+            observe(&boundary, "first\nbase\n"),
+            observe(&last, tip),
+        ];
+        let result = reconcile(&a, &b).unwrap();
+        assert_eq!(
+            result.line_attributions,
+            [first.line_attributions, last.line_attributions].concat()
+        );
+    }
 }

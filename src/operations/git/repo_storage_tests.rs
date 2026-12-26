@@ -175,7 +175,7 @@ fn merge_refuses_missing_or_malformed_evidence_before_publication() {
         "no-blob",
         "bad-journal",
         "corrupt-blob",
-        "conflict",
+        "bad-range",
     ] {
         let (_tmp, storage, a, b) = logs();
         let seed = |log: &PersistedWorkingLog, author: &str| {
@@ -188,7 +188,10 @@ fn merge_refuses_missing_or_malformed_evidence_before_publication() {
             initial
         };
         b.write_initial(seed(&b, "h_b")).unwrap();
-        let mut src = seed(&a, if case == "conflict" { "a" } else { "h_b" });
+        let mut src = seed(&a, "h_b");
+        if case == "bad-range" {
+            src.files.get_mut("shared.txt").unwrap()[0].end_line = 2;
+        }
         if case == "no-blob" {
             src.file_blobs.clear();
         }
@@ -285,12 +288,15 @@ fn merge_never_guesses_a_repeated_removed_or_disputed_line() {
             snapshot(&b, last, Some((n, "bob"))),
         ])
         .unwrap();
-        let before = [a.checkpoints_file(), b.checkpoints_file()].map(|p| fs::read(p).unwrap());
-        assert!(storage.rename_working_log("a", "b").is_err());
-        assert_eq!(
-            [a.checkpoints_file(), b.checkpoints_file()].map(|p| fs::read(p).unwrap()),
-            before
-        );
+        storage.rename_working_log("a", "b").unwrap();
+        assert!(b.observed_file_snapshot().unwrap().is_empty());
+        let archived = archives(&storage);
+        assert_eq!(archived.len(), 1);
+        for (side, expected) in [("source", 1), ("target", 3)] {
+            let data = fs::read(archived[0].join(format!("{side}.json"))).unwrap();
+            let json: serde_json::Value = serde_json::from_slice(&data).unwrap();
+            assert_eq!(json["checkpoints"].as_array().unwrap().len(), expected);
+        }
     }
 }
 
@@ -362,6 +368,106 @@ fn identical_tips_do_not_revive_a_removed_then_retyped_line() {
         snapshot(&b, "one\ntwo\n", Some((2, "bob"))),
     ])
     .unwrap();
-    assert!(storage.rename_working_log("a", "b").is_err());
-    assert!(a.dir.exists() && b.dir.exists());
+    storage.rename_working_log("a", "b").unwrap();
+    assert!(b.observed_file_snapshot().unwrap().is_empty());
+    assert_eq!(archives(&storage).len(), 1);
+}
+
+#[test]
+fn unclaimed_shared_changes_do_not_block_disjoint_pending_edits() {
+    let (_tmp, storage, a, b) = logs();
+    for (log, name, content) in [(&a, "alice", "before\n"), (&b, "bob", "after\n")] {
+        let mut edit = snapshot(log, name, Some((1, name)));
+        edit.entries[0].file = format!("{name}.txt");
+        log.write_all_checkpoints(&[edit, snapshot(log, content, None)])
+            .unwrap();
+    }
+    storage.rename_working_log("a", "b").unwrap();
+    let entries = b.read_all_checkpoints().unwrap();
+    assert_eq!(entries.len(), 4);
+    let seen = b.observed_file_snapshot().unwrap();
+    for id in ["alice", "bob"] {
+        let file = format!("{id}.txt");
+        assert_eq!(seen[&file], id);
+        assert!(
+            entries
+                .iter()
+                .flat_map(|c| &c.entries)
+                .any(|e| e.file == file && e.line_attributions == attr(id))
+        );
+    }
+    assert_eq!(seen["shared.txt"], "after\n");
+    assert!(
+        entries
+            .iter()
+            .flat_map(|c| &c.entries)
+            .filter(|e| e.file == "shared.txt")
+            .all(|e| e.line_attributions.is_empty())
+    );
+    assert!(archives(&storage).is_empty());
+}
+
+pub(super) fn archives(storage: &RepoStorage) -> Vec<PathBuf> {
+    fs::read_dir(&storage.working_logs)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("old-merge-"))
+        .map(|e| e.path())
+        .collect()
+}
+
+#[test]
+fn isolate_only_the_disputed_path_and_retain_both_histories() {
+    let (_tmp, storage, a, b) = logs();
+    for (log, id) in [(&a, "alice"), (&b, "bob")] {
+        let mut edit = snapshot(log, id, Some((1, id)));
+        let mut unique = edit.entries[0].clone();
+        unique.file = format!("{id}.txt");
+        edit.entries.push(unique);
+        log.write_all_checkpoints(&[edit]).unwrap();
+    }
+    storage.rename_working_log("a", "b").unwrap();
+    storage.rename_working_log("a", "b").unwrap();
+    let entries = b.read_all_checkpoints().unwrap();
+    assert_eq!(entries.len(), 2);
+    let seen = b.observed_file_snapshot().unwrap();
+    assert!(!seen.contains_key("shared.txt"));
+    let archived = archives(&storage);
+    assert_eq!(archived.len(), 1);
+    for (cp, author) in entries.iter().zip(["alice", "bob"]) {
+        assert_eq!(cp.delivery_id, Some(format!("delivery-{author}")));
+        assert_eq!(cp.entries.len(), 1);
+        assert_eq!(cp.entries[0].file, format!("{author}.txt"));
+        assert_eq!(cp.entries[0].line_attributions, attr(author));
+        assert_eq!(seen[&cp.entries[0].file], author);
+        let bytes = fs::read(archived[0].join("blobs").join(&cp.entries[0].blob_sha)).unwrap();
+        assert_eq!(bytes, author.as_bytes());
+    }
+    assert!(archived[0].join(".archived_at").is_file());
+}
+
+#[test]
+fn conflicting_initial_claims_cannot_leave_the_prior_target_active() {
+    let (_tmp, storage, a, b) = logs();
+    for (log, author) in [(&a, "alice"), (&b, "bob")] {
+        let mut initial = InitialAttributions::default();
+        initial.files.insert("shared.txt".to_owned(), attr(author));
+        initial.file_blobs.insert(
+            "shared.txt".to_owned(),
+            log.persist_file_version("same").unwrap(),
+        );
+        log.write_initial(initial).unwrap();
+    }
+    storage.rename_working_log("a", "b").unwrap();
+    let active = b.read_initial_attributions();
+    assert!(active.files.is_empty() && active.file_blobs.is_empty());
+    let archive = &archives(&storage)[0];
+    for (side, author) in [("source", "alice"), ("target", "bob")] {
+        let data = fs::read(archive.join(format!("{side}.json"))).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(
+            json["initial"]["files"]["shared.txt"][0]["author_id"],
+            author
+        );
+    }
 }

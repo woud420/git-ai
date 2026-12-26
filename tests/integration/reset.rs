@@ -1,7 +1,8 @@
 use crate::repos::test_file::{AuthorType, ExpectedLineExt};
 use crate::repos::test_repo::TestRepo;
-use git_ai::model::authorship_log::{LineRange, is_ai_author_id, metadata_key};
 use std::fs;
+
+mod pending;
 
 /// Test git reset --hard: should discard all changes and reset to target commit
 #[test]
@@ -1114,106 +1115,6 @@ fn test_sibling_reset_merges_pending_attribution_of_both_commits() {
         .assert_committed_lines(crate::lines!["AI line on sibling".ai()]);
 }
 
-/// Each base should have just its own agent's claim before the reset.
-fn pending_ai_author(repo: &TestRepo) -> String {
-    let checkpoints = repo.current_working_logs().read_all_checkpoints().unwrap();
-    let claims: Vec<_> = checkpoints
-        .iter()
-        .flat_map(|checkpoint| &checkpoint.entries)
-        .filter(|entry| entry.file == "feature.txt")
-        .flat_map(|entry| &entry.line_attributions)
-        .filter(|claim| is_ai_author_id(&claim.author_id))
-        .collect();
-    assert_eq!(claims.len(), 1, "{claims:?}");
-    claims[0].author_id.clone()
-}
-
-enum ResetHistory {
-    Sibling,
-    Forward,
-}
-
-fn assert_reset_merges_same_file(history: ResetHistory) {
-    for target_first in [false, true] {
-        let repo = TestRepo::new();
-        let path = repo.path().join("feature.txt");
-        let original = (1..=12).map(|n| format!("base {n}\n")).collect::<String>();
-        fs::write(&path, &original).unwrap();
-        let base = repo.stage_all_and_commit("Base").unwrap();
-        let source_ref = format!("refs/heads/{}", repo.current_branch());
-        if matches!(history, ResetHistory::Sibling) {
-            fs::write(repo.path().join("other.txt"), "source\n").unwrap();
-            repo.stage_all_and_commit("Source").unwrap();
-        }
-        repo.git(&["checkout", "-b", "reset-target", &base.commit_sha])
-            .unwrap();
-        fs::write(repo.path().join("other.txt"), "target\n").unwrap();
-        let target = repo.stage_all_and_commit("Target").unwrap();
-
-        // Move HEAD without moving the working log. The two agents see the
-        // same worktree, but checkpoint against different base commits.
-        let switch_to = |branch: &str| repo.git(&["symbolic-ref", "HEAD", branch]).unwrap();
-        if !target_first {
-            switch_to(&source_ref);
-        }
-        let first = format!("{original}first agent\n");
-        write_ai(&repo, "feature.txt", &first);
-        let bottom = pending_ai_author(&repo);
-
-        switch_to(if target_first {
-            &source_ref
-        } else {
-            "refs/heads/reset-target"
-        });
-        // Both insertions shift the first claim. Leave the middle edit untracked.
-        let middle = first.replace("base 7\n", "untracked\nbase 7\n");
-        fs::write(&path, &middle).unwrap();
-        write_ai(&repo, "feature.txt", &format!("second agent\n{middle}"));
-        let top = pending_ai_author(&repo);
-        assert_ne!(top, bottom);
-        if !target_first {
-            switch_to(&source_ref);
-        }
-
-        reset_to(&repo, "--mixed", &target.commit_sha);
-        repo.git(&["add", "feature.txt"]).unwrap();
-        let note = repo
-            .commit("Commit both pending edits")
-            .unwrap()
-            .authorship_log;
-        let mut claims = Vec::new();
-        for file in &note.attestations {
-            assert_eq!(file.file_path, "feature.txt");
-            for entry in &file.entries {
-                assert!(
-                    note.metadata
-                        .sessions
-                        .contains_key(metadata_key(&entry.hash))
-                );
-                for line in entry.line_ranges.iter().flat_map(LineRange::expand) {
-                    claims.push((line, entry.hash.clone()));
-                }
-            }
-        }
-        claims.sort_unstable();
-        assert_eq!(
-            claims,
-            [(1, top), (15, bottom)],
-            "target_first={target_first}"
-        );
-    }
-}
-
-#[test]
-fn test_sibling_mixed_reset_merges_same_file() {
-    assert_reset_merges_same_file(ResetHistory::Sibling);
-}
-
-#[test]
-fn test_forward_mixed_reset_merges_same_file() {
-    assert_reset_merges_same_file(ResetHistory::Forward);
-}
-
 /// `--hard` discards the edit, so the same text typed again later is not AI work.
 #[test]
 fn test_sibling_hard_reset_discards_pending_ai_attribution() {
@@ -1259,7 +1160,5 @@ crate::reuse_tests_in_worktree!(
     test_sibling_mixed_reset_credits_content_not_line_numbers,
     test_sibling_soft_reset_credits_content_not_line_numbers,
     test_sibling_reset_merges_pending_attribution_of_both_commits,
-    test_sibling_mixed_reset_merges_same_file,
-    test_forward_mixed_reset_merges_same_file,
     test_sibling_hard_reset_discards_pending_ai_attribution,
 );

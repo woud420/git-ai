@@ -1,6 +1,7 @@
 //! Reconcile independent working logs under the family actor's ordering.
 //! Only shared paths require comparison. No worktree or Git reads.
 mod conflicts;
+mod deliveries;
 
 use super::{
     InitialAttributions, PersistedWorkingLog, checkpoint_journal as journal,
@@ -321,13 +322,18 @@ pub(super) fn merge_logs(
 /// rename, both inputs are authoritative. After it, recovery only has to
 /// publish the remaining staged files, never concatenate the logs again.
 fn stage(source: &PersistedWorkingLog, target: &PersistedWorkingLog) -> Result<(), GitAiError> {
-    let a = Input::read(source)?;
-    let b = Input::read(target)?;
-    let paths = reconcile_paths(&a, &b, source, target)?;
+    let mut a = Input::read(source)?;
+    let mut b = Input::read(target)?;
     create_directory_durably(&target.dir.join("blobs"))?;
     prepare_blobs(target, &b, &target.dir)?;
     prepare_blobs(source, &a, &target.dir)?;
     journal::sync_directory(&target.dir.join("blobs"))?;
+    let mut excluded = deliveries::Exclusions::default();
+    excluded.load(&source.dir, &a)?;
+    excluded.load(&target.dir, &b)?;
+    excluded.filter_replays(&mut a)?;
+    excluded.filter_replays(&mut b)?;
+    let paths = reconcile_paths(&a, &b, source, target)?;
     let staged = tempfile::tempdir_in(&target.dir)?;
     let replace_initial = !b.initial.files.is_empty();
     if !paths.disputed.is_empty() {
@@ -336,8 +342,10 @@ fn stage(source: &PersistedWorkingLog, target: &PersistedWorkingLog) -> Result<(
     // Verify delivery identities before excluding any disputed entries.
     let mut data = combine(a, b, paths.merged)?;
     if !paths.disputed.is_empty() {
+        excluded.record(&data, &paths.disputed)?;
         data.exclude(&paths.disputed);
     }
+    excluded.stage(staged.path(), &target.dir)?;
     let initial = staged.path().join("INITIAL");
     if replace_initial || !data.initial.files.is_empty() {
         let mut file = fs::File::create(&initial)?;
@@ -389,7 +397,7 @@ fn finish(dir: &Path) -> Result<(), GitAiError> {
     }
     if pending.join("source").try_exists()? {
         conflicts::publish(&pending, dir.parent().unwrap())?;
-        for name in ["INITIAL", "checkpoints.jsonl"] {
+        for name in ["INITIAL", "checkpoints.jsonl", deliveries::FILE] {
             let from = pending.join(name);
             if from.try_exists()? {
                 journal::replace_file_durably(&from, &dir.join(name))?;

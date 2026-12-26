@@ -471,3 +471,41 @@ fn conflicting_initial_claims_cannot_leave_the_prior_target_active() {
         );
     }
 }
+
+#[test]
+fn disputed_delivery_replay_is_idempotent_in_both_directions() {
+    for reverse in [false, true] {
+        let (_tmp, storage, a, b) = logs();
+        let c = storage.working_log_for_base_commit("c").unwrap();
+        let mut delivery = snapshot(&a, "disputed\n", Some((1, "alice")));
+        let mut kept = delivery.entries[0].clone();
+        kept.file = "kept.txt".into();
+        delivery.entries.push(kept);
+        a.write_all_checkpoints(std::slice::from_ref(&delivery))
+            .unwrap();
+        b.write_all_checkpoints(&[snapshot(&b, "alternative\n", Some((1, "bob")))])
+            .unwrap();
+        storage.rename_working_log("a", "b").unwrap();
+        c.persist_file_version("disputed\n").unwrap();
+        let mut unrelated = snapshot(&c, "independent\n", Some((1, "charlie")));
+        unrelated.entries[0].file = "new.txt".into();
+        let (from, to) = if reverse { ("b", "c") } else { ("c", "b") };
+
+        // A changed delivery still fails, even if it only changes an excluded claim.
+        let mut altered = delivery.clone();
+        altered.entries[0].line_attributions = attr("different");
+        c.write_all_checkpoints(&[altered]).unwrap();
+        assert!(storage.rename_working_log(from, to).is_err());
+        assert!(c.dir.exists() && b.dir.exists());
+
+        c.write_all_checkpoints(&[delivery, unrelated]).unwrap();
+        storage.rename_working_log(from, to).unwrap();
+        let active = storage.working_log_for_base_commit(to).unwrap();
+        let seen = active.observed_file_snapshot().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen["kept.txt"], "disputed\n");
+        assert_eq!(seen["new.txt"], "independent\n");
+        assert_eq!(active.read_all_checkpoints().unwrap().len(), 3);
+        assert_eq!(archives(&storage).len(), 1);
+    }
+}

@@ -37,24 +37,29 @@ pub fn push_remote_from_args(
     remote_from_args(repository, parsed_args, "push")
 }
 
-/// The remote a fetch or push invocation targets: a repository named in the
-/// args (URL, local path, or configured remote name), else the upstream
-/// remote, else the default remote. `operation` only words the error.
+/// Resolve only a repository operand. A group or a name that no longer
+/// exists must never redirect a completed fetch to the default remote.
+pub(crate) fn explicit_remote_from_args(
+    repository: &Repository,
+    parsed_args: &ParsedGitInvocation,
+) -> Option<String> {
+    extract_repository_arg_from_args(&parsed_args.command_args).or_else(|| {
+        let remote_names = repository.remotes().ok()?;
+        parsed_args
+            .command_args
+            .iter()
+            .find(|arg| remote_names.contains(arg))
+            .cloned()
+    })
+}
+
+// Pull and push may omit the repository and rely on Git's configured defaults.
 fn remote_from_args(
     repository: &Repository,
     parsed_args: &ParsedGitInvocation,
     operation: &str,
 ) -> Result<String, GitAiError> {
-    let remote_names = repository.remotes().unwrap_or_default();
-
-    extract_repository_arg_from_args(&parsed_args.command_args)
-        .or_else(|| {
-            parsed_args
-                .command_args
-                .iter()
-                .find(|arg| remote_names.contains(arg))
-                .cloned()
-        })
+    explicit_remote_from_args(repository, parsed_args)
         .or_else(|| repository.upstream_remote().ok().flatten())
         .or_else(|| repository.get_default_remote().ok().flatten())
         .ok_or_else(|| {

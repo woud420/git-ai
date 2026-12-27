@@ -144,6 +144,101 @@ fn fetch_sync_skips_unsupported_shapes_and_failed_fetches() {
 }
 
 #[test]
+fn fetch_sync_never_falls_back_from_a_remote_group() {
+    let (outside, outside_oid, _) = attributed_source_with_message("outside");
+    let (first, first_oid, _) = attributed_source_with_message("first");
+    let (second, second_oid, _) = attributed_source_with_message("second");
+    let local = TestRepo::new();
+    add_remote(&local, "origin", &outside);
+    add_remote(&local, "first", &first);
+    add_remote(&local, "second", &second);
+    local
+        .git_og(&["config", "branch.main.remote", "origin"])
+        .unwrap();
+    local
+        .git_og(&["config", "branch.main.merge", "refs/heads/main"])
+        .unwrap();
+    local
+        .git_og(&["config", "remotes.review", "first second"])
+        .unwrap();
+
+    #[cfg(unix)]
+    let marker = {
+        let marker = local.path().join("outside-contacted");
+        let probe = local.path().join("record-upload-pack");
+        repos::write_executable_script(
+            &probe,
+            format!(
+                "#!/bin/sh\ntouch '{}'\nexec git-upload-pack \"$@\"\n",
+                marker.display()
+            ),
+        )
+        .unwrap();
+        local
+            .git_og(&[
+                "config",
+                "remote.origin.uploadpack",
+                probe.to_str().unwrap(),
+            ])
+            .unwrap();
+        marker
+    };
+
+    run_fetch(&local, &["fetch", "review"]).unwrap();
+    for (name, oid) in [("first", &first_oid), ("second", &second_oid)] {
+        let tracking = format!("refs/remotes/{name}/main");
+        assert_eq!(local.git_og(&["rev-parse", &tracking]).unwrap().trim(), oid);
+    }
+    assert!(
+        local.read_authorship_note(&outside_oid).is_none(),
+        "imported origin's note"
+    );
+    #[cfg(unix)]
+    assert!(!marker.exists(), "contacted origin outside the group");
+}
+
+#[test]
+fn fetch_sync_never_falls_back_after_remote_rename() {
+    let (outside, outside_oid, _) = attributed_source_with_message("outside");
+    let (chosen, chosen_oid, _) = attributed_source_with_message("chosen");
+    let temp = tempfile::tempdir().unwrap();
+    let gate = temp.path().join("fetch-gate");
+    let spec = format!("fetch={}", gate.display());
+    let local =
+        TestRepo::new_with_daemon_env(&[("GIT_AI_TEST_SIDE_EFFECT_GATE_FOR_COMMAND", &spec)]);
+    add_remote(&local, "origin", &outside);
+    add_remote(&local, "chosen", &chosen);
+    fs::write(&gate, "").unwrap();
+    local
+        .git_without_test_sync_for_test(&["fetch", "chosen"], &[])
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !gate.with_extension("entered").exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "fetch did not reach its side effect"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    local
+        .git_og(&["remote", "rename", "chosen", "renamed"])
+        .unwrap();
+    fs::remove_file(&gate).unwrap();
+    local.sync_daemon_force();
+    assert_eq!(
+        local
+            .git_og(&["rev-parse", "refs/remotes/renamed/main"])
+            .unwrap()
+            .trim(),
+        chosen_oid
+    );
+    assert!(
+        local.read_authorship_note(&outside_oid).is_none(),
+        "imported origin's note"
+    );
+}
+
+#[test]
 fn fetch_sync_tolerates_remote_without_notes() {
     let (source, oid, _) = attributed_source();
     source

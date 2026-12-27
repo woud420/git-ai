@@ -456,15 +456,8 @@ pub(super) fn record_recovery_metric(input: RecoveryMetricInput<'_>) {
     if !input.external_session_id.is_empty() {
         attrs = attrs.external_session_id(input.external_session_id);
     }
-    if let Some(url) = crate::operations::git::remote_url::resolve_repo_url_from_repo(input.repo) {
-        attrs = attrs.repo_url(url);
-    }
-    if let Ok(head_ref) = input.repo.head()
-        && let Ok(short_branch) = head_ref.shorthand()
-    {
-        attrs = attrs.branch(short_branch);
-    }
-    attrs = attrs.author(input.author_id);
+    attrs = crate::operations::metric_context::with_repository(attrs, input.repo)
+        .author(input.author_id);
 
     let event = MetricEvent::from_values_with_timestamp(values, attrs.to_sparse(), input.event_ts);
     crate::observability::log_metrics(vec![event]);

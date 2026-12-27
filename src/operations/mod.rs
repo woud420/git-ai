@@ -7,5 +7,6 @@ pub mod daemon;
 pub mod git;
 pub mod jj;
 pub mod mdm;
+mod metric_context;
 pub mod streams;
 pub mod workspace_context;

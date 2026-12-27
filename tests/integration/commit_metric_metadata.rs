@@ -24,7 +24,7 @@ fn sparse_u64(values: &SparseArray, pos: usize) -> Option<u64> {
         .and_then(|value| value.as_u64())
 }
 
-fn committed_metric_for_commit(db_path: &str, commit_sha: &str) -> MetricEvent {
+pub(crate) fn committed_metric_for_commit(db_path: &str, commit_sha: &str) -> MetricEvent {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let db = MetricsDatabase::open_at_path(Path::new(db_path))

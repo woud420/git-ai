@@ -3,26 +3,7 @@ use crate::repos::test_file::ExpectedLineExt;
 #[cfg(unix)]
 use crate::repos::test_repo::TestRepo;
 #[cfg(unix)]
-use crate::repos::write_executable_script;
-#[cfg(unix)]
 use std::fs;
-
-#[cfg(unix)]
-fn install_subject_rewriting_commit_msg_hook(repo: &TestRepo) {
-    let hooks_dir = repo.path().join(".git").join("hooks");
-    fs::create_dir_all(&hooks_dir).expect("create Git hooks directory");
-
-    let hook_path = hooks_dir.join("commit-msg");
-    write_executable_script(
-        &hook_path,
-        "#!/bin/sh\n\
-         message_file=\"$1\"\n\
-         rewritten=\"$message_file.rewritten\"\n\
-         { printf 'hooked: '; cat \"$message_file\"; } > \"$rewritten\"\n\
-         mv \"$rewritten\" \"$message_file\"\n",
-    )
-    .expect("write commit-msg hook");
-}
 
 #[cfg(unix)]
 #[test]
@@ -37,7 +18,7 @@ fn commit_msg_hook_rewriting_subject_still_writes_authorship_note() {
     let mut app = repo.filename("app.py");
     app.assert_committed_lines(crate::lines!["print('start')".unattributed_human()]);
 
-    install_subject_rewriting_commit_msg_hook(&repo);
+    repo.install_subject_rewriting_commit_msg_hook();
 
     fs::write(&app_path, "print('start')\nprint('ai wrote this')\n")
         .expect("write AI-attributed edit");

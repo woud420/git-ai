@@ -57,6 +57,8 @@ mod tests_bisect;
 #[cfg(test)]
 mod tests_commit;
 #[cfg(test)]
+mod tests_commit_restart;
+#[cfg(test)]
 mod tests_fetch;
 #[cfg(test)]
 mod tests_fixtures;

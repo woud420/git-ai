@@ -431,10 +431,50 @@ fn merge_carryover_diverged_merge_commit_leaves_pending_log_in_place() {
 
 /// Git runs while the daemon hears nothing; the recorded trace is delivered
 /// afterwards, so the daemon captures its reflog offsets too late.
-#[test]
-fn merge_carryover_trace_arrives_after_later_commands() {
+fn replay_merge_traces(repo: &TestRepo, trace: &std::path::Path, count: u64) {
     use std::io::Write;
 
+    let before = repo.daemon_total_completion_count();
+    let mut socket = git_ai::operations::daemon::open_local_socket_stream_with_timeout(
+        &repo.daemon_trace_socket_path(),
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    socket.write_all(&fs::read(trace).unwrap()).unwrap();
+    socket.flush().unwrap();
+    drop(socket);
+    repo.wait_for_daemon_total_completion_count(before, before + count);
+    repo.sync_daemon_force();
+}
+
+#[test]
+fn merge_carryover_two_fast_forwards_before_trace_delivery() {
+    let repo = TestRepo::new();
+    prepare_feature(&repo, true);
+    let branch = repo.current_branch();
+    repo.git(&["switch", "-c", "feature-two", "feature"])
+        .unwrap();
+    write_checkpoint(&repo, "second.txt", "second ai\n", "mock_ai");
+    let second = commit_all(&repo, "second feature");
+    repo.git(&["switch", &branch]).unwrap();
+    write_checkpoint(&repo, "local.txt", "local ai\n", "mock_ai");
+
+    let temp = tempfile::tempdir().unwrap();
+    let trace = temp.path().join("trace.jsonl");
+    let env = [("GIT_TRACE2_EVENT", trace.to_str().unwrap())];
+    for target in ["feature", "feature-two"] {
+        repo.git_without_test_sync_for_test(&["merge", target], &env)
+            .unwrap();
+    }
+    assert_eq!(repo.git_og(&["rev-parse", "HEAD"]).unwrap().trim(), second);
+    replay_merge_traces(&repo, &trace, 2);
+    assert_pending_commit(&repo);
+    repo.filename("second.txt")
+        .assert_committed_lines(lines!["second ai".ai()]);
+}
+
+#[test]
+fn merge_carryover_trace_arrives_after_later_commands() {
     for commit_before_delivery in [false, true] {
         let repo = TestRepo::new();
         prepare_feature(&repo, true);
@@ -450,17 +490,7 @@ fn merge_carryover_trace_arrives_after_later_commands() {
             repo.git_without_test_sync_for_test(args, &env).unwrap();
         }
 
-        let before = repo.daemon_total_completion_count();
-        let mut socket = git_ai::operations::daemon::open_local_socket_stream_with_timeout(
-            &repo.daemon_trace_socket_path(),
-            Duration::from_secs(5),
-        )
-        .unwrap();
-        socket.write_all(&fs::read(&trace).unwrap()).unwrap();
-        socket.flush().unwrap();
-        drop(socket);
-        repo.wait_for_daemon_total_completion_count(before, before + commands.len() as u64);
-        repo.sync_daemon_force();
+        replay_merge_traces(&repo, &trace, commands.len() as u64);
 
         if commit_before_delivery {
             assert_feature(&repo);

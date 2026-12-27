@@ -417,16 +417,35 @@ fn assert_notes_unchanged(repo: &TestRepo, commits: &[(String, String)], context
     }
 }
 
-fn assert_first_late_commit_after_restart_keeps_every_note(commit_args: &[&str]) {
+fn assert_first_commit_after_restart_keeps_every_note(
+    commit_args: &[&str],
+    late: bool,
+    hook: bool,
+) {
     let mut repo = TestRepo::new_dedicated_daemon();
     let older = commit_ai_lines(&repo, "restart.txt", &["reused subject", "other subject"]);
 
+    #[cfg(unix)]
+    if hook {
+        repo.install_subject_rewriting_commit_msg_hook();
+    }
     repo.restart_dedicated_daemon_for_test();
     let mut file = repo.filename("restart.txt");
     file.insert_at(2, lines!["new ai line".ai()]);
     repo.git(&["add", "restart.txt"]).unwrap();
     repo.sync_daemon_force();
-    git_with_late_trace(&repo, commit_args);
+    if late {
+        git_with_late_trace(&repo, commit_args);
+    } else {
+        repo.git(commit_args).unwrap();
+        repo.sync_daemon_force();
+    }
+    if hook {
+        assert_eq!(
+            repo.git_og(&["log", "-1", "--format=%s"]).unwrap().trim(),
+            "hooked: reused subject"
+        );
+    }
 
     assert_notes_unchanged(&repo, &older, &commit_args.join(" "));
     assert!(
@@ -442,13 +461,41 @@ fn assert_first_late_commit_after_restart_keeps_every_note(commit_args: &[&str])
 
 #[test]
 fn first_late_commit_after_restart_with_reused_subject_gets_its_own_note() {
-    assert_first_late_commit_after_restart_keeps_every_note(&["commit", "-m", "reused subject"]);
+    assert_first_commit_after_restart_keeps_every_note(
+        &["commit", "-m", "reused subject"],
+        true,
+        false,
+    );
 }
 
 #[test]
 fn first_late_commit_after_restart_without_parsed_subject_gets_its_own_note() {
     // `-am` is not parsed for a subject, so every older commit row matches.
-    assert_first_late_commit_after_restart_keeps_every_note(&["commit", "-am", "new subject"]);
+    assert_first_commit_after_restart_keeps_every_note(
+        &["commit", "-am", "new subject"],
+        true,
+        false,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn first_hooked_commit_after_restart_preserves_every_note() {
+    assert_first_commit_after_restart_keeps_every_note(
+        &["commit", "-m", "reused subject"],
+        false,
+        true,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn first_hooked_commit_after_restart_preserves_every_note_with_late_trace() {
+    assert_first_commit_after_restart_keeps_every_note(
+        &["commit", "-m", "reused subject"],
+        true,
+        true,
+    );
 }
 
 #[test]

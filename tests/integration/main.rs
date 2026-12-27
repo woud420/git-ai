@@ -150,6 +150,7 @@ mod refs_unit;
 mod regular_file;
 mod repo_storage_unit;
 mod repository_unit;
+mod rerere;
 mod reset;
 mod revision_normalization;
 mod rewrite_ops_attribution;

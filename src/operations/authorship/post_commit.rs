@@ -235,12 +235,17 @@ where
     authorship_log = transform(authorship_log)?;
     authorship_log.metadata.base_commit_sha = commit_sha.clone();
 
+    let is_merge_commit = (options.compute_stats || options.recover_attribution)
+        && repo
+            .find_commit(commit_sha.clone())
+            .is_ok_and(|commit| commit.parent_count().unwrap_or(0) > 1);
     stale_checkpoint::CheckpointEvidence {
         working_log: &working_log,
         checkpoints: &loaded.checkpoints,
         initial: &loaded.initial,
         observed: &observed_snapshot,
         renames: &renames,
+        is_merge_commit,
         attribution_metadata: &working_va,
     }
     .reconcile(
@@ -280,15 +285,10 @@ where
         write_note(repo, &commit_sha, &authorship_note_str)?;
     }
 
-    // Compute stats (metrics + terminal output) unless preflight estimate says too expensive.
     let mut stats: Option<crate::operations::authorship::stats::CommitStats> = None;
     let mut skip_reason = None;
 
     if options.compute_stats {
-        let is_merge_commit = repo
-            .find_commit(commit_sha.clone())
-            .map(|commit| commit.parent_count().unwrap_or(0) > 1)
-            .unwrap_or(false);
         let ignore_patterns = effective_ignore_patterns(repo, &[], &[]);
         // One `git diff -U0` feeds both the cost estimate and the stats hunks.
         let stats_diff_text = if is_merge_commit {

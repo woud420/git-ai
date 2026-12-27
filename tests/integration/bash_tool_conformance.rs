@@ -303,7 +303,8 @@ fn test_bash_tool_pre_hook_returns_take_pre_snapshot() {
     let repo = TestRepo::new();
     let root = repo_root(&repo);
 
-    pre_hook(&root, "sess", "tool1");
+    // A shared daemon keys snapshots by session and tool use across test repos.
+    pre_hook(&root, "sess", "pre-hook-only");
 }
 
 #[test]

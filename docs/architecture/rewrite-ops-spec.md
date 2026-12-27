@@ -334,6 +334,27 @@ Merge commits, squash merges, failed commands and no-op merges do not enter
 this path. A custom `GIT_REFLOG_ACTION` that changes the reflog message is not
 recognized, and pending attribution then stays at the old base.
 
+### Reused conflict resolutions
+
+A recorded resolution can appear in a merge before an agent edits the file.
+On ordinary multi-parent commits, the last untracked before-edit checkpoint
+on a path establishes which text was already present. For paths with
+checkpointed claims and a committed snapshot, restrict timestamp and
+adjacent-line recovery to changes after that boundary. Explicit claims,
+including known-human edits, keep their normal projection. This applies
+equally to manual and reused resolutions. Integration hooks should include
+the edited path explicitly. An unscoped checkpoint can miss a file already
+staged by Git's automatic update.
+
+A fresh edit does not establish who wrote a cached resolution. Neither a
+matching tree nor an index write identifies a specific reuse. On Git 2.98.0
+and 2.54.0, a merge that reused a resolution and one followed by a manual
+copy produced the same final tree and the same command, region and exit
+signatures. Reapplying an old author's claim requires an operation-bound
+record linking the original checkpoint, conflict preimage, postimage and
+replay. The daemon never scans the live resolution cache or assumes it
+survived `rerere forget`, `clear` or `gc`.
+
 ### Squash merge
 
 Input: exact `source_head`, created `squash_commit`, exact `onto`.

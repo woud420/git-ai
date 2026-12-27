@@ -14,6 +14,9 @@ use crate::operations::mdm::paths::git_ai_home_dir;
 mod author;
 mod budgets;
 mod file;
+pub(crate) mod metrics_retention;
+#[cfg(test)]
+pub(crate) use file::load_file_config_at;
 mod notes_backend;
 mod patterns;
 #[cfg(any(test, feature = "test-support"))]

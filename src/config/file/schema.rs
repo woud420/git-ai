@@ -139,6 +139,8 @@ pub struct FileConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_metrics_flush_chunk_bytes: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metrics_retention_days: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub daemon_memory_limit_mb: Option<u64>,
 }
 

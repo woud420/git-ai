@@ -15,6 +15,37 @@ mod notes_backend;
 mod output;
 mod transcript_budgets;
 
+#[test]
+fn metrics_retention_round_trip_and_override() {
+    let repo = TestRepo::new_with_daemon_scope(DaemonTestScope::NoDaemon);
+    let key = "metrics_retention_days";
+    assert_eq!(get_json(&repo, key), 365);
+    repo.git_ai(&["config", "set", key, "45"]).unwrap();
+    assert_eq!(get_json(&repo, key), 45);
+    assert_eq!(
+        get_json_with_env(&repo, key, &[("GIT_AI_METRICS_RETENTION_DAYS", "17")]),
+        17
+    );
+    for invalid in ["0", "-1", "1.5", "days", "4294967296"] {
+        assert!(repo.git_ai(&["config", "set", key, invalid]).is_err());
+        assert_eq!(get_json(&repo, key), 45);
+    }
+    for invalid in ["0", "abc", "-30"] {
+        let error = repo
+            .git_ai_with_env(
+                &["config", key],
+                &[("GIT_AI_METRICS_RETENTION_DAYS", invalid)],
+            )
+            .expect_err("an invalid override must not default to a shorter retention");
+        assert!(error.to_string().contains("GIT_AI_METRICS_RETENTION_DAYS"));
+    }
+    repo.git_ai(&["config", "unset", key]).unwrap();
+    assert_eq!(get_json(&repo, key), 365);
+    let help = repo.git_ai(&["config", "--help"]).unwrap();
+    assert!(help.contains(key));
+    assert!(help.contains("Older events are deleted even if never uploaded."));
+}
+
 /// Parse the JSON emitted by `git-ai config <key>` into a serde value.
 fn get_json(repo: &TestRepo, key: &str) -> Value {
     get_json_with_env(repo, key, &[])
@@ -529,6 +560,7 @@ fn fully_populated_file_config() -> FileConfig {
         max_transcript_batch_bytes: Some(8 * 1024 * 1024),
         max_transcript_file_bytes: Some(64 * 1024 * 1024),
         max_metrics_flush_chunk_bytes: Some(8 * 1024 * 1024),
+        metrics_retention_days: Some(30),
         daemon_memory_limit_mb: Some(1024),
     }
 }

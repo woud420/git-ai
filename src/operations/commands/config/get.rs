@@ -6,9 +6,13 @@ use serde_json::{Value, json};
 /// The value `git-ai config <name>` prints for a top-level key, or `None` if
 /// `name` is not one. Settings without a runtime default are read from the
 /// file and are `null` (an empty list for repository patterns) while unset.
-fn top_level_value(name: &str, file_config: &FileConfig, runtime_config: &Config) -> Option<Value> {
+fn top_level_value(
+    name: &str,
+    file_config: &FileConfig,
+    runtime_config: &Config,
+) -> Result<Option<Value>, String> {
     let patterns = |list: &Option<Vec<String>>| json!(list.as_deref().unwrap_or_default());
-    Some(match name {
+    Ok(Some(match name {
         "git_path" => json!(runtime_config.git_cmd()),
         "exclude_prompts_in_repositories" => patterns(&file_config.exclude_prompts_in_repositories),
         "allowed_repositories" => patterns(&file_config.allowed_repositories),
@@ -51,11 +55,14 @@ fn top_level_value(name: &str, file_config: &FileConfig, runtime_config: &Config
         "max_transcript_batch_bytes" => json!(runtime_config.max_transcript_batch_bytes()),
         "max_transcript_file_bytes" => json!(runtime_config.max_transcript_file_bytes()),
         "max_metrics_flush_chunk_bytes" => json!(runtime_config.max_metrics_flush_chunk_bytes()),
+        "metrics_retention_days" => json!(crate::config::metrics_retention::effective_days(
+            file_config
+        )?),
         "daemon_memory_limit_mb" => json!(runtime_config.daemon_memory_limit_mb()),
         "custom_attributes" => json!(runtime_config.custom_attributes()),
         "notes_backend" => json!(runtime_config.notes_backend()),
-        _ => return None,
-    })
+        _ => return Ok(None),
+    }))
 }
 
 fn print_json(value: &Value) -> Result<(), String> {
@@ -81,7 +88,7 @@ pub(super) fn show_all_config() -> Result<(), String> {
             "api_key" => file_config.api_key.is_none(),
             _ => false,
         };
-        if !unset && let Some(value) = top_level_value(spec.name, &file_config, runtime_config) {
+        if !unset && let Some(value) = top_level_value(spec.name, &file_config, runtime_config)? {
             // The legacy key is listed under the name of the value it reports.
             let name = match spec.name {
                 "telemetry_oss" => "telemetry_oss_disabled",
@@ -103,14 +110,14 @@ pub(super) fn get_config_value(key: &str) -> Result<(), String> {
 
     // Handle top-level keys
     if key_path.len() == 1 {
-        let value = top_level_value(resolved.spec.name, &file_config, runtime_config)
+        let value = top_level_value(resolved.spec.name, &file_config, runtime_config)?
             .ok_or_else(|| format!("Unknown config key: {}", key))?;
         return print_json(&value);
     }
 
     // Handle nested keys (dot notation)
     if matches!(resolved.root(), "feature_flags" | "git_ai_hooks")
-        && let Some(root) = top_level_value(resolved.root(), &file_config, runtime_config)
+        && let Some(root) = top_level_value(resolved.root(), &file_config, runtime_config)?
     {
         let mut current = &root;
         for segment in &key_path[1..] {

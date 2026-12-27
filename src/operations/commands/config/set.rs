@@ -197,6 +197,11 @@ pub(super) fn set_config_value(key: &str, value: &str, add_mode: bool) -> Result
                 &mut file_config.max_metrics_flush_chunk_bytes,
                 positive_bytes()?,
             ),
+            "metrics_retention_days" => store(
+                &mut file_config.metrics_retention_days,
+                parse_integer::<std::num::NonZeroU32>(name, value, "a positive integer in days")?
+                    .get(),
+            ),
             "daemon_memory_limit_mb" => {
                 let limit_mb: u64 = parse_integer(name, value, "a positive integer in MiB")?;
                 if limit_mb == 0 || limit_mb > crate::config::MAX_DAEMON_MEMORY_LIMIT_MB {

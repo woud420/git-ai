@@ -99,6 +99,7 @@ fn set_and_unset_echo_each_top_level_key() {
         ("max_transcript_batch_bytes", "4097", "4097", "4097"),
         ("max_transcript_file_bytes", "4098", "4098", "4098"),
         ("max_metrics_flush_chunk_bytes", "4099", "4099", "4099"),
+        ("metrics_retention_days", "28", "28", "28"),
         ("daemon_memory_limit_mb", " 512 ", "512", "512"),
         ("custom_attributes", attrs, attrs, r#"{"team": "platform"}"#),
     ];
@@ -363,6 +364,7 @@ fn show_all_lists_each_key_with_its_get_value() {
             "max_transcript_batch_bytes",
             "max_transcript_file_bytes",
             "max_transcript_line_bytes",
+            "metrics_retention_days",
             "notes_backend",
             "prompt_storage",
             "quiet",

@@ -514,3 +514,24 @@ unknown options and outside paths provide no overwrite evidence. The receipt
 is held in memory per worktree. A restart loses it. Repeated text uses the
 existing ordered checkpoint diff and cannot multiply one claim to cover new
 copies. Later edits require their own evidence.
+
+### Three-way helpers that stage a result
+
+A traced `merge-index` or `merge-one-file` can identify a regular-file
+three-way merge when all three object names and modes are present. The
+standard helper must stage the same path through `update-index`. A custom
+merge program must run `git add -- <absolute-output>` in that checkout.
+For `mergetool` the supported shape names one plain path after `--` and
+stages it through `git add`. Tool names, temporary files, backups, conflict
+markers and stage IDs never supply an author.
+
+The worker checks the repository and default index lock before restricting
+the next ordinary commit to existing checkpoint evidence on those paths.
+Git's ordered helper wait can confirm success when the direct writer's
+exit is still in transit. A reported failure vetoes the result. With
+`merge-index -o`, successful paths can survive another helper's failure.
+At most 128 named results are kept per command. Missing receipts, mixed
+repositories, alternate indexes, absent stages, mode changes and ambiguous
+writers are outside this guarantee. No index or tool result is reread.
+This in-memory restriction does not reconstruct provenance of input blobs
+or persist across restart.

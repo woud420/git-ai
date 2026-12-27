@@ -54,7 +54,12 @@ impl ActorDaemonCoordinator {
         super::side_effect_test_hooks::wait(primary).await;
 
         log_write_op_completion(primary, cmd);
-        if matches!(primary, "update-index" | "read-tree" | "merge-file") {
+        if matches!(primary, "update-index" | "read-tree" | "merge-file")
+            || matches!(
+                cmd.index_write,
+                crate::model::domain::IndexWriteEvidence::Merge(_)
+            )
+        {
             self.remember_content_write(cmd);
         }
 

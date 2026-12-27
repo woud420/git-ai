@@ -11,6 +11,7 @@ mod event_handlers;
 mod filter_branch;
 mod frame_helpers;
 mod index_write;
+mod merge_helpers;
 mod transport_targets;
 
 use frame_helpers::{payload_timestamp_ns, select_primary_command};
@@ -40,6 +41,7 @@ pub struct PendingTraceCommand {
     pub index_write: crate::model::domain::IndexWriteEvidence,
     pub index_versions: index_write::IndexVersions,
     bisect_checkout: bisect::BisectCheckoutCapture,
+    merge_helper: Option<Box<merge_helpers::Capture>>,
     filter_branch: Option<Box<filter_branch::Capture>>,
     pub invocation_worktree: Option<PathBuf>,
     pub worktree: Option<PathBuf>,
@@ -208,6 +210,9 @@ impl<B: GitBackend> TraceNormalizer<B> {
 
         if let Some(pending) = self.state.pending.get_mut(&root_sid) {
             pending.bisect_checkout.observe(payload, sid, &root_sid, ts);
+            if let Some(capture) = &mut pending.merge_helper {
+                capture.observe(event, payload, sid, &root_sid);
+            }
             if let Some(capture) = &mut pending.filter_branch {
                 capture.observe(event, payload, sid, &root_sid);
             }

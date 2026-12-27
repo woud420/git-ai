@@ -44,7 +44,15 @@ pub enum IndexWriteEvidence {
     Exact(PathBuf),
     // Only identifies a routed worktree checkout. Never proves an index write.
     CheckoutRead(PathBuf),
+    Merge(Box<MergedPaths>),
     Conflicting,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergedPaths {
+    pub worktree: PathBuf,
+    pub lock: PathBuf,
+    pub paths: std::collections::BTreeSet<String>,
 }
 
 impl IndexWriteEvidence {

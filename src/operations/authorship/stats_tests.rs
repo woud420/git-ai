@@ -53,7 +53,14 @@ fn stats_warns_once_per_malformed_diff_and_never_for_display() {
         .finish();
     let patch =
         "diff --git a/a b/a\n+++ b/a\n@@ broken\n+body text\ndiff --git a/b b/b\n+++ b/b\n@@ bad";
+    // Register both interests so tracing checks the current thread's subscriber.
+    // With just one, a silent thread can cache "never" for this shared callsite.
+    let _silent = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new());
     tracing::subscriber::with_default(subscriber, || {
+        // Exercise the registration order that lost this warning in parallel runs.
+        std::thread::spawn(move || parse_stats_hunks(patch))
+            .join()
+            .unwrap();
         parse_stats_hunks("+++ b/ok\n@@ -1 +1 @@\n+ok");
         parse_diff_hunks(patch).unwrap();
         parse_stats_hunks(patch);

@@ -2,10 +2,10 @@ use crate::error::GitAiError;
 use crate::model::authorship_log::{LineRange, metadata_key};
 use crate::model::authorship_log_serialization::{AttestationEntry, AuthorshipLog};
 use crate::model::imara_diff_utils::content_eq_ignoring_line_endings;
-use crate::model::working_log::{Checkpoint, InitialAttributions, WorkingLogEntry};
+use crate::model::working_log::{Checkpoint, CheckpointKind, InitialAttributions, WorkingLogEntry};
 use crate::operations::authorship::checkpoint_history::historical_attributions;
 use crate::operations::authorship::virtual_attribution::{
-    CommitRenames, VirtualAttributions, diff_hunks_between_contents,
+    CommitRenames, VirtualAttributions, diff_hunks_between_contents, restrict_recovery_to_changes,
 };
 use crate::operations::git::repo_storage::PersistedWorkingLog;
 use crate::operations::git::repository::{Repository, batch_read_paths_at_treeishes};
@@ -19,6 +19,7 @@ pub(super) struct CheckpointEvidence<'a> {
     pub attribution_metadata: &'a VirtualAttributions,
     pub observed: &'a HashMap<String, String>,
     pub renames: &'a CommitRenames,
+    pub is_merge_commit: bool,
 }
 
 impl CheckpointEvidence<'_> {
@@ -57,12 +58,14 @@ impl CheckpointEvidence<'_> {
             .collect();
         let contents = batch_read_paths_at_treeishes(repo, &requests)?;
         let mut history: HashMap<String, Vec<&WorkingLogEntry>> = HashMap::new();
+        let mut before_edit = HashMap::new();
         for checkpoint in self.checkpoints {
             for entry in &checkpoint.entries {
-                history
-                    .entry(entry.file.nfc().collect())
-                    .or_default()
-                    .push(entry);
+                let path: String = entry.file.nfc().collect();
+                if self.is_merge_commit && checkpoint.kind == CheckpointKind::Human {
+                    before_edit.insert(path.clone(), entry);
+                }
+                history.entry(path).or_default().push(entry);
             }
         }
 
@@ -158,6 +161,25 @@ impl CheckpointEvidence<'_> {
                     .flat_map(|range| range.remove(removed))
                     .collect();
             }
+        }
+        // Apply this only to recovery, after stale claims have been reconciled.
+        // A merge can reuse a resolution before an agent starts editing.
+        // Adjacency and timestamps cannot identify the earlier writer.
+        for (file, entry) in before_edit {
+            let Some(ranges) = recovery_hunks
+                .get_mut(&file)
+                .filter(|ranges| !ranges.is_empty())
+            else {
+                continue;
+            };
+            let Some((path, _)) = observed.get(&file) else {
+                continue;
+            };
+            let Some(committed) = contents.get(&(commit.to_owned(), (*path).clone())) else {
+                continue;
+            };
+            let before = self.working_log.get_file_version(&entry.blob_sha)?;
+            restrict_recovery_to_changes(ranges, diff_hunks_between_contents(&before, committed));
         }
         // Projection prunes metadata for unstaged sessions. Restoring an earlier
         // checkpoint must restore its identity as well as its line ranges.

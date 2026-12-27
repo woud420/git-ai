@@ -305,19 +305,23 @@ impl MovedLines {
             let Some(ranges) = hunks.get_mut(&path) else {
                 continue;
             };
-            let new_lines: HashSet<_> = changes
-                .into_iter()
-                .flat_map(|h| h.new_start..h.new_start.saturating_add(h.new_count))
-                .collect();
-            let changed: Vec<_> = ranges
-                .iter()
-                .flat_map(LineRange::expand)
-                .filter(|line| new_lines.contains(line))
-                .collect();
-            *ranges = LineRange::compress_lines(&changed);
+            restrict_recovery_to_changes(ranges, changes);
         }
         hunks.retain(|_, ranges| !ranges.is_empty());
     }
+}
+
+pub(crate) fn restrict_recovery_to_changes(ranges: &mut Vec<LineRange>, changes: Vec<DiffHunk>) {
+    let new_lines: HashSet<_> = changes
+        .into_iter()
+        .flat_map(|h| h.new_start..h.new_start.saturating_add(h.new_count))
+        .collect();
+    let changed: Vec<_> = ranges
+        .iter()
+        .flat_map(LineRange::expand)
+        .filter(|line| new_lines.contains(line))
+        .collect();
+    *ranges = LineRange::compress_lines(&changed);
 }
 
 /// The last checkpoint that saw each path, and the last that made claims on it.

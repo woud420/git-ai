@@ -132,6 +132,61 @@ where
     })?
 }
 
+/// TestRepo's dedicated daemon holds the first wave of real checkpoint file
+/// tasks until all four workers have entered. Elapsed time is never a score.
+#[cfg(feature = "test-support")]
+pub(crate) mod checkpoint_probe {
+    use std::io::Write;
+    use std::sync::{Condvar, Mutex};
+    use std::time::Duration;
+
+    struct State {
+        active: usize,
+        released: bool,
+    }
+
+    static STATE: Mutex<State> = Mutex::new(State {
+        active: 0,
+        released: false,
+    });
+    static READY: Condvar = Condvar::new();
+
+    pub(crate) struct FileWork;
+
+    pub(crate) fn enter() -> Option<FileWork> {
+        let path = std::env::var_os("GIT_AI_TEST_CHECKPOINT_POOL_LOG")?;
+        if !std::path::Path::new(&path).exists() {
+            return None;
+        }
+        assert_eq!(
+            tokio::runtime::Handle::current().id(),
+            super::runtime().handle().id()
+        );
+        let mut state = STATE.lock().unwrap();
+        state.active += 1;
+        let mut log = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+        writeln!(log, "{}", state.active).unwrap();
+        if !state.released {
+            // The timeout only breaks a deadlock if file processing becomes
+            // serial. The test still fails when fewer than four workers arrive.
+            let (mut state, _) = READY
+                .wait_timeout_while(state, Duration::from_secs(30), |state| {
+                    !state.released && state.active < 4
+                })
+                .unwrap();
+            state.released = true;
+            READY.notify_all();
+        }
+        Some(FileWork)
+    }
+
+    impl Drop for FileWork {
+        fn drop(&mut self) {
+            STATE.lock().unwrap().active -= 1;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,6 +248,7 @@ mod tests {
 
     #[test]
     fn helper_runtime_blocking_pool_is_memory_bounded() {
+        assert_eq!(HELPER_RUNTIME_MAX_BLOCKING_THREADS, 4);
         assert_eq!(
             peak_blocking_concurrency(runtime(), 8, HELPER_RUNTIME_MAX_BLOCKING_THREADS),
             HELPER_RUNTIME_MAX_BLOCKING_THREADS,

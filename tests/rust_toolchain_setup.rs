@@ -83,7 +83,11 @@ fn filtered_workflows_watch_shared_setup() {
             let selector = fs::read_to_string(root.join("scripts/ci/pr_paths.py")).unwrap();
             assert!(selector.contains("\".github/actions/setup-rust/\""));
             assert!(contents.contains("python3 scripts/ci/pr_paths.py"));
-            assert!(contents.contains("\n  pull_request:\n  push:\n"));
+            assert!(
+                contents
+                    .replace("\r\n", "\n")
+                    .contains("\n  pull_request:\n  push:\n")
+            );
         }
         assert_eq!(
             contents.matches("'.github/actions/setup-rust/**'").count(),

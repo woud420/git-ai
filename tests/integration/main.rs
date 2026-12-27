@@ -90,6 +90,7 @@ mod gix_config_tests;
 mod http_proxy;
 mod ignore_prompts;
 mod ignore_unit;
+mod index_evidence;
 mod initial_attributions;
 mod install_hooks_comprehensive;
 mod install_manifest;

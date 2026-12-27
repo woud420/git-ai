@@ -240,6 +240,32 @@ force/patch/ours/theirs forms, omitted sources or separators, pathspec files,
 directories, and recovery from arbitrary sources retain their existing paths.
 Native Git execution, output, and exit status remain unchanged.
 
+### Index-only publication and explicit blob replacement
+
+A successful root `read-tree` or `update-index --cacheinfo` /
+`--index-info` can stage bytes that never existed in the worktree. The
+normalizer uses the existing index-write receipt. In the ordered worker,
+a matching default `index.lock` and repository consent mark the next
+ordinary post-commit projection for stricter reconciliation. This adds no
+Git calls or ingestion reads. The marker alone cannot grant attribution or
+write a note.
+
+For named cache entries Git supplies repository-relative paths. Repeated
+writes accumulate up to 4,096 paths per worktree. Beyond that bound, for
+opaque stdin, or after a tree read, the same guard applies to all projected
+paths whose checkpoint and committed contents differ. The existing batched
+tree read and historical checkpoint matcher determine which added lines still
+have evidence. Unmatched committed additions stay out of adjacent recovery.
+Working-log carryover and known-human boundaries retain their existing roles.
+
+The marker lives in memory and is consumed by the next ordinary projection.
+It cannot reconstruct inputs lost across a restart. No source-tree attribution
+is inferred from stdin, sparse entries, conflict stages, alternate index files
+or a later view of the index. Alternate-index publication, commands without a
+root-owned default receipt and exact tree provenance remain outside this
+profile. Flag and stat changes leave projection alone. Native Git still
+decides whether a read, merge or removal succeeds.
+
 ### Bounded explicit restore discard
 
 Successful `git restore --source <full-oid> --staged --worktree -- <path>`

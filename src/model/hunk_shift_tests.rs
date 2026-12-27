@@ -72,6 +72,20 @@ fn malformed_hunk_headers_are_rejected() {
 }
 
 #[test]
+fn hunk_overflow_rejects_unrepresentable_end_on_either_side() {
+    for header in [
+        "@@ -4294967295,0 +1 @@",
+        "@@ -1 +4294967295,2 @@",
+        "@@ -4294967294,2 +1 @@",
+        "@@ -1 +4294967295,0 @@",
+    ] {
+        assert!(parse_hunk_header(header).is_none(), "{header}");
+    }
+    let last = parse_hunk_header("@@ -4294967294,1 +1 @@").unwrap();
+    assert_eq!((last.old_start, last.old_count), (u32::MAX - 1, 1));
+}
+
+#[test]
 fn test_parse_hunk_header_invalid() {
     assert!(parse_hunk_header("not a hunk").is_none());
     assert!(parse_hunk_header("@@ garbage @@").is_none());

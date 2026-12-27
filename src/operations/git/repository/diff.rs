@@ -6,7 +6,7 @@ use super::MAX_PATHSPEC_ARGS;
 use super::core::Repository;
 use crate::clients::git_cli::{InternalGitProfile, exec_git, exec_git_with_profile};
 use crate::error::GitAiError;
-use crate::model::hunk_shift::{is_hunk_header, parse_hunk_header};
+use crate::model::hunk_shift::{HunkCursor, is_hunk_header, parse_hunk_header};
 use crate::operations::git::path_format::parse_diff_path_from_header_line;
 use std::collections::{HashMap, HashSet};
 use unicode_normalization::UnicodeNormalization;
@@ -230,7 +230,7 @@ struct ParsedDiffAddedLines {
 }
 
 struct ActiveDiffHunk {
-    new_line: u32,
+    cursor: HunkCursor,
     is_pure_insertion: bool,
 }
 
@@ -273,26 +273,24 @@ fn parse_diff_added_lines_internal(diff_output: &str) -> ParsedDiffAddedLines {
             // Deleted files still contribute to the count with +++ /dev/null.
             total_deleted += header.old_count as usize;
             current_hunk = Some(ActiveDiffHunk {
-                new_line: header.new_start,
+                cursor: header.cursor(),
                 is_pure_insertion: header.old_count == 0,
             });
         } else if let Some(hunk) = current_hunk.as_mut() {
-            if line.starts_with('+') {
-                if let Some(ref file) = current_file {
-                    result.entry(file.clone()).or_default().push(hunk.new_line);
-                    if hunk.is_pure_insertion {
-                        insertion_lines
-                            .entry(file.clone())
-                            .or_default()
-                            .push(hunk.new_line);
-                    }
+            let Some((_, new_line)) = hunk.cursor.take_line(line) else {
+                skip_file = true;
+                continue;
+            };
+            if line.starts_with('+')
+                && let Some(file) = &current_file
+            {
+                result.entry(file.clone()).or_default().push(new_line);
+                if hunk.is_pure_insertion {
+                    insertion_lines
+                        .entry(file.clone())
+                        .or_default()
+                        .push(new_line);
                 }
-                hunk.new_line += 1;
-            } else if line.starts_with('-') || line.starts_with('\\') {
-                // Removed lines and "\ No newline at end of file" markers do
-                // not advance the new-file line cursor.
-            } else {
-                hunk.new_line += 1;
             }
         }
     }
@@ -412,6 +410,19 @@ mod reuse_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hunk_overflow_stops_added_lines_until_the_next_file() {
+        for body in ["+bad", " context"] {
+            let patch = format!(
+                "+++ b/f\n@@ -1,0 +4294967294 @@\n+last\n{body}\n@@ -2 +2 @@\n+tail\ndiff --git a/g b/g\n+++ b/g\n@@ -1 +1 @@\n+ok"
+            );
+            let parsed = parse_diff_added_lines_internal(&patch);
+            assert_eq!(parsed.all_lines["f"], [u32::MAX - 1]);
+            assert_eq!(parsed.insertion_lines["f"], [u32::MAX - 1]);
+            assert_eq!(parsed.all_lines["g"], [1]);
+        }
+    }
 
     #[test]
     fn test_parse_git_version_standard() {

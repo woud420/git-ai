@@ -40,12 +40,46 @@ pub fn parse_hunk_header(line: &str) -> Option<DiffHunk> {
         return None;
     }
 
+    // Empty ranges still need a representable line after the insertion point.
+    old_start.checked_add(old_count.max(1))?;
+    new_start.checked_add(new_count.max(1))?;
+
     Some(DiffHunk {
         old_start,
         old_count,
         new_start,
         new_count,
     })
+}
+
+#[derive(Default)]
+pub(crate) struct HunkCursor {
+    old: u32,
+    new: u32,
+}
+
+impl DiffHunk {
+    pub(crate) fn cursor(&self) -> HunkCursor {
+        HunkCursor {
+            old: self.old_start,
+            new: self.new_start,
+        }
+    }
+}
+
+impl HunkCursor {
+    /// Return the coordinates before this line, only if both next positions fit.
+    /// A damaged patch can have more body lines than its header declared.
+    pub(crate) fn take_line(&mut self, line: &str) -> Option<(u32, u32)> {
+        let (old, new) = (self.old, self.new);
+        match line.as_bytes().first() {
+            Some(b'-') => self.old = old.checked_add(1)?,
+            Some(b'+') => self.new = new.checked_add(1)?,
+            Some(b' ') => (self.old, self.new) = (old.checked_add(1)?, new.checked_add(1)?),
+            _ => {}
+        }
+        Some((old, new))
+    }
 }
 
 /// (seg_start, seg_end, offset) — old line range [seg_start, seg_end] inclusive maps to

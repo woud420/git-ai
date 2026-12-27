@@ -349,6 +349,17 @@ fn test_batched_diff_tree_parser_drains_at_production_chunk_boundary() {
 }
 
 #[test]
+fn hunk_overflow_ends_rewrite_evidence_at_the_last_safe_line() {
+    let result = parse_diff_tree_output(
+        "diff --git a/f b/f\n+++ b/f\n@@ -1 +4294967294 @@\n+last\n+bad\n@@ -2 +2 @@\n+tail\ndiff --git a/g b/g\n+++ b/g\n@@ -1 +1 @@\n+ok",
+    );
+    assert!(result.truncated_files.contains("f"));
+    assert_eq!(result.added_lines_by_file["f"], [u32::MAX - 1]);
+    assert_eq!(result.hunks_by_file["f"].len(), 1);
+    assert_eq!(result.added_lines_by_file["g"], [1]);
+}
+
+#[test]
 fn malformed_hunk_limits_rewrite_attribution_to_the_proven_prefix() {
     use crate::model::authorship_log::LineRange;
     use crate::model::authorship_log_serialization::{AttestationEntry, AuthorshipLog};

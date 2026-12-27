@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::clients::git_cli::{exec_git_stdin, exec_git_stdin_streaming};
 use crate::error::GitAiError;
-use crate::model::hunk_shift::{is_hunk_header, parse_hunk_header};
+use crate::model::hunk_shift::{HunkCursor, is_hunk_header, parse_hunk_header};
 use crate::operations::authorship::diff_base::empty_tree_for;
 use crate::operations::git::oid::is_full_oid;
 use crate::operations::git::path_format::{parse_diff_path_from_header_line, unquote_path};
@@ -312,7 +312,7 @@ struct DiffTreeChunkParser {
     current_file: Option<String>,
     skip_file: bool,
     current_rename_from: Option<String>,
-    active_hunk_new_line: Option<u32>,
+    cursor: Option<HunkCursor>,
 }
 
 impl DiffTreeChunkParser {
@@ -321,7 +321,7 @@ impl DiffTreeChunkParser {
             self.skip_file = false;
             self.current_file = None;
             self.current_rename_from = None;
-            self.active_hunk_new_line = None;
+            self.cursor = None;
             return;
         }
         if self.skip_file {
@@ -329,12 +329,12 @@ impl DiffTreeChunkParser {
         }
         if let Some(from_path) = line.strip_prefix("rename from ") {
             self.current_rename_from = Some(unquote_path(from_path));
-            self.active_hunk_new_line = None;
+            self.cursor = None;
         } else if let Some(to_path) = line.strip_prefix("rename to ") {
             if let Some(from_path) = self.current_rename_from.take() {
                 self.result.renames.push((from_path, unquote_path(to_path)));
             }
-        } else if self.active_hunk_new_line.is_none()
+        } else if self.cursor.is_none()
             && let Some(Some(path)) = parse_diff_path_from_header_line(line, "--- ")
                 .or_else(|| parse_diff_path_from_header_line(line, "+++ "))
         {
@@ -349,27 +349,26 @@ impl DiffTreeChunkParser {
                 self.skip_file = true;
                 return;
             };
-            self.active_hunk_new_line = Some(hunk.new_start);
+            self.cursor = Some(hunk.cursor());
             self.result
                 .hunks_by_file
                 .entry(file.clone())
                 .or_default()
                 .push(hunk);
-        } else if let Some(new_line) = self.active_hunk_new_line.as_mut() {
+        } else if let Some(cursor) = self.cursor.as_mut()
+            && let Some(file) = &self.current_file
+        {
+            let Some((_, new_line)) = cursor.take_line(line) else {
+                self.result.truncated_files.insert(file.clone());
+                self.skip_file = true;
+                return;
+            };
             if line.starts_with('+') {
-                if let Some(ref file) = self.current_file {
-                    self.result
-                        .added_lines_by_file
-                        .entry(file.clone())
-                        .or_default()
-                        .push(*new_line);
-                }
-                *new_line += 1;
-            } else if line.starts_with('-') || line.starts_with('\\') {
-                // Removed lines and "\ No newline at end of file" markers do
-                // not advance the new-file line cursor.
-            } else {
-                *new_line += 1;
+                self.result
+                    .added_lines_by_file
+                    .entry(file.clone())
+                    .or_default()
+                    .push(new_line);
             }
         }
     }

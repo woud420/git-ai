@@ -8,6 +8,11 @@ use crate::model::repository::jj_observation_journal::{JjObservationJournal, Rea
 use crate::operations::workspace_context::WorkspaceContext;
 use std::time::Instant;
 
+mod event_replay;
+pub use event_replay::{
+    JjAdmissionReplay, JjAdmissionReplayStep, JjOperationEvent, JjOperationKey,
+};
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod legacy;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -38,6 +43,18 @@ impl ObservedJjSegment {
     }
     pub fn head_closures(&self) -> &[JjHeadClosure] {
         &self.head_closures
+    }
+
+    /// Native operation events in verified parent-first order. Complete v1
+    /// packets can repeat operations from earlier admissions; their keys stay
+    /// identical. Consumers must durably deduplicate before applying effects.
+    pub fn events(&self) -> impl ExactSizeIterator<Item = JjOperationEvent<'_>> {
+        self.local_operations
+            .iter()
+            .map(|evidence| JjOperationEvent {
+                source_id: self.receipt.source_id(),
+                evidence,
+            })
     }
 }
 

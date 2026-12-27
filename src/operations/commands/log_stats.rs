@@ -9,9 +9,9 @@ use crate::operations::authorship::post_commit::{
     StatsCostEstimate, count_line_ranges, should_skip_expensive_post_commit_stats,
 };
 use crate::operations::authorship::stats::{
-    stats_for_commit_stats_from_hunks_with_merge_flag, write_stats_to_terminal,
+    get_stats_hunks, stats_for_commit_stats_from_hunks_with_merge_flag, write_stats_to_terminal,
 };
-use crate::operations::commands::diff::{DiffHunk, get_diff_with_line_numbers};
+use crate::operations::commands::diff::DiffHunk;
 use crate::operations::git::repository::Repository;
 use std::collections::HashMap;
 
@@ -32,7 +32,7 @@ pub(super) fn render_stats(
         .unwrap_or_else(|| empty_tree_for(commit_sha));
 
     // One diff per commit feeds both the size guard and the stats.
-    let hunks = get_diff_with_line_numbers(repo, parent_sha, commit_sha)
+    let hunks = get_stats_hunks(repo, parent_sha, commit_sha)
         .map_err(|e| format!("stats unavailable: {}", e))?;
     if should_skip_expensive_post_commit_stats(&stats_cost_estimate(&hunks, ignore_patterns)) {
         return Err(format!(

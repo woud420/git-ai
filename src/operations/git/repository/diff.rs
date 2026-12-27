@@ -6,7 +6,7 @@ use super::MAX_PATHSPEC_ARGS;
 use super::core::Repository;
 use crate::clients::git_cli::{InternalGitProfile, exec_git, exec_git_with_profile};
 use crate::error::GitAiError;
-use crate::model::hunk_shift::{is_hunk_header, parse_hunk_header};
+use crate::model::hunk_shift::{HunkCursor, HunkWarnings, is_hunk_header, parse_hunk_header};
 use crate::operations::git::path_format::parse_diff_path_from_header_line;
 use std::collections::{HashMap, HashSet};
 use unicode_normalization::UnicodeNormalization;
@@ -47,7 +47,7 @@ impl Repository {
         let output = exec_git_with_profile(&args, InternalGitProfile::PatchParse)?;
         let diff_output = String::from_utf8_lossy(&output.stdout);
 
-        let mut result = parse_diff_added_lines_internal(&diff_output).all_lines;
+        let mut result = added_lines_with_warnings(&diff_output).all_lines;
         post_filter.retain(&mut result);
         Ok(result)
     }
@@ -64,7 +64,7 @@ impl Repository {
         let output = exec_git_with_profile(&args, InternalGitProfile::PatchParse)?;
         let diff_output = String::from_utf8_lossy(&output.stdout);
 
-        let parsed = parse_diff_added_lines_internal(&diff_output);
+        let parsed = added_lines_with_warnings(&diff_output);
         Ok((parsed.all_lines, parsed.total_deleted))
     }
 
@@ -219,18 +219,25 @@ pub(crate) fn parse_numstat_line(line: &str) -> Option<NumstatLine<'_>> {
 pub(crate) fn parse_diff_added_lines(
     diff_output: &str,
 ) -> Result<(HashMap<String, Vec<u32>>, usize), GitAiError> {
-    let parsed = parse_diff_added_lines_internal(diff_output);
+    let parsed = added_lines_with_warnings(diff_output);
     Ok((parsed.all_lines, parsed.total_deleted))
 }
 
+fn added_lines_with_warnings(diff: &str) -> ParsedDiffAddedLines {
+    let parsed = parse_diff_added_lines_internal(diff);
+    parsed.warnings.warn("added-lines");
+    parsed
+}
+
 struct ParsedDiffAddedLines {
+    warnings: HunkWarnings,
     all_lines: HashMap<String, Vec<u32>>,
     insertion_lines: HashMap<String, Vec<u32>>,
     total_deleted: usize,
 }
 
 struct ActiveDiffHunk {
-    new_line: u32,
+    cursor: HunkCursor,
     is_pure_insertion: bool,
 }
 
@@ -252,14 +259,19 @@ fn parse_diff_added_lines_internal(diff_output: &str) -> ParsedDiffAddedLines {
     let mut current_hunk: Option<ActiveDiffHunk> = None;
     let mut total_deleted: usize = 0;
     let mut skip_file = false;
+    let mut warnings = HunkWarnings::default();
+    let mut old_header = None;
 
     for line in diff_output.lines() {
         if line.starts_with("diff --git ") {
             skip_file = false;
+            old_header = None;
             current_file = None;
             current_hunk = None;
         } else if skip_file {
             continue;
+        } else if current_hunk.is_none() && line.starts_with("--- ") {
+            old_header = Some(line);
         } else if current_hunk.is_none()
             && let Some(path_opt) = parse_diff_path_from_header_line(line, "+++ ")
         {
@@ -267,32 +279,40 @@ fn parse_diff_added_lines_internal(diff_output: &str) -> ParsedDiffAddedLines {
             current_hunk = None;
         } else if is_hunk_header(line) {
             let Some(header) = parse_hunk_header(line) else {
+                let old_path = old_header
+                    .and_then(|s| parse_diff_path_from_header_line(s, "--- "))
+                    .flatten();
+                warnings.reject(
+                    current_file
+                        .as_deref()
+                        .or(old_path.as_deref())
+                        .unwrap_or("<unknown>"),
+                    line,
+                );
                 skip_file = true;
                 continue;
             };
             // Deleted files still contribute to the count with +++ /dev/null.
             total_deleted += header.old_count as usize;
             current_hunk = Some(ActiveDiffHunk {
-                new_line: header.new_start,
+                cursor: header.cursor(),
                 is_pure_insertion: header.old_count == 0,
             });
         } else if let Some(hunk) = current_hunk.as_mut() {
-            if line.starts_with('+') {
-                if let Some(ref file) = current_file {
-                    result.entry(file.clone()).or_default().push(hunk.new_line);
-                    if hunk.is_pure_insertion {
-                        insertion_lines
-                            .entry(file.clone())
-                            .or_default()
-                            .push(hunk.new_line);
-                    }
+            let Some((_, new_line)) = hunk.cursor.take_line(line) else {
+                skip_file = true;
+                continue;
+            };
+            if line.starts_with('+')
+                && let Some(file) = &current_file
+            {
+                result.entry(file.clone()).or_default().push(new_line);
+                if hunk.is_pure_insertion {
+                    insertion_lines
+                        .entry(file.clone())
+                        .or_default()
+                        .push(new_line);
                 }
-                hunk.new_line += 1;
-            } else if line.starts_with('-') || line.starts_with('\\') {
-                // Removed lines and "\ No newline at end of file" markers do
-                // not advance the new-file line cursor.
-            } else {
-                hunk.new_line += 1;
             }
         }
     }
@@ -308,6 +328,7 @@ fn parse_diff_added_lines_internal(diff_output: &str) -> ParsedDiffAddedLines {
     }
 
     ParsedDiffAddedLines {
+        warnings,
         all_lines: result,
         insertion_lines,
         total_deleted,
@@ -323,7 +344,7 @@ fn parse_diff_added_lines_internal(diff_output: &str) -> ParsedDiffAddedLines {
 pub fn parse_diff_added_lines_with_insertions(
     diff_output: &str,
 ) -> Result<(HashMap<String, Vec<u32>>, HashMap<String, Vec<u32>>), GitAiError> {
-    let parsed = parse_diff_added_lines_internal(diff_output);
+    let parsed = added_lines_with_warnings(diff_output);
     Ok((parsed.all_lines, parsed.insertion_lines))
 }
 
@@ -357,7 +378,7 @@ pub(crate) fn added_lines_if_pathspecs_cover(
             return None;
         }
     }
-    Some(parse_diff_added_lines_internal(full_diff).all_lines)
+    Some(added_lines_with_warnings(full_diff).all_lines)
 }
 
 /// Paths a diff result must be narrowed to after parsing, when the
@@ -412,6 +433,28 @@ mod reuse_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_hunk_reports_deleted_and_present_paths() {
+        let parsed = parse_diff_added_lines_internal(
+            "--- a/gone\n+++ /dev/null\n@@ bad\n@@ ignored\ndiff --git a/f b/f\n+++ b/f\n@@ broken",
+        );
+        assert_eq!(parsed.warnings.paths, ["gone", "f"]);
+        assert_eq!(parsed.warnings.first_header, "@@ bad");
+    }
+
+    #[test]
+    fn hunk_overflow_stops_added_lines_until_the_next_file() {
+        for body in ["+bad", " context"] {
+            let patch = format!(
+                "+++ b/f\n@@ -1,0 +4294967294 @@\n+last\n{body}\n@@ -2 +2 @@\n+tail\ndiff --git a/g b/g\n+++ b/g\n@@ -1 +1 @@\n+ok"
+            );
+            let parsed = parse_diff_added_lines_internal(&patch);
+            assert_eq!(parsed.all_lines["f"], [u32::MAX - 1]);
+            assert_eq!(parsed.insertion_lines["f"], [u32::MAX - 1]);
+            assert_eq!(parsed.all_lines["g"], [1]);
+        }
+    }
 
     #[test]
     fn test_parse_git_version_standard() {

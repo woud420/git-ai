@@ -2,6 +2,79 @@ use super::*;
 use insta::assert_debug_snapshot;
 
 #[test]
+fn stats_cutoff_matches_post_commit_and_zero_context_cost() {
+    use crate::operations::git::repository::parse_diff_added_lines;
+
+    let patch = "\
+diff --git a/f.txt b/f.txt
+--- a/f.txt
++++ b/f.txt
+@@ -3 +3 @@
+-old
++first
+@@ -20 +20,2 @@
+-old
++middle
++extra
+@@ -36 +37 @@
+-old
++last
+";
+    let damaged = patch.replace("@@ -20 +20,2 @@", "@@ -17,7 +17");
+    for (diff, expected) in [(damaged.as_str(), (1, 1)), (patch, (4, 3))] {
+        let hunks = parse_stats_hunks(diff);
+        let stats = stats_for_commit_stats_from_hunks_with_merge_flag(&[], &hunks, None, false);
+        let (post, _) = post_commit_stats_from_diff(diff, &[], &AuthorshipLog::new());
+        let (added, deleted) = parse_diff_added_lines(diff).unwrap();
+        assert_eq!((added["f.txt"].len(), deleted), expected);
+        for counts in [stats, post] {
+            assert_eq!(
+                (
+                    counts.git_diff_added_lines as usize,
+                    counts.git_diff_deleted_lines as usize
+                ),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn stats_warns_once_per_malformed_diff_and_never_for_display() {
+    use crate::operations::commands::diff_parsing::parse_diff_hunks;
+    use std::io::{Read, Seek};
+
+    let mut log = tempfile::tempfile().unwrap();
+    let writer = log.try_clone().unwrap();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(move || writer.try_clone().unwrap())
+        .finish();
+    let patch =
+        "diff --git a/a b/a\n+++ b/a\n@@ broken\n+body text\ndiff --git a/b b/b\n+++ b/b\n@@ bad";
+    tracing::subscriber::with_default(subscriber, || {
+        parse_stats_hunks("+++ b/ok\n@@ -1 +1 @@\n+ok");
+        parse_diff_hunks(patch).unwrap();
+        parse_stats_hunks(patch);
+    });
+    log.rewind().unwrap();
+    let mut output = String::new();
+    log.read_to_string(&mut output).unwrap();
+    assert_eq!(output.lines().count(), 1, "{output}");
+    for field in [
+        "WARN",
+        "stats",
+        "file_count=2",
+        "paths=[\"a\", \"b\"]",
+        "@@ broken",
+    ] {
+        assert!(output.contains(field), "{output}");
+    }
+    assert!(!output.contains("body text"));
+}
+
+#[test]
 fn test_terminal_stats_display() {
     // Test with mixed human/AI stats
     let stats = CommitStats {

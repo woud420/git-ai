@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::IsTerminal;
 
 use crate::model::diff_json::{Attribution, DiffLineKey, LineSide};
-use crate::model::hunk_shift::{is_hunk_header, parse_hunk_header};
+use crate::model::hunk_shift::{HunkCursor, is_hunk_header, parse_hunk_header};
 use crate::operations::commands::diff_parsing::get_diff_sections_by_file;
 use crate::operations::git::repository::Repository;
 
@@ -49,8 +49,7 @@ fn format_sections(
             continue;
         }
 
-        let mut old_line_num = 0u32;
-        let mut new_line_num = 0u32;
+        let mut cursor = HunkCursor::default();
         let mut in_hunk = false;
         let mut skipping_hunk = false;
 
@@ -62,8 +61,7 @@ fn format_sections(
                 };
                 skipping_hunk = false;
                 in_hunk = true;
-                old_line_num = header.old_start;
-                new_line_num = header.new_start;
+                cursor = header.cursor();
                 result.push_str(&format_line(
                     line,
                     LineType::HunkHeader,
@@ -84,46 +82,26 @@ fn format_sections(
                     None,
                     humans,
                 ));
-            } else if in_hunk && line.starts_with('-') {
-                let key = DiffLineKey {
-                    file: file_path.clone(),
-                    line: old_line_num,
-                    side: LineSide::Old,
+            } else if in_hunk && line.starts_with(['-', '+', ' ']) {
+                let Some((old, new)) = cursor.take_line(line) else {
+                    skipping_hunk = true;
+                    continue;
                 };
-                let attribution = attributions.get(&key);
-                result.push_str(&format_line(
-                    line,
-                    LineType::Deletion,
-                    use_color,
-                    attribution,
-                    humans,
-                ));
-                old_line_num += 1;
-            } else if in_hunk && line.starts_with('+') {
-                let key = DiffLineKey {
-                    file: file_path.clone(),
-                    line: new_line_num,
-                    side: LineSide::New,
+                let (kind, key) = if line.starts_with('-') {
+                    (LineType::Deletion, Some((old, LineSide::Old)))
+                } else if line.starts_with('+') {
+                    (LineType::Addition, Some((new, LineSide::New)))
+                } else {
+                    (LineType::Context, None)
                 };
-                let attribution = attributions.get(&key);
-                result.push_str(&format_line(
-                    line,
-                    LineType::Addition,
-                    use_color,
-                    attribution,
-                    humans,
-                ));
-                new_line_num += 1;
-            } else if in_hunk && line.starts_with(' ') {
-                result.push_str(&format_line(
-                    line,
-                    LineType::Context,
-                    use_color,
-                    None,
-                    humans,
-                ));
-                old_line_num += 1;
-                new_line_num += 1;
+                let attribution = key.and_then(|(number, side)| {
+                    attributions.get(&DiffLineKey {
+                        file: file_path.clone(),
+                        line: number,
+                        side,
+                    })
+                });
+                result.push_str(&format_line(line, kind, use_color, attribution, humans));
             } else if line.starts_with("Binary files") {
                 result.push_str(&format_line(
                     line,
@@ -293,6 +271,22 @@ mod tests {
         assert!(is_diff_header_line("+++ b/file.txt", false));
         assert!(!is_diff_header_line("--- content line", true));
         assert!(!is_diff_header_line("+++ content line", true));
+    }
+
+    #[test]
+    fn hunk_overflow_skips_unrepresentable_lines_in_terminal_output() {
+        for body in ["+first\n+bad", "-first\n-bad", " first\n bad"] {
+            let patch = format!("@@ -4294967294 +4294967294 @@\n{body}\n+tail\n@@ -1 +1 @@\n+next");
+            let text = format_sections(
+                vec![("f".into(), patch)],
+                &HashMap::new(),
+                &BTreeMap::new(),
+                &HashSet::from(["f".into()]),
+                false,
+            );
+            assert!(text.contains("first") && text.contains("+next"));
+            assert!(!text.contains("bad") && !text.contains("tail"));
+        }
     }
 
     #[test]

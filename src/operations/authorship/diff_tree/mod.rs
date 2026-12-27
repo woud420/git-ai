@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::clients::git_cli::{exec_git_stdin, exec_git_stdin_streaming};
 use crate::error::GitAiError;
-use crate::model::hunk_shift::{is_hunk_header, parse_hunk_header};
+use crate::model::hunk_shift::{HunkCursor, HunkWarnings, is_hunk_header, parse_hunk_header};
 use crate::operations::authorship::diff_base::empty_tree_for;
 use crate::operations::git::oid::is_full_oid;
 use crate::operations::git::path_format::{parse_diff_path_from_header_line, unquote_path};
@@ -17,6 +17,7 @@ const DIFF_TREE_STREAM_CHUNK_SIZE: usize = 50;
 pub(crate) struct DiffTreeResult {
     pub hunks_by_file: HashMap<String, Vec<crate::model::hunk_shift::DiffHunk>>,
     pub truncated_files: HashSet<String>,
+    pub(crate) warnings: Option<Box<HunkWarnings>>,
     pub added_lines_by_file: HashMap<String, Vec<u32>>,
     pub renames: Vec<(String, String)>,
 }
@@ -165,7 +166,9 @@ fn compute_diff_tree_stdin(
     let args = build_diff_tree_stdin_args(repo);
     let mut parser = BatchedDiffTreeParser::new(pair_count);
     exec_git_stdin_streaming(&args, stdin_data.as_bytes(), |line| parser.feed_line(line))?;
-    Ok(parser.finish())
+    let results = parser.finish();
+    warn_on_rejected_headers(&results);
+    Ok(results)
 }
 
 /// Batch-compute diff-trees for multiple commit pairs in a single git process.
@@ -205,15 +208,26 @@ pub(super) fn compute_diff_trees_streaming(
     exec_git_stdin_streaming(&args, stdin_data.as_bytes(), |line| {
         parser.feed_line(line);
         if parser.completed_count() >= DIFF_TREE_STREAM_CHUNK_SIZE {
-            apply_chunk(parser.take_completed());
+            let chunk = parser.take_completed();
+            warn_on_rejected_headers(&chunk);
+            apply_chunk(chunk);
         }
     })?;
 
     let tail = parser.take_all();
     if !tail.is_empty() {
+        warn_on_rejected_headers(&tail);
         apply_chunk(tail);
     }
     Ok(())
+}
+
+fn warn_on_rejected_headers(results: &[DiffTreeResult]) {
+    for diff in results {
+        if let Some(warnings) = &diff.warnings {
+            warnings.warn("diff-tree");
+        }
+    }
 }
 
 /// Incremental parser for the output of `git diff-tree --stdin`, which
@@ -312,7 +326,7 @@ struct DiffTreeChunkParser {
     current_file: Option<String>,
     skip_file: bool,
     current_rename_from: Option<String>,
-    active_hunk_new_line: Option<u32>,
+    cursor: Option<HunkCursor>,
 }
 
 impl DiffTreeChunkParser {
@@ -321,7 +335,7 @@ impl DiffTreeChunkParser {
             self.skip_file = false;
             self.current_file = None;
             self.current_rename_from = None;
-            self.active_hunk_new_line = None;
+            self.cursor = None;
             return;
         }
         if self.skip_file {
@@ -329,12 +343,12 @@ impl DiffTreeChunkParser {
         }
         if let Some(from_path) = line.strip_prefix("rename from ") {
             self.current_rename_from = Some(unquote_path(from_path));
-            self.active_hunk_new_line = None;
+            self.cursor = None;
         } else if let Some(to_path) = line.strip_prefix("rename to ") {
             if let Some(from_path) = self.current_rename_from.take() {
                 self.result.renames.push((from_path, unquote_path(to_path)));
             }
-        } else if self.active_hunk_new_line.is_none()
+        } else if self.cursor.is_none()
             && let Some(Some(path)) = parse_diff_path_from_header_line(line, "--- ")
                 .or_else(|| parse_diff_path_from_header_line(line, "+++ "))
         {
@@ -345,31 +359,34 @@ impl DiffTreeChunkParser {
             && let Some(ref file) = self.current_file
         {
             let Some(hunk) = parse_hunk_header(line) else {
+                self.result
+                    .warnings
+                    .get_or_insert_with(Default::default)
+                    .reject(file, line);
                 self.result.truncated_files.insert(file.clone());
                 self.skip_file = true;
                 return;
             };
-            self.active_hunk_new_line = Some(hunk.new_start);
+            self.cursor = Some(hunk.cursor());
             self.result
                 .hunks_by_file
                 .entry(file.clone())
                 .or_default()
                 .push(hunk);
-        } else if let Some(new_line) = self.active_hunk_new_line.as_mut() {
+        } else if let Some(cursor) = self.cursor.as_mut()
+            && let Some(file) = &self.current_file
+        {
+            let Some((_, new_line)) = cursor.take_line(line) else {
+                self.result.truncated_files.insert(file.clone());
+                self.skip_file = true;
+                return;
+            };
             if line.starts_with('+') {
-                if let Some(ref file) = self.current_file {
-                    self.result
-                        .added_lines_by_file
-                        .entry(file.clone())
-                        .or_default()
-                        .push(*new_line);
-                }
-                *new_line += 1;
-            } else if line.starts_with('-') || line.starts_with('\\') {
-                // Removed lines and "\ No newline at end of file" markers do
-                // not advance the new-file line cursor.
-            } else {
-                *new_line += 1;
+                self.result
+                    .added_lines_by_file
+                    .entry(file.clone())
+                    .or_default()
+                    .push(new_line);
             }
         }
     }

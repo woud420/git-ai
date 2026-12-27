@@ -565,7 +565,7 @@ fn head_status(repo: &TestRepo, path: &str) -> char {
         .unwrap()
 }
 
-fn checkpointed_move(extra: &str, expected: Vec<ExpectedLine>) {
+fn move_with_checkpoints(extra: &str) -> TestRepo {
     let repo = TestRepo::new();
     track(&repo, &["old.txt"]);
     write(&repo, "old.txt", &format!("{TRACKED}prior\n"));
@@ -577,10 +577,28 @@ fn checkpointed_move(extra: &str, expected: Vec<ExpectedLine>) {
     }
     repo.git_ai(&["checkpoint", "mock_ai", "old.txt", "new.txt"])
         .unwrap();
+    repo
+}
+
+fn checkpointed_move(extra: &str, expected: Vec<ExpectedLine>) {
+    let repo = move_with_checkpoints(extra);
     commit_all(&repo, "move through agent checkpoints");
     assert_eq!(head_status(&repo, "new.txt"), 'R');
     repo.filename("new.txt")
         .assert_committed_lines(tracked_lines_and(expected));
+}
+
+#[test]
+fn mv_carryover_second_edit_after_checkpointed_move_does_not_claim_the_prior_line() {
+    let repo = move_with_checkpoints("");
+    ai_edit(&repo, "new.txt", &format!("{TRACKED}prior\nnew\n"));
+    commit_all(&repo, "move then edit the destination");
+    assert_eq!(head_status(&repo, "new.txt"), 'R');
+    repo.filename("new.txt")
+        .assert_committed_lines(tracked_lines_and(lines![
+            "prior".unattributed_human(),
+            "new".ai()
+        ]));
 }
 
 #[test]

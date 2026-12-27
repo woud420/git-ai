@@ -105,6 +105,7 @@ impl CommitRenames {
         &self,
         checkpoints: &'a [Checkpoint],
         recency: &CheckpointRecency,
+        observed: &HashMap<String, String>,
     ) -> HashMap<String, &'a WorkingLogEntry> {
         let cutoff: HashMap<_, _> = self
             .0
@@ -124,6 +125,13 @@ impl CommitRenames {
             for entry in &checkpoint.entries {
                 let path = nfc(&entry.file);
                 if cutoff.get(&path).is_some_and(|claim| index < *claim) {
+                    // A later edit at the destination can put the source deletion
+                    // before the last claim. Keep the snapshot before that deletion.
+                    if recency.seen.get(&path) == Some(&index)
+                        && observed.get(&entry.file).is_some_and(String::is_empty)
+                    {
+                        continue;
+                    }
                     prior.insert(path, entry);
                 }
             }
@@ -158,7 +166,7 @@ impl CommitRenames {
             checkpoints,
         } = loaded;
         let recency = CheckpointRecency::new(checkpoints);
-        let prior = self.prior_sources(checkpoints, &recency);
+        let prior = self.prior_sources(checkpoints, &recency, observed);
         // Working-log and Git spellings of one path can differ in normalisation.
         let recorded: HashMap<String, String> = observed
             .keys()

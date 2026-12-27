@@ -499,3 +499,18 @@ restoring historical provenance across an interrupted multi-source revert still
 requires explicit persisted source identities. This change does not implement
 abort/skip cleanup: discarding resolution evidence must be distinguished from
 unrelated checkpointed edits that survive the control operation.
+
+### In-place three-way file merges
+
+A native `git merge-file` overwrites its first file on a clean merge and
+can write conflict markers on exit 1 through 127. For an absolute path in the
+checkout or a plain path with an explicit absolute `-C` at its root, the
+worker restricts the next ordinary commit to exact surviving checkpoint lines
+on that path. The commit supplies the immutable result. The worker never
+rereads the merge inputs to infer who wrote a resolution.
+
+Stdout and object-ID mode, binary rejection, ambiguous working directories,
+unknown options and outside paths provide no overwrite evidence. The receipt
+is held in memory per worktree. A restart loses it. Repeated text uses the
+existing ordered checkpoint diff and cannot multiply one claim to cover new
+copies. Later edits require their own evidence.

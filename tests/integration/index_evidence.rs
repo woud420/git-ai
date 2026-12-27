@@ -1,3 +1,5 @@
+mod merge_file;
+
 use crate::repos::test_file::{ExpectedLineExt, TestFile};
 use crate::repos::test_repo::{RawGitCommand, TestRepo, run_raw_git_plumbing};
 use git_ai::operations::daemon::DaemonConfig;

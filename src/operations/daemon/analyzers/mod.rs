@@ -8,6 +8,7 @@ pub(crate) mod checkout_discard;
 pub mod generic;
 pub mod history;
 mod literal_path;
+pub(crate) mod merge_file;
 pub(crate) mod mv_carryover;
 mod orphan_checkout;
 mod removal;

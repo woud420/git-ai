@@ -487,6 +487,53 @@ pub(crate) fn codex_bash_call(repo: &TestRepo, shell_effect: impl FnOnce()) {
     );
 }
 
+#[test]
+fn test_bash_checkpointed_move_with_history_only_credits_new_edits() {
+    let (_dir, database) = isolated_bash_history_db_path();
+    let repo = TestRepo::new_with_daemon_env(&[(
+        "GIT_AI_TEST_BASH_CHECKPOINT_DB_PATH",
+        database.as_str(),
+    )]);
+    let root = repo.canonical_path();
+    let old = root.join("before.txt");
+    let new = root.join("after.txt");
+    fs::write(&old, WINDOW_BODY).unwrap();
+    repo.stage_all_and_commit("track").unwrap();
+    let dirty = WINDOW_BODY.replace("five\n", "five\nprior\n");
+    fs::write(&old, &dirty).unwrap();
+
+    codex_bash_call(&repo, || {
+        fs::rename(&old, &new).unwrap();
+        fs::write(&new, format!("{dirty}new\n")).unwrap();
+    });
+    assert!(
+        !BashHistoryDatabase::open_at_path(Path::new(&database))
+            .unwrap()
+            .all_calls_for_test()
+            .unwrap()
+            .is_empty()
+    );
+    repo.stage_all_and_commit("move and edit").unwrap();
+    assert_only_ai_lines(&repo, "after.txt", &["new"]);
+}
+
+#[test]
+fn test_bash_checkpointed_move_preserves_uncredited_edits() {
+    let repo = TestRepo::new();
+    let root = repo.canonical_path();
+    let old = root.join("before.txt");
+    fs::write(&old, WINDOW_BODY).unwrap();
+    repo.stage_all_and_commit("track").unwrap();
+    fs::write(&old, WINDOW_BODY.replace("five\n", "five\nprior\n")).unwrap();
+
+    codex_bash_call(&repo, || {
+        fs::rename(&old, root.join("after.txt")).unwrap();
+    });
+
+    repo.stage_all_and_commit("move").unwrap();
+    assert_only_ai_lines(&repo, "after.txt", &[]);
+}
+
 /// The shell line is far from the AI line and bash history is off, so only the
 /// shell call's own checkpoint can credit it.
 #[test]

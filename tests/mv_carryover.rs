@@ -565,6 +565,53 @@ fn head_status(repo: &TestRepo, path: &str) -> char {
         .unwrap()
 }
 
+fn checkpointed_move(extra: &str, expected: Vec<ExpectedLine>) {
+    let repo = TestRepo::new();
+    track(&repo, &["old.txt"]);
+    write(&repo, "old.txt", &format!("{TRACKED}prior\n"));
+    repo.git_ai(&["checkpoint", "human", "old.txt", "new.txt"])
+        .unwrap();
+    filesystem_move(&repo, "old.txt", "new.txt");
+    if !extra.is_empty() {
+        write(&repo, "new.txt", &format!("{TRACKED}prior\n{extra}\n"));
+    }
+    repo.git_ai(&["checkpoint", "mock_ai", "old.txt", "new.txt"])
+        .unwrap();
+    commit_all(&repo, "move through agent checkpoints");
+    assert_eq!(head_status(&repo, "new.txt"), 'R');
+    repo.filename("new.txt")
+        .assert_committed_lines(tracked_lines_and(expected));
+}
+
+#[test]
+fn mv_carryover_checkpointed_move_keeps_unclaimed_lines_unclaimed() {
+    checkpointed_move("", lines!["prior".unattributed_human()]);
+}
+
+#[test]
+fn mv_carryover_checkpointed_move_credits_only_new_lines() {
+    checkpointed_move("new", lines!["prior".unattributed_human(), "new".ai()]);
+}
+
+#[test]
+fn mv_carryover_checkpointed_move_keeps_existing_ai_and_known_human_lines() {
+    let repo = TestRepo::new();
+    track(&repo, &["old.txt"]);
+    write(&repo, "old.txt", &format!("{TRACKED}human\n"));
+    repo.git_ai(&["checkpoint", "mock_known_human", "old.txt"])
+        .unwrap();
+    ai_edit(&repo, "old.txt", &format!("{TRACKED}human\nai\n"));
+    repo.git_ai(&["checkpoint", "human", "old.txt", "new.txt"])
+        .unwrap();
+    filesystem_move(&repo, "old.txt", "new.txt");
+    repo.git_ai(&["checkpoint", "mock_ai", "old.txt", "new.txt"])
+        .unwrap();
+    commit_all(&repo, "move with mixed evidence");
+    assert_eq!(head_status(&repo, "new.txt"), 'R');
+    repo.filename("new.txt")
+        .assert_committed_lines(tracked_lines_and(["human".human(), "ai".ai()]));
+}
+
 #[test]
 fn mv_carryover_filesystem_rename_follows_ai_edit() {
     let repo = TestRepo::new();

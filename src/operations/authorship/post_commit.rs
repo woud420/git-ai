@@ -184,12 +184,11 @@ where
         &commit_sha,
         context.precomputed_parent_diff,
     );
-    renames.follow(
+    let moved = renames.follow(
         repo,
         &commit_sha,
         PendingEvidence {
-            checkpoints: &mut loaded.checkpoints,
-            initial: &mut loaded.initial,
+            loaded: &mut loaded,
             attributions: &mut working_va,
             observed: &mut observed_snapshot,
             pathspecs: &mut pathspecs,
@@ -253,6 +252,7 @@ where
     )?;
 
     if options.recover_attribution {
+        moved.restrict_recovery(&mut recovery_hunks);
         crate::operations::authorship::attribution_recovery::recover_attribution(
             repo,
             &parent_sha,
@@ -481,12 +481,11 @@ pub(crate) fn post_commit_amend_with_recovery_timestamps_detailed(
         .await
     })?;
 
-    moves.follow(
+    let moved = moves.follow(
         repo,
         amended_commit,
         PendingEvidence {
-            checkpoints: &mut loaded.checkpoints,
-            initial: &mut loaded.initial,
+            loaded: &mut loaded,
             attributions: &mut working_va,
             observed: &mut final_state_snapshot,
             pathspecs: &mut pathspecs,
@@ -510,7 +509,7 @@ pub(crate) fn post_commit_amend_with_recovery_timestamps_detailed(
     let mut commit_diff = CommitDiffText::new(repo, &parent_sha, amended_commit);
 
     // Fill unattributed lines for background agents
-    let recovery_hunks =
+    let mut recovery_hunks =
         amend_recovery_hunks(repo, original_commit, amended_commit, &mut commit_diff)?;
     crate::operations::authorship::background_agent::fill_unattributed_lines(
         &mut authorship_log,
@@ -518,6 +517,7 @@ pub(crate) fn post_commit_amend_with_recovery_timestamps_detailed(
         &human_author,
     );
 
+    moved.restrict_recovery(&mut recovery_hunks);
     crate::operations::authorship::attribution_recovery::recover_attribution(
         repo,
         &parent_sha,

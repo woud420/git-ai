@@ -549,6 +549,67 @@ fn pending_after_branch_move(commands: &[&[&str]], fast_forward: bool) {
     fixture.assert_committed(&fixture.feature, &[("pending.txt", fast_forward)]);
 }
 
+fn replay_branch_move_command(args: &[&str], restart: bool) {
+    use crate::repos::test_repo::TestRepo;
+    use std::io::Write;
+
+    let mut fixture = LinkedFeature::with_repo(TestRepo::new_dedicated_daemon());
+    fixture.ai_edit(&fixture.feature, "pending.txt");
+    fixture.fast_forward_feature();
+    if restart {
+        fixture.repo.restart_dedicated_daemon_for_test();
+    }
+
+    // Capture the real command, then let the daemon see it only after the
+    // command's own same-tip row is already in the HEAD log.
+    let trace = fixture.worktrees.path().join("operation.trace");
+    fixture
+        .repo
+        .git_without_test_sync_from_working_dir_for_test(
+            &fixture.feature,
+            args,
+            &[("GIT_TRACE2_EVENT", path_arg(&trace))],
+        )
+        .unwrap();
+    let before = fixture.repo.daemon_total_completion_count();
+    let mut socket = git_ai::operations::daemon::open_local_socket_stream_with_timeout(
+        &fixture.repo.daemon_trace_socket_path(),
+        std::time::Duration::from_secs(5),
+    )
+    .unwrap();
+    socket.write_all(&fs::read(&trace).unwrap()).unwrap();
+    socket.flush().unwrap();
+    drop(socket);
+    fixture
+        .repo
+        .wait_for_daemon_total_completion_count(before, before + 1);
+    fixture.repo.sync_daemon_force();
+
+    fixture.commit_all(&fixture.feature, &[]);
+    fixture.repo.sync_daemon_force();
+    fixture.assert_committed(&fixture.feature, &[("pending.txt", true)]);
+}
+
+#[test]
+fn late_unseen_branch_move_before_soft_reset() {
+    replay_branch_move_command(&["reset", "--soft", "HEAD"], false);
+}
+
+#[test]
+fn late_unseen_branch_move_before_switch() {
+    replay_branch_move_command(&["switch", "-c", "topic"], false);
+}
+
+#[test]
+fn late_unseen_branch_move_after_restart_before_soft_reset() {
+    replay_branch_move_command(&["reset", "--soft", "HEAD"], true);
+}
+
+#[test]
+fn late_unseen_branch_move_after_restart_before_switch() {
+    replay_branch_move_command(&["switch", "-c", "topic"], true);
+}
+
 #[test]
 fn unseen_branch_move_before_stash() {
     pending_after_branch_move(&[&["stash", "push", "-u"], &["stash", "pop"]], true);

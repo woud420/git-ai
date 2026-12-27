@@ -55,10 +55,7 @@ pub(super) fn recover(
 /// An identity HEAD row alone does not distinguish a soft reset from a
 /// destructive one. Require the actual command as well as its owned transition.
 pub(super) fn recover_before_reset(cmd: &NormalizedCommand) -> Result<(), GitAiError> {
-    let args = cmd.invoked_args.as_slice();
-    if cmd.exit_code != 0
-        || !(args == ["HEAD"] || args == ["--soft", "HEAD"] || args == ["--mixed", "HEAD"])
-    {
+    if !super::ref_cursor::preserves_pending_reset(cmd) {
         return Ok(());
     }
     let Some(change) = cmd

@@ -120,3 +120,65 @@ fn unseen_moves_requires_the_unique_owned_identity_boundary() {
     unrelated.reflog_start_offsets.insert(head_key(git), 1);
     assert_eq!(inspect(&unrelated, &[identity]), None);
 }
+
+#[test]
+fn late_identity_after_an_unseen_move_skips_the_worktree_creation_reset() {
+    for (args, reason) in [
+        (["reset", "--soft", "HEAD"], "reset: moving to HEAD"),
+        (
+            ["switch", "-c", "topic"],
+            "checkout: moving from feature to topic",
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().to_path_buf();
+        let git = root.join(".git");
+        append_reflog(
+            &git,
+            "HEAD",
+            &[
+                CREATED_AT_A,
+                (A, A, "reset: moving to HEAD"),
+                (B, B, reason),
+            ],
+        );
+        append_reflog(&git, FEATURE, &[CREATED_AT_A, (A, B, "")]);
+        fs::write(git.join("HEAD"), format!("ref: {FEATURE}\n")).unwrap();
+        let family = FamilyKey::new(git.to_string_lossy().to_string());
+        let mut state = family_state(&family);
+        state.refs.insert("HEAD".into(), A.into());
+        let mut cursor = RefCursor::new(family.clone());
+        let mut cmd = command_with_worktree(&family, Some(root), &args);
+        cmd.reflog_start_offsets.insert(
+            head_key(&git),
+            fs::metadata(git.join("logs/HEAD")).unwrap().len(),
+        );
+        cursor.enrich_command(&mut cmd, &state).unwrap();
+        assert_eq!(cmd.ref_changes, vec![ref_change("HEAD", B, B)], "{args:?}");
+        cursor.enrich_command(&mut cmd, &state).unwrap();
+        assert!(cmd.ref_changes.is_empty());
+    }
+}
+
+#[test]
+fn late_identity_seed_requires_the_end_of_a_unique_non_destructive_gap() {
+    let temp = tempfile::tempdir().unwrap();
+    let git = temp.path().join(".git");
+    let family = FamilyKey::new(git.to_string_lossy().to_string());
+    let reset = (B, B, "reset: moving to HEAD");
+    let seed = |args: &[&str], rows: &[(&str, &str, &str)], trim: u64| {
+        append_reflog(&git, "HEAD", rows);
+        let offset = fs::metadata(git.join("logs/HEAD")).unwrap().len() - trim;
+        let key = head_key(&git);
+        let mut cmd = command_with_worktree(&family, Some(temp.path().into()), args);
+        cmd.reflog_start_offsets.insert(key.clone(), offset);
+        unseen_moves::late_identity_seed(&cmd, &key, offset)
+    };
+    let mixed = &["reset", "HEAD"];
+    let gap = &[CREATED_AT_A, reset];
+    assert!(seed(mixed, gap, 0).is_some());
+    assert!(seed(mixed, gap, 1).is_none());
+    assert!(seed(&["reset", "--hard", "HEAD"], gap, 0).is_none());
+    assert!(seed(mixed, &[CREATED_AT_A, reset, reset], 0).is_none());
+    assert!(seed(mixed, &[(A, B, "commit: earlier"), reset], 0).is_none());
+}

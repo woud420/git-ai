@@ -42,7 +42,9 @@ pub use types::RefCursor;
 
 pub(crate) use git_history::history_subcommand;
 pub(crate) use reflog_io::capture_reflog_start_offsets_for_worktree;
-pub(crate) use unseen_moves::{branch_tips_unseen_by_head, created_branch};
+pub(crate) use unseen_moves::{
+    branch_tips_unseen_by_head, created_branch, preserves_pending_reset,
+};
 
 // Re-export the module-private items so every submodule's `use super::*;` can
 // see the shared types and free functions defined in sibling modules.

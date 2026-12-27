@@ -78,6 +78,36 @@ pub(crate) fn created_branch(cmd: &NormalizedCommand) -> Option<&str> {
     }
 }
 
+pub(crate) fn preserves_pending_reset(cmd: &NormalizedCommand) -> bool {
+    let args = cmd.invoked_args.as_slice();
+    cmd.exit_code == 0
+        && (args == ["HEAD"] || args == ["--soft", "HEAD"] || args == ["--mixed", "HEAD"])
+}
+
+/// With a cold cursor and a late capture, an earlier reset from worktree
+/// creation can match the same message. Only seed on a unique identity row
+/// ending at the observed offset, immediately after a gap in this HEAD log.
+/// The worker still has to prove the complete branch chain and its ancestry.
+pub(super) fn late_identity_seed(cmd: &NormalizedCommand, key: &str, offset: u64) -> Option<u64> {
+    match cmd.primary_command.as_deref()? {
+        "reset" if preserves_pending_reset(cmd) => {}
+        "switch" if created_branch(cmd).is_some() => {}
+        _ => return None,
+    }
+    let git_dir = git_dir_for_worktree(cmd.worktree.as_deref()?)?;
+    if key != head_key(&git_dir) {
+        return None;
+    }
+    let head = read_reflog_tail(&git_dir.join("logs/HEAD"))?;
+    let row = head.last()?;
+    if row.end_offset != offset || row.old != row.new || !valid_non_zero_oid(&row.new) {
+        return None;
+    }
+    let (index, _) = before_command(&git_dir, &head, &row.new, cmd)?;
+    let previous = head[..index].last()?;
+    (previous.end_offset == row.start_offset && previous.new != row.old).then_some(row.start_offset)
+}
+
 /// Only the command that produced an identity row may look behind it. In
 /// particular a later checkpoint or commit may never skip a hard reset.
 fn before_command(

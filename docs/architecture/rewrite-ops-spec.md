@@ -243,6 +243,12 @@ the stash commit's first parent. Switch uses the branch named on the source
 side of the checkout record. Ambiguous rows, discard operations and other
 commands do not get that exception.
 
+On a cold cursor, a reset or switch can finish before its starting offset
+is sampled. When that offset is the end of the HEAD log, one bounded tail
+read (64 KiB) can identify a unique matching same-tip row immediately after
+a gap. Begin there to avoid selecting the reset from worktree creation.
+The branch and ancestry checks below still apply.
+
 1. Read the end (64 KiB) of the worktree's HEAD log and of its branch's log.
    Git logs the move only for the branch, so the HEAD log shows a gap.
 2. Follow the branch log back, without a break, to the HEAD tip before the gap.

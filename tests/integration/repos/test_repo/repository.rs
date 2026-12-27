@@ -5,6 +5,23 @@ impl TestRepo {
         &self.path
     }
 
+    #[cfg(unix)]
+    pub fn install_subject_rewriting_commit_msg_hook(&self) {
+        let hooks_dir = self.path().join(".git").join("hooks");
+        std::fs::create_dir_all(&hooks_dir).expect("create Git hooks directory");
+
+        let hook_path = hooks_dir.join("commit-msg");
+        crate::repos::write_executable_script(
+            &hook_path,
+            "#!/bin/sh\n\
+         message_file=\"$1\"\n\
+         rewritten=\"$message_file.rewritten\"\n\
+         { printf 'hooked: '; cat \"$message_file\"; } > \"$rewritten\"\n\
+         mv \"$rewritten\" \"$message_file\"\n",
+        )
+        .expect("write commit-msg hook");
+    }
+
     pub fn canonical_path(&self) -> PathBuf {
         self.path
             .canonicalize()

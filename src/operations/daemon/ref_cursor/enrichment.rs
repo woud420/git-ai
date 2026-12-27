@@ -8,7 +8,7 @@ impl RefCursor {
     ) -> Result<HashMap<String, String>, GitAiError> {
         cmd.ref_changes.clear();
         cmd.merge_fast_forward = false;
-        self.initialize_from_command_reflog_start_offsets(cmd)?;
+        let cold_head = self.initialize_from_command_reflog_start_offsets(cmd)?;
         let command_start_refs =
             refs_at_reflog_start_offsets(&self.family, &cmd.reflog_start_offsets)?;
 
@@ -30,7 +30,7 @@ impl RefCursor {
 
         match primary {
             "bisect" => self.enrich_bisect(cmd, state),
-            "commit" => self.enrich_commit(cmd, state),
+            "commit" => self.enrich_commit(cmd, state, cold_head),
             "revert" => self.enrich_revert(cmd, state),
             "reset" => {
                 let args = command_args(cmd);
@@ -83,17 +83,19 @@ impl RefCursor {
         Ok(command_start_refs)
     }
 
-    pub(super) fn initialize_from_command_reflog_start_offsets(
+    /// Return the HEAD offset when this command had no prior cursor there.
+    fn initialize_from_command_reflog_start_offsets(
         &mut self,
         cmd: &NormalizedCommand,
-    ) -> Result<(), GitAiError> {
+    ) -> Result<Option<u64>, GitAiError> {
         // Each command's enrichment starts fresh: a prior command's ingress hint
         // must never bias this command's entry selection.
         self.command_start_hints.clear();
 
         if cmd.reflog_start_offsets.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
+        let mut cold_head = None;
 
         let offsets = cmd
             .reflog_start_offsets
@@ -101,7 +103,11 @@ impl RefCursor {
             .map(|(key, offset)| (key.clone(), *offset))
             .collect::<Vec<_>>();
         for (key, offset) in offsets {
-            if self.offsets.contains_key(&key) {
+            let initialized = self.offsets.contains_key(&key);
+            if !initialized && key.starts_with("worktree:") && key.ends_with(":HEAD") {
+                cold_head = Some(offset);
+            }
+            if initialized {
                 // An authoritative in-order cursor already exists (established by
                 // prior command processing or a checkpoint boundary). The ingress
                 // offset is captured asynchronously and can race ahead of the
@@ -148,7 +154,7 @@ impl RefCursor {
             }
         }
 
-        Ok(())
+        Ok(cold_head)
     }
 
     /// Clamp a cold-start seed offset so it never lands past the command's own
@@ -322,10 +328,11 @@ impl RefCursor {
         }
     }
 
-    pub(super) fn enrich_commit(
+    fn enrich_commit(
         &mut self,
         cmd: &mut NormalizedCommand,
         state: &FamilyState,
+        cold_head: Option<u64>,
     ) -> Result<(), GitAiError> {
         let args = command_args(cmd);
         if is_commit_dry_run(&args) {
@@ -340,39 +347,12 @@ impl RefCursor {
         };
         let expected = self
             .head_expected_transition(cmd, state)
-            .without_old_oid_constraint()
             .with_reflog_messages(commit_reflog_messages(&args, amend));
-        let Some(entry) = self.find_commit_head_entry(cmd, prefixes, expected)? else {
+        let Some(entry) = self.find_commit_head_entry(cmd, prefixes, expected, cold_head)? else {
             return Ok(());
         };
 
         self.consume_head_entry_for_command(cmd, entry)
-    }
-
-    fn find_commit_head_entry(
-        &mut self,
-        cmd: &NormalizedCommand,
-        message_prefixes: &[&str],
-        expected: ExpectedTransition,
-    ) -> Result<Option<CursorEntry>, GitAiError> {
-        // Keep the argv-derived subject as the normal path. A commit-msg hook
-        // can rewrite that subject before Git records it in the reflog, so only
-        // an exact-match miss may use the bounded command-window fallback.
-        if let Some(entry) =
-            self.find_head_entry(cmd.worktree.as_deref(), message_prefixes, expected.clone())?
-        {
-            return Ok(Some(entry));
-        }
-
-        if expected.messages.is_empty() {
-            return Ok(None);
-        }
-
-        self.find_head_entry_in_command_window(
-            cmd,
-            message_prefixes,
-            expected.without_reflog_message_constraint(),
-        )
     }
 
     pub(super) fn consume_head_entry_for_command(

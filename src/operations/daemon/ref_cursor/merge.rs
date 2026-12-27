@@ -7,15 +7,60 @@ impl RefCursor {
         state: &FamilyState,
         command_start_refs: &HashMap<String, String>,
     ) -> Result<(), GitAiError> {
-        let expected = self.head_expected_transition(cmd, state);
-        let Some(entry) = self.find_head_entry(cmd.worktree.as_deref(), &["merge"], expected)?
-        else {
+        let Some((key, path)) = head_reflog(cmd.worktree.as_deref()) else {
             return Ok(());
         };
+        let start = self.reflog_start_offset(&key, &path)?;
+        let args = command_args(cmd);
+        let sources = super::super::analyzers::history::merge_source_args(&args);
+        let window = reflog_timestamp_window(cmd);
+        let expected = self.head_expected_transition(cmd, state);
+        let mut matches = read_reflog_entries(key, &path, "HEAD", start)?
+            .into_iter()
+            .filter(|entry| {
+                !self.entry_consumed(entry)
+                    && expected.matches(entry)
+                    && entry.message.starts_with("merge")
+                    && (written_after_capture(cmd, entry)
+                        || entry
+                            .timestamp_secs
+                            .is_some_and(|secs| window.contains(secs)))
+                    && matches_merge_source(&entry.message, &sources)
+            });
+
+        // Several completed merges can share a late capture offset. A later
+        // target cannot stand in for this one, even within the same second.
+        let Some(entry) = matches.next() else {
+            return Ok(());
+        };
+        if matches.next().is_some() {
+            return Ok(());
+        }
         cmd.merge_fast_forward = is_fast_forward_message(&entry.message)
             && entry_belongs_to_merge(cmd, &entry, command_start_refs);
         self.consume_head_entry_for_command(cmd, entry)
     }
+}
+
+fn matches_merge_source(message: &str, sources: &[&str]) -> bool {
+    let [source] = sources else {
+        return true;
+    };
+    if !is_fast_forward_message(message) {
+        return true;
+    }
+    let Some((action, _)) = message.split_once(':') else {
+        return true;
+    };
+    action
+        .strip_prefix("merge ")
+        .is_some_and(|target| target == *source)
+}
+
+fn written_after_capture(cmd: &NormalizedCommand, entry: &CursorEntry) -> bool {
+    cmd.reflog_start_offsets
+        .get(&entry.key)
+        .is_some_and(|captured| entry.start_offset >= *captured)
 }
 
 /// Git ends the HEAD reflog message of a fast-forward merge with one of these.
@@ -35,11 +80,7 @@ fn entry_belongs_to_merge(
     entry: &CursorEntry,
     command_start_refs: &HashMap<String, String>,
 ) -> bool {
-    let written_after_capture = cmd
-        .reflog_start_offsets
-        .get(&entry.key)
-        .is_some_and(|captured| entry.start_offset >= *captured);
-    written_after_capture
+    written_after_capture(cmd, entry)
         || (command_start_refs.get("HEAD") != Some(&entry.old)
             && entry
                 .timestamp_secs
@@ -105,6 +146,31 @@ mod tests {
         assert!(enrich(&rows, 2).merge_fast_forward);
     }
 
+    #[test]
+    fn delayed_merge_matches_its_own_source() {
+        let rows = [
+            (A, B, FAST_FORWARD),
+            (B, C, "merge feature-two: Fast-forward"),
+        ];
+        let cmd = enrich(&rows, 2);
+        assert!(cmd.merge_fast_forward);
+        assert_eq!(cmd.ref_changes, vec![ref_change("HEAD", A, B)]);
+    }
+
+    #[test]
+    fn ambiguous_late_merges_do_not_move_credit() {
+        let rows = [(A, B, FAST_FORWARD), (B, C, FAST_FORWARD)];
+        let cmd = enrich(&rows, 2);
+        assert!(!cmd.merge_fast_forward);
+        assert!(cmd.ref_changes.is_empty());
+    }
+
+    #[test]
+    fn noop_does_not_claim_a_different_merges_credit() {
+        let cmd = enrich(&[(A, B, "merge feature-two: Fast-forward")], 1);
+        assert!(!cmd.merge_fast_forward);
+        assert!(cmd.ref_changes.is_empty());
+    }
     #[test]
     fn noop_merge_does_not_claim_an_older_fast_forward() {
         let rows = [(A, B, FAST_FORWARD), (B, A, "reset: moving to HEAD~1")];

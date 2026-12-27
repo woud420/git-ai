@@ -160,37 +160,67 @@ impl RefCursor {
         }
     }
 
-    pub(super) fn find_head_entry_in_command_window(
+    pub(super) fn find_commit_head_entry(
         &mut self,
         cmd: &NormalizedCommand,
         message_prefixes: &[&str],
-        expected: ExpectedTransition,
+        mut expected: ExpectedTransition,
+        cold_head: Option<u64>,
     ) -> Result<Option<CursorEntry>, GitAiError> {
         let Some((key, path)) = head_reflog(cmd.worktree.as_deref()) else {
             return Ok(None);
         };
         let start = self.reflog_start_offset(&key, &path)?;
-        let command_window = reflog_timestamp_window(cmd);
-        let candidates = read_reflog_entries(key.clone(), &path, "HEAD", start)?
-            .into_iter()
-            .filter(|entry| {
-                !self.entry_consumed(entry)
-                    && expected.matches(entry)
-                    && message_matches(&entry.message, message_prefixes)
-                    && entry
-                        .timestamp_secs
-                        .is_some_and(|timestamp| command_window.contains(timestamp))
-            })
-            .collect::<Vec<_>>();
-
-        if self.command_start_hints.contains_key(&key) {
-            return Ok(self.select_candidate_with_hint(&key, candidates));
+        let entries = read_reflog_entries(key.clone(), &path, "HEAD", start)?;
+        let known_bases = std::mem::take(&mut expected.old_oids);
+        let transition = expected.clone().without_reflog_message_constraint();
+        let candidates = entries.iter().filter(|entry| {
+            !self.entry_consumed(entry)
+                && transition.matches(entry)
+                && message_matches(&entry.message, message_prefixes)
+        });
+        let exact = self.select_candidate_with_hint(
+            &key,
+            candidates
+                .clone()
+                .filter(|entry| expected.matches(entry))
+                .cloned(),
+        );
+        // A warm cursor already excluded consumed history. Keep the exact
+        // subject even if another command finished before trace delivery.
+        if expected.messages.is_empty()
+            || exact
+                .as_ref()
+                .is_some_and(|entry| cold_head.is_none_or(|offset| entry.start_offset >= offset))
+        {
+            return Ok(exact);
         }
 
-        Ok(match candidates.as_slice() {
-            [entry] => Some(entry.clone()),
-            _ => None,
-        })
+        // A hook can replace the subject. In particular, an exact match BEFORE
+        // the capture may be an older, unrelated commit with the typed subject.
+        // Only a row at the boundary can displace it or be claimed in its place.
+        let window = reflog_timestamp_window(cmd);
+        let mut in_window = candidates
+            .filter(|entry| {
+                entry
+                    .timestamp_secs
+                    .is_some_and(|timestamp| window.contains(timestamp))
+            })
+            .cloned();
+        if let Some(offset) = cold_head {
+            if let Some(row) = self.select_candidate_with_hint(&key, in_window) {
+                return Ok((row.start_offset == offset || row.end_offset == offset).then_some(row));
+            }
+            // A replay may carry a different clock and several commits. An
+            // older subject alone cannot establish which one to consume.
+            return Ok(exact.filter(|row| known_bases.contains(&row.old)));
+        }
+
+        if self.command_start_hints.contains_key(&key) {
+            return Ok(self.select_candidate_with_hint(&key, in_window));
+        }
+        let first = in_window.next();
+        Ok(first.filter(|_| in_window.next().is_none()))
     }
 
     /// Choose among reflog entries that match a command's expected transition,

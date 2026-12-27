@@ -2,6 +2,9 @@
 #[path = "integration/repos/mod.rs"]
 mod repos;
 
+#[path = "commit_tree_update_ref/ref_boundaries.rs"]
+mod ref_boundaries;
+
 // Plumbing-based restacks rewrite commits with `git commit-tree` + `git update-ref`.
 // These tests model that generic Git path directly without an external tool.
 

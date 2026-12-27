@@ -7,36 +7,42 @@ impl RefCursor {
         &mut self,
         cmd: &mut NormalizedCommand,
         state: &FamilyState,
+        start_refs: &HashMap<String, String>,
     ) -> Result<(), GitAiError> {
         let args = command_args(cmd);
         let spec = parse_update_ref_spec(&args)?;
         let Some(spec) = spec else {
+            let Some(reason) = stdin_transaction::reason(&args) else {
+                return Ok(());
+            };
+            // Peek before claiming anything. A transaction writes each ref
+            // at most once. Draining a log here steals neighboring commands.
+            let mut head = None;
             let mut changes = Vec::new();
             if let Some(worktree) = cmd.worktree.as_deref() {
-                while let Some(entry) = self.find_head_entry_without_hint(
+                head = self.find_head_entry_without_hint(
                     Some(worktree),
                     &[],
                     ExpectedTransition::default(),
-                )? {
-                    self.consume_entry(&entry)?;
-                    changes.push(entry_to_ref_change(&entry));
-                }
+                )?;
             }
             for reference in self.discover_common_refs()? {
                 if reference == "HEAD" || reference == "ORIG_HEAD" {
                     continue;
                 }
-                while let Some(entry) = self.find_common_ref_entry_without_hint(
+                if let Some(entry) = self.find_common_ref_entry_without_hint(
                     &reference,
                     ExpectedTransition::default(),
                     &[],
                 )? {
-                    self.consume_entry(&entry)?;
-                    changes.push(entry_to_ref_change(&entry));
+                    changes.push(entry);
                 }
             }
-            dedup_ref_changes(&mut changes);
-            cmd.ref_changes = changes;
+            let owned = stdin_transaction::select(cmd, reason, start_refs, head, changes);
+            for entry in &owned {
+                self.consume_entry(entry)?;
+            }
+            cmd.ref_changes = owned.iter().map(entry_to_ref_change).collect();
             return Ok(());
         };
 
@@ -405,7 +411,7 @@ pub(super) fn parse_update_ref_spec(args: &[String]) -> Result<Option<UpdateRefS
                 }
                 idx += 2;
             }
-            "--create-reflog" | "--no-deref" => {
+            "--create-reflog" | "--no-deref" | "-z" => {
                 idx += 1;
             }
             value if value.starts_with("--message=") => {

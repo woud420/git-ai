@@ -74,7 +74,7 @@ impl RefCursor {
             "history" => self.enrich_history(cmd),
             "branch" => self.enrich_branch(cmd, state),
             "stash" => self.enrich_stash(cmd, state),
-            "update-ref" => self.enrich_update_ref(cmd, state),
+            "update-ref" => self.enrich_update_ref(cmd, state, &command_start_refs),
             _ => Ok(()),
         }?;
 

@@ -181,6 +181,15 @@ so no cursor predates the first traced command.
   used by plumbing-based restacks (`commit-tree` + `update-ref`). Multiple
   same-command ref updates are correlated by OID first, with the command's
   time window only narrowing candidates.
+  With `--stdin`, trace2 omits the transaction body. For a worktree, consider
+  only the first unconsumed row per ref, adjacent to the recorded offset,
+  inside the command window and with the exact reflog reason. Publishing HEAD
+  requires one matching branch row. A target already owned by another ref
+  may be a symbolic switch. Leave that evidence alone, as well as unpaired
+  HEAD writes and partial batches whose accepted subset Git does not report.
+  These checks narrow the existing best effort. They cannot recover the
+  missing stdin or distinguish identical adjacent transactions, manufacture
+  reflogs for unborn refs, or prove a rewrite from reflog maintenance.
 - **pull**: decomposes into fetch + merge/rebase; ownership follows the
   underlying HEAD/branch transitions.
 - **history** (`reword`, `fixup`, `drop`): one ref transaction writes the same

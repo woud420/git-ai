@@ -35,6 +35,7 @@ mod reflog_io;
 mod span_clamping;
 mod stash_target;
 mod stash_update_ref;
+mod stdin_transaction;
 mod types;
 mod unseen_moves;
 

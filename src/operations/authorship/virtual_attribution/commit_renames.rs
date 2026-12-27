@@ -5,11 +5,15 @@ use super::carryover_merge::diff_hunks_between_contents;
 use super::diff_utils::{batch_file_contents, detect_renames_in_commit};
 use super::types::VirtualAttributions;
 use crate::error::GitAiError;
-use crate::model::attribution_tracker::{LineAttribution, line_attributions_to_attributions};
+use crate::model::attribution_tracker::{
+    LineAttribution, attributions_to_line_attributions, line_attributions_to_attributions,
+};
+use crate::model::authorship_log::LineRange;
 use crate::model::hunk_shift::{DiffHunk, apply_hunk_shifts_to_line_attributions};
-use crate::model::working_log::{Checkpoint, InitialAttributions, WorkingLogEntry};
+use crate::model::working_log::{Checkpoint, WorkingLogEntry};
 use crate::operations::authorship::diff_base::is_empty_tree;
 use crate::operations::authorship::diff_tree::DiffTreeResult;
+use crate::operations::git::repo_storage::LoadedWorkingLog;
 use crate::operations::git::repository::Repository;
 use std::collections::{HashMap, HashSet};
 use unicode_normalization::UnicodeNormalization;
@@ -25,9 +29,8 @@ struct Rename {
 pub(crate) struct CommitRenames(HashMap<String, Rename>);
 
 /// Everything the working log recorded for a commit, re-keyed as one unit.
-pub(crate) struct PendingEvidence<'a> {
-    pub checkpoints: &'a mut [Checkpoint],
-    pub initial: &'a mut InitialAttributions,
+pub(crate) struct PendingEvidence<'a, 'log> {
+    pub loaded: &'a mut LoadedWorkingLog<'log>,
     pub attributions: &'a mut VirtualAttributions,
     pub observed: &'a mut HashMap<String, String>,
     pub pathspecs: &'a mut HashSet<String>,
@@ -95,6 +98,47 @@ impl CommitRenames {
         Ok(())
     }
 
+    /// A post-edit checkpoint can cover the entire destination and record a
+    /// deletion at the source. The last source snapshot *before* that claim
+    /// tells us which lines were already there, even when none had an author.
+    fn prior_sources<'a>(
+        &self,
+        checkpoints: &'a [Checkpoint],
+        recency: &CheckpointRecency,
+        observed: &HashMap<String, String>,
+    ) -> HashMap<String, &'a WorkingLogEntry> {
+        let cutoff: HashMap<_, _> = self
+            .0
+            .iter()
+            .filter_map(|(destination, rename)| {
+                let source = nfc(&rename.source);
+                let claim = *recency.claimed.get(destination)?;
+                // A later reuse of the source name is not part of this move.
+                (recency.seen.get(&source)? <= &claim).then_some((source, claim))
+            })
+            .collect();
+        let mut prior = HashMap::new();
+        if cutoff.is_empty() {
+            return prior;
+        }
+        for (index, checkpoint) in checkpoints.iter().enumerate() {
+            for entry in &checkpoint.entries {
+                let path = nfc(&entry.file);
+                if cutoff.get(&path).is_some_and(|claim| index < *claim) {
+                    // A later edit at the destination can put the source deletion
+                    // before the last claim. Keep the snapshot before that deletion.
+                    if recency.seen.get(&path) == Some(&index)
+                        && observed.get(&entry.file).is_some_and(String::is_empty)
+                    {
+                        continue;
+                    }
+                    prior.insert(path, entry);
+                }
+            }
+        }
+        prior
+    }
+
     /// Re-keys evidence recorded under a renamed file's old path to its new
     /// path, as if its checkpoints had been taken there.
     ///
@@ -104,18 +148,25 @@ impl CommitRenames {
         &self,
         repo: &Repository,
         commit_sha: &str,
-        evidence: PendingEvidence<'_>,
-    ) -> Result<(), GitAiError> {
+        evidence: PendingEvidence<'_, '_>,
+    ) -> Result<MovedLines, GitAiError> {
         let PendingEvidence {
-            checkpoints,
-            initial,
+            loaded,
             attributions: pending,
             observed,
             pathspecs,
         } = evidence;
+        let mut moved = MovedLines::default();
         if self.0.is_empty() {
-            return Ok(());
+            return Ok(moved);
         }
+        let LoadedWorkingLog {
+            log,
+            initial,
+            checkpoints,
+        } = loaded;
+        let recency = CheckpointRecency::new(checkpoints);
+        let prior = self.prior_sources(checkpoints, &recency, observed);
         // Working-log and Git spellings of one path can differ in normalisation.
         let recorded: HashMap<String, String> = observed
             .keys()
@@ -126,30 +177,45 @@ impl CommitRenames {
             .0
             .values()
             .filter_map(|rename| Some((rename, recorded.get(&nfc(&rename.source))?)))
-            .filter(|(_, source)| pending.attributions.contains_key(*source))
+            .filter(|(_, source)| {
+                pending.attributions.contains_key(*source) || prior.contains_key(&nfc(source))
+            })
             .collect();
         let requests: Vec<(String, String)> = candidates
             .iter()
             .map(|(rename, _)| (commit_sha.to_string(), rename.destination.clone()))
             .collect();
         let committed = batch_file_contents(repo, &requests)?;
-        let recency = CheckpointRecency::new(checkpoints);
 
         let mut new_paths: HashMap<String, String> = HashMap::new();
         let mut overwritten: HashSet<String> = HashSet::new();
         for ((rename, source), request) in candidates.into_iter().zip(&requests) {
             let committed_content = &committed[request];
-            let Some(source_content) = pending
-                .file_contents
-                .get(source)
-                .filter(|content| share_most_lines(content, committed_content))
-                .cloned()
-            else {
+            let source_key = nfc(source);
+            let (source_content, source_lines) = if let Some(entry) = prior.get(&source_key) {
+                // Read only the persisted checkpoint blob, never the live path.
+                let content = match observed.get(source) {
+                    Some(content) if !content.is_empty() => content.clone(),
+                    _ => log.get_file_version(&entry.blob_sha)?,
+                };
+                let lines = if entry.line_attributions.is_empty() {
+                    attributions_to_line_attributions(&entry.attributions, &content)
+                } else {
+                    entry.line_attributions.clone()
+                };
+                (content, lines)
+            } else if let (Some(content), Some((_, lines))) = (
+                pending.file_contents.get(source),
+                pending.attributions.get(source),
+            ) {
+                (content.clone(), lines.clone())
+            } else {
                 continue;
             };
-            let Some((_, source_lines)) = pending.attributions.remove(source) else {
+            if !share_most_lines(&source_content, committed_content) {
                 continue;
-            };
+            }
+            pending.attributions.remove(source);
             pending.file_contents.remove(source);
             // A deletion checkpoint leaves the old path empty; its claims still
             // describe the content that moved.
@@ -169,16 +235,22 @@ impl CommitRenames {
                 .file_contents
                 .get(&destination)
                 .or_else(|| observed.get(&destination))
-                .filter(|_| recency.destination_is_newer(&nfc(source), &destination_key))
+                .filter(|_| recency.destination_is_newer(&source_key, &destination_key))
                 .filter(|content| share_most_lines(content, committed_content))
                 .cloned();
             let source_is_committed =
-                !recency.claimed.contains_key(&nfc(source)) && !initial.files.contains_key(source);
+                !recency.claimed.contains_key(&source_key) && !initial.files.contains_key(source);
             let (content, lines) = if let Some(content) = edited_after_move {
                 let claims = pending
                     .attributions
                     .get(&destination)
                     .map_or(&[][..], |(_, lines)| lines);
+                if prior.contains_key(&source_key) {
+                    moved.0.insert(
+                        destination_key,
+                        diff_hunks_between_contents(&source_content, committed_content),
+                    );
+                }
                 let lines = continue_claims(&source_content, &source_lines, &content, claims);
                 (content, lines)
             } else if source_is_committed {
@@ -202,7 +274,7 @@ impl CommitRenames {
             move_key(&mut initial.files, source, &destination);
             move_key(&mut initial.file_blobs, source, &destination);
             pathspecs.insert(destination.clone());
-            new_paths.insert(nfc(source), destination);
+            new_paths.insert(source_key, destination);
         }
 
         for checkpoint in checkpoints {
@@ -214,7 +286,37 @@ impl CommitRenames {
                 !overwritten.contains(&path)
             });
         }
-        Ok(())
+        Ok(moved)
+    }
+}
+
+/// Later shell and adjacency recovery must not claim lines that were
+/// already in the checkpoint before the move. Keep normal recovery for
+/// committed lines that actually changed after that boundary.
+#[derive(Default)]
+pub(crate) struct MovedLines(HashMap<String, Vec<DiffHunk>>);
+
+impl MovedLines {
+    pub(crate) fn restrict_recovery(self, hunks: &mut HashMap<String, Vec<LineRange>>) {
+        if self.0.is_empty() {
+            return;
+        }
+        for (path, changes) in self.0 {
+            let Some(ranges) = hunks.get_mut(&path) else {
+                continue;
+            };
+            let new_lines: HashSet<_> = changes
+                .into_iter()
+                .flat_map(|h| h.new_start..h.new_start.saturating_add(h.new_count))
+                .collect();
+            let changed: Vec<_> = ranges
+                .iter()
+                .flat_map(LineRange::expand)
+                .filter(|line| new_lines.contains(line))
+                .collect();
+            *ranges = LineRange::compress_lines(&changed);
+        }
+        hunks.retain(|_, ranges| !ranges.is_empty());
     }
 }
 

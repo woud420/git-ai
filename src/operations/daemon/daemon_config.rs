@@ -106,6 +106,8 @@ pub struct AwaitResult {
     pub(crate) timed_out: bool,
     pub(crate) metrics_remaining: usize,
     pub(crate) notes_remaining: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) commit_links: Option<crate::model::repository::commit_links::LinkStatus>,
 }
 
 pub struct DaemonProcessActiveGuard;

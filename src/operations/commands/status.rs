@@ -35,6 +35,8 @@ struct StatusOutput {
     stats: CommitStats,
     /// Daemon-wide advisory; false also covers an unavailable health probe.
     checkpoint_processing_pending: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    commit_links: Option<crate::model::repository::commit_links::LinkStatus>,
     /// Per-checkpoint session breakdown. Omitted entirely when `--diff-only`
     /// is requested, leaving diff-scoped stats and the pending-work advisory.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -63,7 +65,10 @@ pub fn handle_status(args: &[String]) {
 
 fn run_status(json: bool, diff_only: bool) -> Result<(), GitAiError> {
     let repo = find_repository(&[])?;
-    let checkpoint_processing_pending = pending::checkpoint_processing_pending();
+    let (checkpoint_processing_pending, commit_links) = pending::daemon_status();
+    if !json && let Some(counts) = &commit_links {
+        eprintln!("Commit links: {counts}");
+    }
     if checkpoint_processing_pending && !json {
         eprintln!(
             "Checkpoint processing is pending in the background service; attribution may be incomplete."
@@ -95,6 +100,7 @@ fn run_status(json: bool, diff_only: bool) -> Result<(), GitAiError> {
             let output = StatusOutput {
                 stats: CommitStats::default(),
                 checkpoint_processing_pending,
+                commit_links,
                 checkpoints: if diff_only { None } else { Some(vec![]) },
             };
             let json_str = serde_json::to_string(&output)?;
@@ -191,6 +197,7 @@ fn run_status(json: bool, diff_only: bool) -> Result<(), GitAiError> {
         let output = StatusOutput {
             stats,
             checkpoint_processing_pending,
+            commit_links,
             checkpoints: if diff_only {
                 None
             } else {

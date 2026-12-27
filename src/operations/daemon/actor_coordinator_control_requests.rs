@@ -40,11 +40,27 @@ impl ActorDaemonCoordinator {
                         .map(|v| ControlResponse::ok(None, Some(v)))
                         .map_err(GitAiError::from)
                 }),
-            ControlRequest::StatusDaemon => serde_json::to_value(
-                crate::operations::daemon::health::DaemonHealthSnapshot::capture(self),
-            )
-            .map(|value| ControlResponse::ok(None, Some(value)))
-            .map_err(GitAiError::from),
+            ControlRequest::StatusDaemon => {
+                let health = crate::operations::daemon::health::DaemonHealthSnapshot::capture(self);
+                // Read the destination and capture counters from the running daemon.
+                // Status never initiates delivery or creates the store.
+                let links = if crate::operations::commit_links::enabled() {
+                    tokio::task::spawn_blocking(crate::operations::commit_links::status)
+                        .await
+                        .ok()
+                        .flatten()
+                } else {
+                    None
+                };
+                serde_json::to_value(health)
+                    .map(|mut snapshot| {
+                        if let Some(links) = links {
+                            snapshot["commit_links"] = json!(links);
+                        }
+                        ControlResponse::ok(None, Some(snapshot))
+                    })
+                    .map_err(GitAiError::from)
+            }
             ControlRequest::SnapshotWatermarks { repo_working_dir } => self
                 .watermarks_for_family(repo_working_dir.clone())
                 .await

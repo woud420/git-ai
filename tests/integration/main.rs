@@ -48,6 +48,7 @@ mod claude_code;
 mod cli_parser_rebase_args;
 mod codex;
 mod cold_trace2_repo;
+mod commit_links;
 mod commit_metric_metadata;
 mod commit_msg_hook_rewrite_note_loss;
 mod commit_post_stats_benchmark;

@@ -42,22 +42,34 @@ pub type NoteWriteEntry = (String, String);
 // --- Writes ---
 
 pub fn write_note(repo: &Repository, commit_sha: &str, content: &str) -> Result<(), GitAiError> {
-    match Config::fresh().notes_backend_kind() {
+    let config = Config::fresh();
+    match config.notes_backend_kind() {
         NotesBackendKind::Sqlite => SqliteNoteStore::new().write_note(commit_sha, content),
         NotesBackendKind::Http => HttpNoteStore::new().write_note(commit_sha, content),
         NotesBackendKind::GitNotes => GitNotesStore { repo }.write_note(commit_sha, content),
-    }
+    }?;
+    crate::operations::commit_links::capture(&config, repo, std::iter::once((commit_sha, content)));
+    Ok(())
 }
 
 pub fn write_notes_batch(repo: &Repository, entries: &[NoteWriteEntry]) -> Result<(), GitAiError> {
     if entries.is_empty() {
         return Ok(());
     }
-    match Config::fresh().notes_backend_kind() {
+    let config = Config::fresh();
+    match config.notes_backend_kind() {
         NotesBackendKind::Sqlite => SqliteNoteStore::new().write_notes_batch(entries),
         NotesBackendKind::Http => HttpNoteStore::new().write_notes_batch(entries),
         NotesBackendKind::GitNotes => GitNotesStore { repo }.write_notes_batch(entries),
-    }
+    }?;
+    crate::operations::commit_links::capture(
+        &config,
+        repo,
+        entries
+            .iter()
+            .map(|(sha, content)| (sha.as_str(), content.as_str())),
+    );
+    Ok(())
 }
 
 // --- Reads ---

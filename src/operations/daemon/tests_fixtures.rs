@@ -14,6 +14,7 @@ pub(crate) fn normalized_command(primary: &str, argv: &[&str]) -> NormalizedComm
         worktree: None,
         root_sid: "r".to_string(),
         trace_derived: false,
+        fetch_one: false,
         raw_argv: argv.iter().map(|arg| arg.to_string()).collect(),
         primary_command: Some(primary.to_string()),
         invoked_command: Some(primary.to_string()),

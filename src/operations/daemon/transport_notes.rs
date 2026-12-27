@@ -100,7 +100,7 @@ fn explicit_fetch_pack_source(cmd: &NormalizedCommand) -> Option<String> {
 }
 
 pub(super) fn explicit_fetch_remote(cmd: &NormalizedCommand) -> Option<String> {
-    if cmd.raw_argv.is_empty() {
+    if !cmd.fetch_one || cmd.raw_argv.is_empty() {
         return None;
     }
     let parsed = parsed_invocation_for_normalized_command(cmd);

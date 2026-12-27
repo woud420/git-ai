@@ -197,20 +197,20 @@ fn fetch_sync_never_falls_back_from_a_remote_group() {
     assert!(!marker.exists(), "contacted origin outside the group");
 }
 
-#[test]
-fn fetch_sync_never_falls_back_after_remote_rename() {
-    let (outside, outside_oid, _) = attributed_source_with_message("outside");
-    let (chosen, chosen_oid, _) = attributed_source_with_message("chosen");
+fn fetch_with_config_change(
+    operand: &str,
+    prepare: impl FnOnce(&TestRepo),
+    change: impl FnOnce(&TestRepo),
+) -> TestRepo {
     let temp = tempfile::tempdir().unwrap();
     let gate = temp.path().join("fetch-gate");
     let spec = format!("fetch={}", gate.display());
     let local =
         TestRepo::new_with_daemon_env(&[("GIT_AI_TEST_SIDE_EFFECT_GATE_FOR_COMMAND", &spec)]);
-    add_remote(&local, "origin", &outside);
-    add_remote(&local, "chosen", &chosen);
+    prepare(&local);
     fs::write(&gate, "").unwrap();
     local
-        .git_without_test_sync_for_test(&["fetch", "chosen"], &[])
+        .git_without_test_sync_for_test(&["fetch", operand], &[])
         .unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while !gate.with_extension("entered").exists() {
@@ -220,11 +220,59 @@ fn fetch_sync_never_falls_back_after_remote_rename() {
         );
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    local
-        .git_og(&["remote", "rename", "chosen", "renamed"])
-        .unwrap();
+    change(&local);
     fs::remove_file(&gate).unwrap();
     local.sync_daemon_force();
+    local
+}
+
+#[test]
+fn fetch_sync_does_not_follow_a_group_name_reused_by_a_new_remote() {
+    let (outside, outside_oid, _) = attributed_source_with_message("outside");
+    let (first, first_oid, _) = attributed_source_with_message("first");
+    let (second, second_oid, _) = attributed_source_with_message("second");
+    let local = fetch_with_config_change(
+        "review",
+        |local| {
+            add_remote(local, "first", &first);
+            add_remote(local, "second", &second);
+            local
+                .git_og(&["config", "remotes.review", "first second"])
+                .unwrap();
+        },
+        |local| {
+            local
+                .git_og(&["config", "--unset", "remotes.review"])
+                .unwrap();
+            add_remote(local, "review", &outside);
+        },
+    );
+    for (name, oid) in [("first", first_oid), ("second", second_oid)] {
+        let tracking = format!("refs/remotes/{name}/main");
+        assert_eq!(local.git_og(&["rev-parse", &tracking]).unwrap().trim(), oid);
+    }
+    assert!(
+        local.read_authorship_note(&outside_oid).is_none(),
+        "imported notes from a remote created after the group fetch"
+    );
+}
+
+#[test]
+fn fetch_sync_never_falls_back_after_remote_rename() {
+    let (outside, outside_oid, _) = attributed_source_with_message("outside");
+    let (chosen, chosen_oid, _) = attributed_source_with_message("chosen");
+    let local = fetch_with_config_change(
+        "chosen",
+        |local| {
+            add_remote(local, "origin", &outside);
+            add_remote(local, "chosen", &chosen);
+        },
+        |local| {
+            local
+                .git_og(&["remote", "rename", "chosen", "renamed"])
+                .unwrap();
+        },
+    );
     assert_eq!(
         local
             .git_og(&["rev-parse", "refs/remotes/renamed/main"])

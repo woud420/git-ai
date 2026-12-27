@@ -1,6 +1,6 @@
 /// Replaces the userinfo of every `scheme://userinfo@host` URL in `text` with
 /// `[REDACTED]`, so remote URLs carrying tokens or passwords are safe to print.
-pub(super) fn redact_url_userinfo(text: &str) -> String {
+pub(in crate::operations::commands) fn redact_url_userinfo(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(idx) = rest.find("://") {

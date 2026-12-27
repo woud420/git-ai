@@ -1,3 +1,4 @@
+use super::debug::redact_url_userinfo;
 use crate::error::GitAiError;
 use crate::operations::ci::ci_context::{CiContext, CiEvent, CiRunOptions, CiRunResult};
 use crate::operations::ci::github::{get_github_ci_context, install_github_ci_workflow};
@@ -133,11 +134,17 @@ fn run_ci_context(
             std::process::exit(0);
         }
         Err(e) => {
-            eprintln!("Failed to get {} context: {}", label, e);
+            eprintln!(
+                "Failed to get {label} context: {}",
+                redact_url_userinfo(&e.to_string())
+            );
             std::process::exit(1);
         }
     };
-    tracing::debug!("{} context: {:?}", label, ci_context);
+    tracing::debug!(
+        "{label} context: {}",
+        redact_url_userinfo(&format!("{ci_context:?}"))
+    );
     // Both providers have checked out a local revision. Fetching the target
     // again could resolve a different tip or fail after branch deletion.
     let options = CiRunOptions {
@@ -150,7 +157,10 @@ fn run_ci_context(
             print_ci_result(&result, label);
         }
         Err(e) => {
-            eprintln!("Error running {} context: {}", label, e);
+            eprintln!(
+                "Error running {label} context: {}",
+                redact_url_userinfo(&e.to_string())
+            );
             std::process::exit(1);
         }
     }
@@ -158,7 +168,10 @@ fn run_ci_context(
         tracing::debug!("Skipping teardown (--no-cleanup)");
     } else {
         if let Err(e) = ci_context.teardown() {
-            eprintln!("Error tearing down {} context: {}", label, e);
+            eprintln!(
+                "Error tearing down {label} context: {}",
+                redact_url_userinfo(&e.to_string())
+            );
             std::process::exit(1);
         }
         tracing::debug!("{} context teared down", label);

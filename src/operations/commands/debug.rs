@@ -24,7 +24,8 @@ use git_binary::{
     realpath_for_display,
 };
 use help::print_debug_help;
-use redact::{append_login_user_id, redact_url_userinfo};
+use redact::append_login_user_id;
+pub(super) use redact::redact_url_userinfo;
 use repository::collect_repository_info;
 use self_checks::{append_git_diagnostics, collect_git_diagnostics};
 use system_info::{collect_hardware_info, collect_platform_info, format_bytes};

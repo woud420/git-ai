@@ -97,6 +97,11 @@ fn gitlab_rejects_an_unreachable_remote() {
     let output = mr.run_gitlab(&mr.ci.path().join("missing.git"));
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("Failed to get GitLab CI context"));
+    for output in [&output.stdout, &output.stderr] {
+        let text = String::from_utf8_lossy(output);
+        assert!(!text.contains("gitlab-ci-token:job@"));
+        assert!(!text.contains("oauth2:project@"));
+    }
     let notes = run_real_git(&[
         "-C",
         path_str(mr.remote.path()),

@@ -19,8 +19,23 @@ pub(crate) fn branch_tips_unseen_by_head(
     common_dir: &Path,
     base: &str,
     branch: Option<&str>,
+    same_head: Option<&NormalizedCommand>,
 ) -> Option<Vec<String>> {
-    let branch = match branch {
+    let head_log = read_reflog_tail(&git_dir.join("logs").join("HEAD"))?;
+    let (gap, original_branch) = if let Some(cmd) = same_head {
+        before_command(git_dir, &head_log, base, cmd)?
+    } else {
+        if head_log.last()?.new == base {
+            return None;
+        }
+        // Later commands may already be logged at processing time.
+        let gap = head_log
+            .iter()
+            .rposition(|row| row.old == base && row.new != base)
+            .unwrap_or(head_log.len());
+        (gap, None)
+    };
+    let branch = match original_branch.as_deref().or(branch) {
         Some(branch) => branch.to_string(),
         None => match FastRefReader::new(git_dir, common_dir).try_read_head()? {
             HeadKind::Symbolic(branch) => branch,
@@ -28,16 +43,6 @@ pub(crate) fn branch_tips_unseen_by_head(
         },
     };
 
-    let head_log = read_reflog_tail(&git_dir.join("logs").join("HEAD"))?;
-    if head_log.last()?.new == base {
-        return None;
-    }
-    // Work runs after the fact, so commands that started at `base` may already
-    // be logged. The gap, if any, is just before the first of them.
-    let gap = head_log
-        .iter()
-        .rposition(|record| record.old == base && record.new != base)
-        .unwrap_or(head_log.len());
     let logged_head = &head_log[..gap].last()?.new;
     if logged_head == base {
         return None;
@@ -60,6 +65,78 @@ pub(crate) fn branch_tips_unseen_by_head(
         }
     }
     None
+}
+
+/// A successful switch that creates a branch at the current tip. Explicit
+/// start points and discard flags do not have that contract.
+pub(crate) fn created_branch(cmd: &NormalizedCommand) -> Option<&str> {
+    match cmd.invoked_args.as_slice() {
+        [flag, branch] if cmd.exit_code == 0 && matches!(flag.as_str(), "-c" | "--create") => {
+            Some(branch)
+        }
+        _ => None,
+    }
+}
+
+/// Only the command that produced an identity row may look behind it. In
+/// particular a later checkpoint or commit may never skip a hard reset.
+fn before_command(
+    git_dir: &Path,
+    head: &[ReflogRecord],
+    base: &str,
+    cmd: &NormalizedCommand,
+) -> Option<(usize, Option<String>)> {
+    let switch = cmd.primary_command.as_deref() == Some("switch");
+    let window = reflog_timestamp_window(cmd);
+    let mut candidates = head.iter().enumerate().filter(|(_, row)| {
+        row.old == base
+            && row.new == base
+            && row
+                .timestamp_secs
+                .is_some_and(|stamp| window.contains(stamp))
+            && if switch {
+                row.message.starts_with("checkout: moving from ")
+            } else {
+                row.message == "reset: moving to HEAD"
+            }
+    });
+    let (index, row) = candidates.next()?;
+    if candidates.next().is_some() {
+        return None;
+    }
+    if let Some(offset) = cmd.reflog_start_offsets.get(&head_key(git_dir))
+        && *offset != row.start_offset
+        && *offset != row.end_offset
+    {
+        return None;
+    }
+    if switch {
+        let (from, to) = row
+            .message
+            .strip_prefix("checkout: moving from ")?
+            .split_once(" to ")?;
+        if to != created_branch(cmd)?
+            || from.is_empty()
+            || from == "HEAD"
+            || is_valid_git_oid(from)
+            || from.contains("..")
+            || !from
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"/_-.".contains(&c))
+        {
+            return None;
+        }
+        return Some((index, Some(format!("refs/heads/{from}"))));
+    }
+    // The current branch can stand in for the original branch only while
+    // no later checkout has changed which branch HEAD names.
+    if head[index + 1..]
+        .iter()
+        .any(|row| row.message.starts_with("checkout:"))
+    {
+        return None;
+    }
+    Some((index, None))
 }
 
 fn read_reflog_tail(path: &Path) -> Option<Vec<ReflogRecord>> {

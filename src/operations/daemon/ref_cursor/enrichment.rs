@@ -61,7 +61,8 @@ impl RefCursor {
                 state,
                 &["checkout:", "switch:"],
                 ExpectedTransition {
-                    allow_identity: super::super::analyzers::switch_discard::target(cmd).is_some(),
+                    allow_identity: super::super::analyzers::switch_discard::target(cmd).is_some()
+                        || created_branch(cmd).is_some(),
                     ..self.head_expected_transition(cmd, state)
                 },
             ),

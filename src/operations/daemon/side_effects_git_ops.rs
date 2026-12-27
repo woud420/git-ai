@@ -126,8 +126,17 @@ impl ActorDaemonCoordinator {
                         })
                 });
                 if let Some(stash_sha) = resolved_stash {
-                    let push_head =
-                        stash_base_head(&repo, stash_sha).or_else(|| head.map(ToOwned::to_owned));
+                    let stash_base = stash_base_head(&repo, stash_sha);
+                    if cmd.exit_code == 0
+                        && matches!(kind, crate::model::domain::StashOpKind::Push)
+                        && cmd.ref_changes.iter().any(|change| {
+                            change.reference == "refs/stash" && change.new == stash_sha
+                        })
+                        && let Some(base) = stash_base.as_deref()
+                    {
+                        super::stranded_working_log::recover(&repo, base, Some(cmd))?;
+                    }
+                    let push_head = stash_base.or_else(|| head.map(ToOwned::to_owned));
                     if let Some(head_sha) = push_head.as_deref() {
                         let (pathspecs, keep_index) = Self::stash_push_options_from_command(cmd);
                         crate::operations::authorship::rewrite_stash::handle_stash_create(

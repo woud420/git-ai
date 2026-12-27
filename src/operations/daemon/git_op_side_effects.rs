@@ -176,6 +176,19 @@ pub fn apply_checkout_switch_working_log_side_effect(
         }
     }
 
+    if cmd.primary_command.as_deref() == Some("switch")
+        && super::ref_cursor::created_branch(cmd).is_some()
+        && old_head == new_head
+        && is_non_zero_oid(&old_head)
+        && cmd
+            .ref_changes
+            .iter()
+            .any(|change| change.reference == "HEAD")
+        && repo.is_collection_allowed(&crate::config::Config::fresh())
+    {
+        return super::stranded_working_log::recover(&repo, &old_head, Some(cmd));
+    }
+
     if old_head == new_head
         && is_non_zero_oid(&old_head)
         && super::analyzers::switch_discard::target(cmd).is_some()

@@ -290,10 +290,12 @@ pub(super) fn rebase_start_marker_for_explicit_branch<'a>(
 /// way checkpoints do when they write it, without running git.
 pub(super) fn working_log_base_oids(worktree: &Path) -> HashSet<String> {
     let mut out = HashSet::new();
-    let Ok(repo) = discover_repository_in_path_no_git_exec(worktree) else {
+    // Cursor reconstruction precedes collection checks. Never initialize
+    // storage just to look for existing log bases.
+    let Ok(location) = discover_repository_policy_location_no_git_exec(worktree) else {
         return out;
     };
-    let Ok(entries) = fs::read_dir(&repo.storage.working_logs) else {
+    let Ok(entries) = fs::read_dir(location.working_logs_dir()) else {
         return out;
     };
     for entry in entries.flatten() {

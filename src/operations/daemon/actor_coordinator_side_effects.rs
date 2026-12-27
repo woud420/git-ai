@@ -75,6 +75,10 @@ impl ActorDaemonCoordinator {
             }
         }
 
+        if primary == "reset" {
+            super::stranded_working_log::recover_before_reset(cmd)?;
+        }
+
         let push = self
             .apply_event_side_effects(cmd, events, &rebase_mode, commit_file_timestamp_snapshots)
             .await?;

@@ -232,8 +232,16 @@ old tip. Handling of `update-ref` does not look for such worktrees, because that
 work would grow with their number.
 
 Instead, the affected worktree repairs its own log just before it applies a
-checkpoint, commit, or amend, and only if it has no pending attribution for the
-commit it starts from:
+checkpoint, commit, amend, stash push, branch creation with `git switch -c`,
+or a soft or mixed reset to HEAD. It only repairs a missing or empty log at
+the starting commit.
+
+Stash push, switch and reset can leave a same-tip row in the HEAD log. Only
+the operation that owns the row can look behind it. The daemon checks the
+command, transition, time window and available cursor boundary. Stash uses
+the stash commit's first parent. Switch uses the branch named on the source
+side of the checkout record. Ambiguous rows, discard operations and other
+commands do not get that exception.
 
 1. Read the end (64 KiB) of the worktree's HEAD log and of its branch's log.
    Git logs the move only for the branch, so the HEAD log shows a gap.

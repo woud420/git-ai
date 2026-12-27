@@ -16,7 +16,7 @@ fn tips(
     append_reflog(temp.path(), "HEAD", head_log);
     append_reflog(temp.path(), FEATURE, branch_log);
     fs::write(temp.path().join("HEAD"), format!("{checked_out}\n")).unwrap();
-    branch_tips_unseen_by_head(temp.path(), temp.path(), base, branch)
+    branch_tips_unseen_by_head(temp.path(), temp.path(), base, branch, None)
 }
 
 #[test]
@@ -76,4 +76,47 @@ fn unseen_moves_rejects_a_branch_log_that_does_not_reach_the_logged_head() {
 fn unseen_moves_ignores_a_detached_head() {
     let branch_log = [CREATED_AT_A, (A, B, "")];
     assert_eq!(tips(A, &[CREATED_AT_A], &branch_log, B, None), None);
+}
+
+#[test]
+fn unseen_moves_requires_the_unique_owned_identity_boundary() {
+    let dir = tempfile::tempdir().unwrap();
+    let git = dir.path();
+    let family = FamilyKey::new(git.to_string_lossy().to_string());
+    let reset = command(&family, &["reset", "--soft", "HEAD"]);
+    let switch = command(&family, &["switch", "-c", "topic"]);
+    let inspect = |cmd: &NormalizedCommand, extra: &[(&str, &str, &str)]| {
+        let mut rows = vec![CREATED_AT_A];
+        rows.extend_from_slice(extra);
+        append_reflog(git, "HEAD", &rows);
+        append_reflog(git, FEATURE, &[CREATED_AT_A, (A, B, "")]);
+        fs::write(git.join("HEAD"), "ref: refs/heads/feature\n").unwrap();
+        branch_tips_unseen_by_head(git, git, B, None, Some(cmd))
+    };
+    let identity = (B, B, "reset: moving to HEAD");
+    let checkout = (B, B, "checkout: moving from feature to topic");
+    let expected = Some(vec![B.to_string(), A.to_string()]);
+    assert_eq!(inspect(&reset, &[identity]), expected);
+    assert_eq!(inspect(&switch, &[checkout]), expected);
+    assert_eq!(inspect(&reset, &[identity, identity]), None);
+    assert_eq!(inspect(&reset, &[identity, checkout]), None);
+    assert_eq!(inspect(&switch, &[identity, checkout]), None);
+    assert_eq!(
+        inspect(&switch, &[(B, B, "checkout: moving from feature to wrong")]),
+        None
+    );
+    assert_eq!(
+        inspect(
+            &switch,
+            &[(B, B, "checkout: moving from ../feature to topic")]
+        ),
+        None
+    );
+    let mut stale = reset.clone();
+    stale.started_at_ns = 10_000_000_000;
+    stale.finished_at_ns = stale.started_at_ns;
+    assert_eq!(inspect(&stale, &[identity]), None);
+    let mut unrelated = reset;
+    unrelated.reflog_start_offsets.insert(head_key(git), 1);
+    assert_eq!(inspect(&unrelated, &[identity]), None);
 }

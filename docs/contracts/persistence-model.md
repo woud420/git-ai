@@ -36,8 +36,8 @@ configuration. Exact resolution belongs to each owner's constructor.
 |---|---|---|
 | Notes | `~/.git-ai/internal/notes-db`, v2 | `NotesDatabase::global()` mutex; notes-store local/queue writes, cache imports and notes flush. |
 | Metrics | `~/.git-ai/internal/metrics-db`, v7 | `MetricsDatabase::global()` mutex; event writers, telemetry/recovery and reingestion. |
-| [Session links](../operations/commit-links.md) | `~/.git-ai/internal/commit-links.db`, v1 | Per-operation WAL connections with full synchronous writes. Capture follows note success. An independent worker persists prepared events and delivery outcomes. |
 | Internal | `~/.git-ai/internal/db`, v3 | `InternalDatabase::global()` mutex; compatibility prompt/CAS paths. |
+| [Session links](../operations/commit-links.md) | `~/.git-ai/internal/commit-links.db`, v1 | Per-operation WAL connections with full synchronous writes. Capture follows note success. An independent worker persists prepared events and delivery outcomes. |
 | Bash history | `~/.git-ai/internal/bash-history-db`, v2 | `BashHistoryDatabase::global()` mutex; Bash control recording. |
 | Streams | `~/.git-ai/internal/transcripts-db`, v4 | Injected `StreamsDatabase`, `Arc<Mutex<Connection>>`; stream worker. |
 | jj observation journal | Caller-selected path, v4 | Explicit `JjObservationJournal` connection; schema/registration/admission transactions. |

@@ -421,7 +421,9 @@ pub(crate) fn get_stats_hunks(
 
 fn parse_stats_hunks(diff: &str) -> Vec<DiffHunk> {
     // Match the cost estimate. Only display may resume within a damaged file.
-    parse_hunks(diff, MalformedHunkRecovery::NextFile)
+    let (hunks, warnings) = parse_hunks(diff, MalformedHunkRecovery::NextFile);
+    warnings.warn("stats");
+    hunks
 }
 
 pub(super) fn post_commit_stats_from_diff(

@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::clients::git_cli::{exec_git_stdin, exec_git_stdin_streaming};
 use crate::error::GitAiError;
-use crate::model::hunk_shift::{HunkCursor, is_hunk_header, parse_hunk_header};
+use crate::model::hunk_shift::{HunkCursor, HunkWarnings, is_hunk_header, parse_hunk_header};
 use crate::operations::authorship::diff_base::empty_tree_for;
 use crate::operations::git::oid::is_full_oid;
 use crate::operations::git::path_format::{parse_diff_path_from_header_line, unquote_path};
@@ -17,6 +17,7 @@ const DIFF_TREE_STREAM_CHUNK_SIZE: usize = 50;
 pub(crate) struct DiffTreeResult {
     pub hunks_by_file: HashMap<String, Vec<crate::model::hunk_shift::DiffHunk>>,
     pub truncated_files: HashSet<String>,
+    pub(crate) warnings: Option<Box<HunkWarnings>>,
     pub added_lines_by_file: HashMap<String, Vec<u32>>,
     pub renames: Vec<(String, String)>,
 }
@@ -165,7 +166,9 @@ fn compute_diff_tree_stdin(
     let args = build_diff_tree_stdin_args(repo);
     let mut parser = BatchedDiffTreeParser::new(pair_count);
     exec_git_stdin_streaming(&args, stdin_data.as_bytes(), |line| parser.feed_line(line))?;
-    Ok(parser.finish())
+    let results = parser.finish();
+    warn_on_rejected_headers(&results);
+    Ok(results)
 }
 
 /// Batch-compute diff-trees for multiple commit pairs in a single git process.
@@ -205,15 +208,26 @@ pub(super) fn compute_diff_trees_streaming(
     exec_git_stdin_streaming(&args, stdin_data.as_bytes(), |line| {
         parser.feed_line(line);
         if parser.completed_count() >= DIFF_TREE_STREAM_CHUNK_SIZE {
-            apply_chunk(parser.take_completed());
+            let chunk = parser.take_completed();
+            warn_on_rejected_headers(&chunk);
+            apply_chunk(chunk);
         }
     })?;
 
     let tail = parser.take_all();
     if !tail.is_empty() {
+        warn_on_rejected_headers(&tail);
         apply_chunk(tail);
     }
     Ok(())
+}
+
+fn warn_on_rejected_headers(results: &[DiffTreeResult]) {
+    for diff in results {
+        if let Some(warnings) = &diff.warnings {
+            warnings.warn("diff-tree");
+        }
+    }
 }
 
 /// Incremental parser for the output of `git diff-tree --stdin`, which
@@ -345,6 +359,10 @@ impl DiffTreeChunkParser {
             && let Some(ref file) = self.current_file
         {
             let Some(hunk) = parse_hunk_header(line) else {
+                self.result
+                    .warnings
+                    .get_or_insert_with(Default::default)
+                    .reject(file, line);
                 self.result.truncated_files.insert(file.clone());
                 self.skip_file = true;
                 return;

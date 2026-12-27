@@ -82,6 +82,45 @@ impl HunkCursor {
     }
 }
 
+/// A bounded diagnostic sample. Parsers that stop on the first rejected
+/// header of a file report it once, without retaining any patch body.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct HunkWarnings {
+    pub(crate) file_count: usize,
+    pub(crate) paths: Vec<String>,
+    pub(crate) first_header: String,
+}
+
+impl HunkWarnings {
+    pub(crate) fn reject(&mut self, path: &str, line: &str) {
+        if self.file_count == 0 {
+            // Exclude the optional source context after Git's closing marker.
+            let header = line
+                .strip_prefix("@@")
+                .and_then(|s| s.find("@@"))
+                .map_or(line, |i| &line[..i + 4]);
+            self.first_header = header[..header.floor_char_boundary(128)].to_owned();
+        }
+        self.file_count += 1;
+        if self.paths.len() < 3 {
+            self.paths
+                .push(path[..path.floor_char_boundary(160)].to_owned());
+        }
+    }
+
+    pub(crate) fn warn(&self, consumer: &'static str) {
+        if self.file_count > 0 {
+            tracing::warn!(
+                consumer,
+                file_count = self.file_count,
+                paths = ?self.paths,
+                first_header = ?self.first_header,
+                "Stopped trusting files at malformed diff headers"
+            );
+        }
+    }
+}
+
 /// (seg_start, seg_end, offset) — old line range [seg_start, seg_end] inclusive maps to
 /// new line = old_line + offset.
 fn build_preserved_segments(hunks: &[DiffHunk], include_tail: bool) -> Vec<(u32, u32, i64)> {

@@ -6,7 +6,7 @@
 use crate::clients::git_cli::{InternalGitProfile, exec_git_with_profile};
 use crate::error::GitAiError;
 use crate::model::diff_json::{DiffLineKey, LineSide};
-use crate::model::hunk_shift::{HunkCursor, is_hunk_header, parse_hunk_header};
+use crate::model::hunk_shift::{HunkCursor, HunkWarnings, is_hunk_header, parse_hunk_header};
 use crate::operations::commands::diff_header_paths::{
     parse_diff_git_header_paths, parse_new_file_path_from_plus_header_line,
     parse_old_file_path_from_minus_header_line,
@@ -170,7 +170,7 @@ pub(crate) fn get_diff_text(
 }
 
 pub(crate) fn parse_diff_hunks(diff_text: &str) -> Result<Vec<DiffHunk>, GitAiError> {
-    Ok(parse_hunks(diff_text, MalformedHunkRecovery::NextHunk))
+    Ok(parse_hunks(diff_text, MalformedHunkRecovery::NextHunk).0)
 }
 
 pub(crate) enum MalformedHunkRecovery {
@@ -178,7 +178,11 @@ pub(crate) enum MalformedHunkRecovery {
     NextFile,
 }
 
-pub(crate) fn parse_hunks(diff_text: &str, recovery: MalformedHunkRecovery) -> Vec<DiffHunk> {
+pub(crate) fn parse_hunks(
+    diff_text: &str,
+    recovery: MalformedHunkRecovery,
+) -> (Vec<DiffHunk>, HunkWarnings) {
+    let mut warnings = HunkWarnings::default();
     let mut hunks = Vec::new();
     let mut current_old_file: Option<String> = None;
     let mut current_file = String::new();
@@ -230,6 +234,9 @@ pub(crate) fn parse_hunks(diff_text: &str, recovery: MalformedHunkRecovery) -> V
         if is_hunk_header(line) {
             flush_current_hunk(&mut hunks, &mut current_hunk);
             let Some(header) = parse_hunk_header(line) else {
+                if matches!(recovery, MalformedHunkRecovery::NextFile) {
+                    warnings.reject(&current_file, line);
+                }
                 skipping_hunk = true;
                 continue;
             };
@@ -270,7 +277,7 @@ pub(crate) fn parse_hunks(diff_text: &str, recovery: MalformedHunkRecovery) -> V
     }
 
     flush_current_hunk(&mut hunks, &mut current_hunk);
-    hunks
+    (hunks, warnings)
 }
 
 /// Build a map from [`DiffLineKey`] to the line's text content.
@@ -352,7 +359,7 @@ mod tests {
             let patch = format!(
                 "+++ b/f\n@@ -4294967294 +4294967294 @@\n{body}\n+tail\n@@ -5 +5 @@\n+display\ndiff --git a/g b/g\n+++ b/g\n@@ -1 +1 @@\n+ok"
             );
-            let trusted = parse_hunks(&patch, MalformedHunkRecovery::NextFile);
+            let (trusted, _) = parse_hunks(&patch, MalformedHunkRecovery::NextFile);
             assert_eq!(trusted.len(), 2);
             assert_eq!(trusted[1].added_contents, ["ok"]);
             assert!(
@@ -362,9 +369,23 @@ mod tests {
                     .chain(&trusted[0].deleted_lines)
                     .all(|&n| n == u32::MAX - 1)
             );
-            let display = parse_hunks(&patch, MalformedHunkRecovery::NextHunk);
+            let (display, _) = parse_hunks(&patch, MalformedHunkRecovery::NextHunk);
             assert_eq!(display[1].added_contents, ["display"]);
         }
+    }
+
+    #[test]
+    fn malformed_hunk_only_reports_files_for_attribution() {
+        let patch = "+++ b/f\n@@ damaged\n@@ bad";
+        let (_, warnings) = parse_hunks(patch, MalformedHunkRecovery::NextFile);
+        assert_eq!(warnings.paths, ["f"]);
+        assert_eq!(warnings.first_header, "@@ damaged");
+        assert_eq!(
+            parse_hunks(patch, MalformedHunkRecovery::NextHunk)
+                .1
+                .file_count,
+            0
+        );
     }
 
     #[test]

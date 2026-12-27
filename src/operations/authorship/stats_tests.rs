@@ -40,6 +40,41 @@ diff --git a/f.txt b/f.txt
 }
 
 #[test]
+fn stats_warns_once_per_malformed_diff_and_never_for_display() {
+    use crate::operations::commands::diff_parsing::parse_diff_hunks;
+    use std::io::{Read, Seek};
+
+    let mut log = tempfile::tempfile().unwrap();
+    let writer = log.try_clone().unwrap();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(move || writer.try_clone().unwrap())
+        .finish();
+    let patch =
+        "diff --git a/a b/a\n+++ b/a\n@@ broken\n+body text\ndiff --git a/b b/b\n+++ b/b\n@@ bad";
+    tracing::subscriber::with_default(subscriber, || {
+        parse_stats_hunks("+++ b/ok\n@@ -1 +1 @@\n+ok");
+        parse_diff_hunks(patch).unwrap();
+        parse_stats_hunks(patch);
+    });
+    log.rewind().unwrap();
+    let mut output = String::new();
+    log.read_to_string(&mut output).unwrap();
+    assert_eq!(output.lines().count(), 1, "{output}");
+    for field in [
+        "WARN",
+        "stats",
+        "file_count=2",
+        "paths=[\"a\", \"b\"]",
+        "@@ broken",
+    ] {
+        assert!(output.contains(field), "{output}");
+    }
+    assert!(!output.contains("body text"));
+}
+
+#[test]
 fn test_terminal_stats_display() {
     // Test with mixed human/AI stats
     let stats = CommitStats {

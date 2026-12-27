@@ -86,6 +86,22 @@ fn hunk_overflow_rejects_unrepresentable_end_on_either_side() {
 }
 
 #[test]
+fn rejected_hunk_headers_keep_only_bounded_utf8_samples() {
+    let mut warnings = HunkWarnings::default();
+    let header = format!("@@ {}", "界".repeat(100));
+    for path in ["one", "two", "three", "four"] {
+        warnings.reject(path, &header);
+    }
+    assert_eq!(warnings.file_count, 4);
+    assert_eq!(warnings.paths, ["one", "two", "three"]);
+    assert_eq!(warnings.first_header, &header[..126]);
+
+    let mut warnings = HunkWarnings::default();
+    warnings.reject("f", "@@ bad @@ source context");
+    assert_eq!(warnings.first_header, "@@ bad @@");
+}
+
+#[test]
 fn test_parse_hunk_header_invalid() {
     assert!(parse_hunk_header("not a hunk").is_none());
     assert!(parse_hunk_header("@@ garbage @@").is_none());

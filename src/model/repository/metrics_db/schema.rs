@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use super::MetricsDatabase;
 
 /// Current schema version (must match MIGRATIONS.len())
-pub(super) const SCHEMA_VERSION: usize = 6;
+pub(super) const SCHEMA_VERSION: usize = 7;
 
 // This value is part of the metrics retry index schema. Changing it requires a
 // migration that rebuilds `metrics_retryable` with the same literal used by
@@ -80,6 +80,8 @@ pub(super) const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (agent, conversation_id, turn_id, skill_scope, skill_name)
     ) WITHOUT ROWID;
     "#,
+    // Migration 6 -> 7: local-only token accounting.
+    include_str!("token_usage.sql"),
 ];
 
 #[cfg(any(test, feature = "test-support"))]
@@ -168,18 +170,23 @@ impl MetricsDatabase {
 
     /// Initialize schema and handle migrations
     pub(super) fn initialize_schema(&mut self) -> Result<(), GitAiError> {
+        self.conn.pragma_update(None, "foreign_keys", true)?;
         crate::model::repository::sqlite::apply_migrations(
             &mut self.conn,
             "metrics",
             SCHEMA_VERSION,
             MIGRATIONS,
             // Columns these two migrations' SQL relies on are added first.
-            |conn, from_version| match from_version {
-                2 => add_row_level_retry_columns(conn),
-                3 => add_event_metadata_columns(conn),
-                _ => Ok(()),
-            },
+            prepare_columns,
         )
+    }
+}
+
+fn prepare_columns(conn: &Connection, from_version: usize) -> Result<(), GitAiError> {
+    match from_version {
+        2 => add_row_level_retry_columns(conn),
+        3 => add_event_metadata_columns(conn),
+        _ => Ok(()),
     }
 }
 
@@ -299,4 +306,47 @@ pub(super) fn column_exists(
         |row| row.get(0),
     )?;
     Ok(count > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::repository::sqlite;
+
+    #[test]
+    fn migrating_six_keeps_metrics_and_installs_local_token_tables() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("metrics.db");
+        let mut conn = sqlite::open_with_memory_limits(&path).unwrap();
+        sqlite::apply_migrations(&mut conn, "metrics", 6, &MIGRATIONS[..6], prepare_columns)
+            .unwrap();
+        conn.execute("INSERT INTO metrics(event_json) VALUES ('retained')", [])
+            .unwrap();
+        sqlite::assert_persisted_schema_version(&conn, "6");
+        drop(conn);
+
+        let db = MetricsDatabase::open_at_path(&path).unwrap();
+        sqlite::assert_persisted_schema_version(&db.conn, "7");
+        for table in [
+            "token_usage_sources",
+            "token_usage_entries",
+            "token_usage_buckets",
+        ] {
+            let count: i64 = db
+                .conn
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(count, 0);
+        }
+        let value: String = db
+            .conn
+            .query_row("SELECT event_json FROM metrics", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(value, "retained");
+        let enabled: bool = db
+            .conn
+            .pragma_query_value(None, "foreign_keys", |r| r.get(0))
+            .unwrap();
+        assert!(enabled);
+    }
 }

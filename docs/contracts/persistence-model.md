@@ -35,12 +35,43 @@ configuration. Exact resolution belongs to each owner's constructor.
 | Store | Default path / schema | Access and writers |
 |---|---|---|
 | Notes | `~/.git-ai/internal/notes-db`, v2 | `NotesDatabase::global()` mutex; notes-store local/queue writes, cache imports and notes flush. |
-| Metrics | `~/.git-ai/internal/metrics-db`, v5 | `MetricsDatabase::global()` mutex; event writers, telemetry/recovery and reingestion. |
+| Metrics | `~/.git-ai/internal/metrics-db`, v7 | `MetricsDatabase::global()` mutex; event writers, telemetry/recovery and reingestion. |
 | Internal | `~/.git-ai/internal/db`, v3 | `InternalDatabase::global()` mutex; compatibility prompt/CAS paths. |
 | Bash history | `~/.git-ai/internal/bash-history-db`, v2 | `BashHistoryDatabase::global()` mutex; Bash control recording. |
 | Streams | `~/.git-ai/internal/transcripts-db`, v4 | Injected `StreamsDatabase`, `Arc<Mutex<Connection>>`; stream worker. |
 | jj observation journal | Caller-selected path, v4 | Explicit `JjObservationJournal` connection; schema/registration/admission transactions. |
 | jj observer intent | Observer-selected daemon path, v1 | Per-operation connections; exact-schema verification and revision-checked transactions in `model/repository/jj_observer_intent/mod.rs` (`{load,replace}`). |
+
+## Local token accounting
+
+Metrics schema 7 retains the version 6 skill and event tables. Three tables
+store local usage independently of metric upload, reingestion and retry.
+
+- `token_usage_sources` stores a hashed source ID, tool and parser version,
+  the committed byte offset and cumulative parser state in a serialized
+  cursor, observation time and retry state.
+- `token_usage_entries` has one row per stable hashed logical identity. A
+  foreign key requires a source. A correction reverses the saved contribution
+  before updating the entry and incrementing its revision.
+- `token_usage_buckets` sums counts, messages and cost by UTC five-minute
+  interval, tool, model and embedded pricing snapshot hash. Empty buckets
+  retain their revision. Queries should select positive message counts.
+
+Parsing takes at most 256 records and 4 MiB before taking the write lock.
+Preparation validates normalized entries, calculates prices and serializes
+the next cursor. An immediate transaction checks the starting cursor, writes
+the source, entries and bucket deltas, then advances the cursor. Failed
+writes and integer overflows roll back the whole batch. A retry after a lost
+acknowledgement must match the saved cursor and the final value of every
+entry. Stale writes fail.
+
+The embedded catalog quotes USD per million tokens. Numerically this is
+micro-USD per token. Preserve six decimal places in the rates and round the
+sum once per entry to the nearest whole micro-USD, rounding halves up.
+Reasoning is already in output. An unknown price is NULL. Replay of an
+unchanged entry preserves its initial estimate. No raw records, provider IDs
+or source paths are required. This storage layer starts no worker and leaves
+`git-ai usage` on the existing calculation.
 
 ## Notes write/fallback contract
 

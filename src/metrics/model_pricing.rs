@@ -3,6 +3,8 @@
 //! Runtime lookup never performs network or user-cache I/O. Maintainers refresh
 //! the embedded data explicitly with `scripts/refresh_model_pricing.sh`.
 
+pub(crate) mod token_cost;
+
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, OnceLock};

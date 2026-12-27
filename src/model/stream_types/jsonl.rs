@@ -16,19 +16,32 @@ pub fn read_jsonl_line(
     max_bytes: usize,
 ) -> std::io::Result<JsonlLineState> {
     let mut bytes = std::mem::take(line).into_bytes();
+    let state = read_jsonl_bytes(reader, &mut bytes, max_bytes)?;
+    if !matches!(state, JsonlLineState::Oversized) {
+        *line = String::from_utf8(bytes)
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    }
+    Ok(state)
+}
+
+/// Byte-oriented variant for parsers that can skip malformed complete rows
+/// and retry unfinished multibyte characters at EOF.
+pub(crate) fn read_jsonl_bytes(
+    reader: &mut impl BufRead,
+    bytes: &mut Vec<u8>,
+    max_bytes: usize,
+) -> std::io::Result<JsonlLineState> {
     bytes.clear();
     let bytes_read = reader
         .take(max_bytes.saturating_add(1) as u64)
-        .read_until(b'\n', &mut bytes)?;
+        .read_until(b'\n', bytes)?;
     if bytes_read > max_bytes {
         return Ok(JsonlLineState::Oversized);
     }
-    *line = String::from_utf8(bytes)
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
     if bytes_read == 0 {
         return Ok(JsonlLineState::Eof);
     }
-    if !line.ends_with('\n') {
+    if !bytes.ends_with(b"\n") {
         return Ok(JsonlLineState::Partial);
     }
     Ok(JsonlLineState::Complete(bytes_read))

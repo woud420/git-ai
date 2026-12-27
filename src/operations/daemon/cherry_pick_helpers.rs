@@ -2,7 +2,6 @@ use std::path::Path;
 
 use crate::clients::git_cli::exec_git;
 use crate::error::GitAiError;
-use crate::operations::git::oid::is_non_zero_oid;
 use crate::operations::git::repository::Repository;
 use crate::operations::git::sequencer_args::{
     cherry_pick_source_args_from_command_args, revert_source_args_from_command_args,
@@ -70,9 +69,7 @@ pub(crate) fn cherry_pick_destination_commits(
     cmd.ref_changes
         .iter()
         .filter(|change| change.reference == "HEAD")
-        .filter(|change| {
-            is_non_zero_oid(&change.old) && is_non_zero_oid(&change.new) && change.old != change.new
-        })
+        .filter(|change| valid_non_zero_ref_change(change))
         .map(|change| change.new.clone())
         .collect()
 }
@@ -80,12 +77,7 @@ pub(crate) fn cherry_pick_destination_commits(
 fn first_head_transition_old(cmd: &crate::model::domain::NormalizedCommand) -> Option<String> {
     cmd.ref_changes
         .iter()
-        .find(|change| {
-            change.reference == "HEAD"
-                && is_non_zero_oid(&change.old)
-                && is_non_zero_oid(&change.new)
-                && change.old != change.new
-        })
+        .find(|change| change.reference == "HEAD" && valid_non_zero_ref_change(change))
         .map(|change| change.old.clone())
 }
 

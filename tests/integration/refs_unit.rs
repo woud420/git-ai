@@ -68,6 +68,36 @@ fn commit_unattributed_file(
     head_sha(repo)
 }
 
+#[test]
+fn explicit_parent_batch_preserves_merge_parent_order_and_skips_unlisted_history() {
+    let (repo, handle) = repo_with_handle();
+    let tree = repo.git_og(&["write-tree"]).unwrap();
+    let commit = |message: &str, parents: &[&str]| {
+        let mut args = vec!["commit-tree", tree.trim(), "-m", message];
+        for parent in parents {
+            args.extend(["-p", parent]);
+        }
+        repo.git_og(&args).unwrap().trim().to_owned()
+    };
+    let root = commit("root", &[]);
+    let left = commit("left", &[&root]);
+    let right = commit("right", &[&root]);
+    let merge = commit("merge", &[&right, &left]);
+    assert!(handle.commit_parents_batch(&[]).unwrap().is_empty());
+    let parents = handle
+        .commit_parents_batch(&[merge.clone(), left.clone(), root.clone()])
+        .unwrap();
+    assert_eq!(parents.len(), 3);
+    assert_eq!(parents[&merge], [right, left.clone()]);
+    assert_eq!(parents[&left], std::slice::from_ref(&root));
+    assert!(parents[&root].is_empty());
+    assert!(
+        handle
+            .commit_parents_batch(&["invalid-object-id".into()])
+            .is_err()
+    );
+}
+
 fn install_note_at_paths(
     repo: &git_ai::operations::git::repository::Repository,
     paths: &[String],

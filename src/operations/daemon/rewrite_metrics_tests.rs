@@ -96,6 +96,39 @@ fn rewrite_event_schema_does_not_emit_position_10() {
 }
 
 #[test]
+fn explicit_parent_batch_in_metrics_preserves_root_and_omits_merges() {
+    let tmp = crate::operations::git::test_utils::TmpRepo::new().unwrap();
+    tmp.write_file("file", "base\n", false).unwrap();
+    let root = tmp.commit_all("root").unwrap();
+    tmp.write_file("file", "child\n", false).unwrap();
+    let child = tmp.commit_all("child").unwrap();
+    let merge = tmp
+        .git_command(&[
+            "commit-tree",
+            "HEAD^{tree}",
+            "-p",
+            &child,
+            "-p",
+            &root,
+            "-m",
+            "merge",
+        ])
+        .unwrap()
+        .trim()
+        .to_string();
+    let repo = tmp.gitai_repo();
+    assert_eq!(parent_shas_for_commits(repo, &[]), Some(HashMap::new()));
+    assert!(parent_shas_for_commits(repo, &[root.clone(), "invalid-object-id".into()]).is_none());
+    assert_eq!(
+        parent_shas_for_commits(repo, &[merge, child.clone(), root.clone()]),
+        Some(HashMap::from([
+            (root.clone(), "initial".into()),
+            (child, root)
+        ]))
+    );
+}
+
+#[test]
 fn rewrite_metric_branch_overrides_head_branch_attr() {
     let commit = metric_commit("new", &["old"], RewriteMetricOperation::NonFastForward)
         .with_branch("feature");

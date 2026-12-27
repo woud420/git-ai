@@ -454,9 +454,22 @@ fn a_revoked_repository_stays_queued_after_credential_repair() {
 
 #[test]
 fn local_status_reports_terminal_delivery_failures() {
+    assert_failed_delivery(400, "");
+}
+
+#[test]
+fn invalid_acknowledgement_keeps_commit_link_visible_as_failed() {
+    assert_failed_delivery(200, r#"{"partialSuccess":"invalid"}"#);
+}
+
+fn assert_failed_delivery(status: usize, body: &'static str) {
     let mut collector = mockito::Server::new();
     let endpoint = format!("{}/v1/logs", collector.url());
-    let reject = collector.mock("POST", "/v1/logs").with_status(400).create();
+    let reject = collector
+        .mock("POST", "/v1/logs")
+        .with_status(status)
+        .with_body(body)
+        .create();
     let repo = repository(&endpoint, true, true, NotesBackendKind::GitNotes);
     codex_commit(&repo);
     let err = repo.git_ai(&["await", "--timeout", "15"]).unwrap_err();

@@ -74,6 +74,21 @@ fn credentials_terminal_transient_and_success_remain_distinct() {
 }
 
 #[test]
+fn rejected_or_malformed_collector_acknowledgements_are_not_success() {
+    assert!(accepted("{}"));
+    assert!(accepted(r#"{"partialSuccess":{}}"#));
+    assert!(accepted(r#"{"partialSuccess":{"rejectedLogRecords":0}}"#));
+    for body in [
+        r#"{"partialSuccess":"invalid"}"#,
+        r#"{"partial_success":{"rejected_log_records":"1"}}"#,
+        r#"{"partialSuccess":{"rejectedLogRecords":null}}"#,
+        r#"{"error":"unavailable"}"#,
+    ] {
+        assert!(!accepted(body), "{body}");
+    }
+}
+
+#[test]
 fn oversized_batch_splits_until_only_the_rejected_rows_are_parked() {
     let status = deliver_to_mock(413, &["first", "second", "third"], 5);
     assert_eq!((status.remaining, status.failed), (3, 3));

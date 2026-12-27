@@ -212,10 +212,28 @@ fn accepted(body: &str) -> bool {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
         return false;
     };
-    match value.pointer("/partialSuccess/rejectedLogRecords") {
-        Some(n) => n.as_str() == Some("0") || n.as_u64() == Some(0),
-        None => value.is_object(),
+    if !value.is_object() || value.get("error").is_some() {
+        return false;
     }
+    // Omitted counts mean zero. A malformed or rejected partial response
+    // must never mark the queued records as delivered.
+    for field in ["partialSuccess", "partial_success"] {
+        let Some(partial) = value.get(field) else {
+            continue;
+        };
+        if !partial.is_object() {
+            return false;
+        }
+        for key in ["rejectedLogRecords", "rejected_log_records"] {
+            if let Some(count) = partial.get(key)
+                && count.as_str() != Some("0")
+                && count.as_u64() != Some(0)
+            {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 #[cfg(test)]

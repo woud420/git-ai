@@ -387,8 +387,11 @@ out with a `git reset --hard` child that writes
 `<common-dir>/worktrees/<name>/index.lock`. The daemon can read that child's
 frames after the add has finished, so the trace connection routes it like the
 commands of `git submodule`: a `reset` started under a `worktree` root becomes a
-root of its own, and the normalizer keeps its existing Trace2 index-write
-receipt, so ingestion does no new IO. When the checkout succeeded and the
+root of its own. For that routed checkout only, the normalizer keeps the
+absolute `do_read_index` path as independent evidence of the administrative
+directory if the `do_write_index` frame is missing. The two paths must agree
+when both are present. A read never proves an index write for other effects.
+This requires no new ingestion IO. When the checkout succeeded and the
 receipt's common directory belongs to its family, the side effect archives every
 pending working log still stored under `<name>`, using the `old-<base>` archive
 that commits already use. Once the daemon has read the checkout's Trace2, the
@@ -410,7 +413,7 @@ Trace2 after a checkpoint records the loss.
 its attribution. A failing `post-checkout` hook fails the add after the
 checkout, and the new worktree remains, so the archive stands. These forms keep
 the old behaviour: `--no-checkout`, which runs no checkout; aliases, whose root
-does not name `worktree`; missing or conflicting receipts, including
+does not name `worktree`; loss of both index paths or conflicting receipts, including
 filesystem-monitor and split-index receipts; a checkout whose `start` frame the
 daemon reads before the add's; and a checkout whose Trace2 never reached the
 daemon. An add run from a bare repository's root is not covered by tests.

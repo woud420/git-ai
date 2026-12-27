@@ -42,6 +42,8 @@ pub enum IndexWriteEvidence {
     #[default]
     Missing,
     Exact(PathBuf),
+    // Only identifies a routed worktree checkout. Never proves an index write.
+    CheckoutRead(PathBuf),
     Conflicting,
 }
 

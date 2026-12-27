@@ -748,6 +748,15 @@ fn worktree_added_elsewhere_under_a_removed_name_does_not_inherit_pending_ai() {
 /// Trace2 the daemon can read after the add has finished.
 #[test]
 fn worktree_checkout_read_after_its_add_finished_does_not_inherit_pending_ai() {
+    late_checkout(false);
+}
+
+#[test]
+fn worktree_checkout_without_index_write_does_not_inherit_pending_ai() {
+    late_checkout(true);
+}
+
+fn late_checkout(drop_write: bool) {
     use std::io::Write;
     let fixture = LinkedFeature::new();
     let feature = path_arg(&fixture.feature);
@@ -775,7 +784,7 @@ fn worktree_checkout_read_after_its_add_finished_does_not_inherit_pending_ai() {
         .find(|frame| frame["event"] == "start" && frame["argv"][1] == "reset")
         .and_then(|frame| frame["sid"].as_str().map(str::to_string))
         .expect("the add's checkout wrote Trace2");
-    let (checkout, add): (Vec<&str>, Vec<&str>) = frames
+    let (mut checkout, add): (Vec<&str>, Vec<&str>) = frames
         .lines()
         .partition(|line| line.contains(&format!("\"sid\":\"{checkout_sid}")));
     let send = |lines: &[&str]| {
@@ -808,6 +817,14 @@ fn worktree_checkout_read_after_its_add_finished_does_not_inherit_pending_ai() {
         !session_complete(),
         "a tracked add released the caller before checkout"
     );
+    if drop_write {
+        // Keep the real read path and the successful routed child. Discard
+        // both write frames to simulate loss of just the lock receipt.
+        let initial = checkout.len();
+        checkout.retain(|line| !line.contains("do_write_index"));
+        assert!(checkout.len() < initial);
+        assert!(checkout.iter().any(|line| line.contains("do_read_index")));
+    }
     send(&checkout);
     fixture
         .repo

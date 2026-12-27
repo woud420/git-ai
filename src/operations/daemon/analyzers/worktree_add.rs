@@ -41,14 +41,16 @@ fn added_git_dir(cmd: &NormalizedCommand) -> Option<PathBuf> {
     if !is_worktree_add_checkout(cmd) || cmd.exit_code != 0 {
         return None;
     }
-    let IndexWriteEvidence::Exact(lock) = &cmd.index_write else {
-        return None;
+    let (path, name) = match &cmd.index_write {
+        IndexWriteEvidence::Exact(lock) => (lock, "index.lock"),
+        IndexWriteEvidence::CheckoutRead(index) => (index, "index"),
+        _ => return None,
     };
-    let git_dir = lock.parent()?;
-    let plain = lock
+    let git_dir = path.parent()?;
+    let plain = path
         .components()
         .all(|part| !matches!(part, Component::CurDir | Component::ParentDir));
-    (plain && lock.file_name()? == "index.lock" && git_dir.parent()?.file_name()? == "worktrees")
+    (plain && path.file_name()? == name && git_dir.parent()?.file_name()? == "worktrees")
         .then(|| git_dir.to_path_buf())
 }
 
@@ -107,6 +109,17 @@ mod tests {
             checkout("R", 0, receipt(LOCK)),
             checkout("W|R", 128, receipt(LOCK)),
             checkout("W|R", 0, IndexWriteEvidence::Missing),
+            checkout("W|R", 0, IndexWriteEvidence::CheckoutRead(LOCK.into())),
+            checkout(
+                "R",
+                0,
+                IndexWriteEvidence::CheckoutRead("/repo/.git/worktrees/feature/index".into()),
+            ),
+            checkout(
+                "W|R",
+                1,
+                IndexWriteEvidence::CheckoutRead("/repo/.git/worktrees/feature/index".into()),
+            ),
             checkout("W|R", 0, IndexWriteEvidence::Conflicting),
             checkout("W|R", 0, receipt("/repo/.git/index.lock")),
             checkout("W|R", 0, receipt("/repo/.git/worktrees/feature/index")),

@@ -1,5 +1,5 @@
 use super::PendingTraceCommand;
-use crate::model::domain::IndexWriteEvidence;
+use crate::model::domain::{IndexWriteEvidence, ROUTED_SID_SEPARATOR};
 use serde_json::Value;
 use std::path::Path;
 
@@ -53,7 +53,10 @@ pub(super) fn record(pending: &mut PendingTraceCommand, payload: &Value, sid: &s
             payload.get("value").and_then(Value::as_str) != Some("2");
         return;
     }
-    if payload.get("label").and_then(Value::as_str) != Some("do_write_index") {
+    let checkout_read = label == Some("do_read_index")
+        && pending.root_cmd_name.as_deref() == Some("reset")
+        && root.contains(ROUTED_SID_SEPARATOR);
+    if !checkout_read && label != Some("do_write_index") {
         return;
     }
     let Some(path) = payload.get("msg").and_then(Value::as_str).filter(|path| {
@@ -64,12 +67,25 @@ pub(super) fn record(pending: &mut PendingTraceCommand, payload: &Value, sid: &s
         pending.index_write = IndexWriteEvidence::Conflicting;
         return;
     };
-    match &pending.index_write {
-        IndexWriteEvidence::Missing => pending.index_write = IndexWriteEvidence::Exact(path.into()),
-        IndexWriteEvidence::Exact(previous) if previous != Path::new(path) => {
-            pending.index_write = IndexWriteEvidence::Conflicting;
+    record_path(&mut pending.index_write, Path::new(path), checkout_read);
+}
+
+fn record_path(evidence: &mut IndexWriteEvidence, path: &Path, read: bool) {
+    use IndexWriteEvidence::{CheckoutRead, Conflicting, Exact, Missing};
+    let same_index = |index: &Path, lock: &Path| {
+        index.file_name().is_some_and(|name| name == "index")
+            && lock.file_name().is_some_and(|name| name == "index.lock")
+            && index.parent() == lock.parent()
+    };
+    match (&*evidence, read) {
+        (Missing, true) => *evidence = CheckoutRead(path.to_owned()),
+        (Missing, false) => *evidence = Exact(path.to_owned()),
+        (CheckoutRead(index), false) if same_index(index, path) => {
+            *evidence = Exact(path.to_owned())
         }
-        _ => {}
+        (Exact(lock), true) if same_index(path, lock) => {}
+        (Exact(previous), false) | (CheckoutRead(previous), true) if previous == path => {}
+        _ => *evidence = Conflicting,
     }
 }
 
@@ -109,6 +125,27 @@ mod tests {
             json!({"event":"region_enter","sid":"root","ts":3,"repo":1,"category":"index","label":"do_write_index","msg":std::env::temp_dir().join("index.lock")}),
             json!({"event":"data","sid":"root","ts":3,"repo":1,"category":"index","key":"write/version","value":"2"}),
         ]
+    }
+
+    #[test]
+    fn index_reads_are_checkout_evidence_only_and_must_agree_with_writes() {
+        let path = std::env::temp_dir().join("example").join("index");
+        let lock = path.with_extension("lock");
+        let read = json!({"event":"region_enter","sid":"root","ts":3,"repo":1,
+            "category":"index","label":"do_read_index","msg":path});
+        assert_eq!(normalized(&[read]).index_write, IndexWriteEvidence::Missing);
+        for write_first in [false, true] {
+            let mut evidence = IndexWriteEvidence::Missing;
+            if write_first {
+                record_path(&mut evidence, &lock, false);
+            }
+            record_path(&mut evidence, &path, true);
+            record_path(&mut evidence, &lock, false);
+            assert_eq!(evidence, IndexWriteEvidence::Exact(lock.clone()));
+            record_path(&mut evidence, &path.with_file_name("other"), true);
+            record_path(&mut evidence, &lock, false);
+            assert_eq!(evidence, IndexWriteEvidence::Conflicting);
+        }
     }
 
     #[test]

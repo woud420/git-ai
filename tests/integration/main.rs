@@ -116,6 +116,7 @@ mod jj_view;
 mod layer_import_policy;
 mod log;
 mod merge_rebase;
+mod metrics_compact;
 mod metrics_retry_idle;
 mod multi_repo_workspace;
 mod nix_documentation;

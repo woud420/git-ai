@@ -133,6 +133,14 @@ impl MetricsDatabase {
                 return Ok(());
             }
         };
+        self.prune_expired_metrics(now, days).map(|_| ())
+    }
+
+    pub(super) fn prune_expired_metrics(
+        &mut self,
+        now: u64,
+        days: u32,
+    ) -> Result<usize, GitAiError> {
         let cutoff = now.saturating_sub(u64::from(days) * 86_400);
         let rows_to_prune = self.old_metric_row_ids_without_event_ts(cutoff)?;
         let tx = self.conn.transaction()?;
@@ -140,19 +148,19 @@ impl MetricsDatabase {
             "INSERT OR REPLACE INTO schema_metadata (key, value) VALUES ('metrics_last_prune_ts', ?1)",
             params![now.to_string()],
         )?;
-        tx.execute(
+        let mut deleted = tx.execute(
             "DELETE FROM metrics WHERE event_ts >= 0 AND event_ts < ?1",
             params![cutoff as i64],
         )?;
         {
             let mut stmt = tx.prepare_cached("DELETE FROM metrics WHERE id = ?1")?;
             for id in rows_to_prune {
-                stmt.execute(params![id])?;
+                deleted += stmt.execute(params![id])?;
             }
         }
         tx.commit()?;
 
-        Ok(())
+        Ok(deleted)
     }
 
     /// Rows without a cached `event_ts` are aged from their JSON instead.

@@ -5,6 +5,7 @@
 
 mod buffer;
 mod cas_flush;
+mod compaction;
 mod daemon_log_upload;
 mod metrics_flush;
 mod notes_flush;

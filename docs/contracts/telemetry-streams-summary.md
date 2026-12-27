@@ -94,6 +94,18 @@ See [telemetry-examples.md](telemetry-examples.md) for anonymized payloads and
   file is unreadable, malformed or the effective period is invalid, cleanup
   skips deletion and retries on a later write. New databases use SQLite FULL
   auto-vacuum. Opening an existing store preserves its current mode.
+- Run `git-ai metrics-db compact` to apply the running daemon's policy now.
+  This deletes expired events even if they were never uploaded, then rebuilds
+  the database with FULL auto-vacuum and truncates the write-ahead log. The
+  report gives the deleted count and effective retention in days. A stopped
+  daemon needs `git-ai bg start`. After updating an older daemon, run
+  `git-ai bg restart`. The daemon inherits environment overrides at startup.
+- Compaction serializes telemetry writes while attribution recovery can still
+  read retained events through a separate read-only WAL connection. Reserve
+  at least twice the file size in free space. Deletion commits first. If
+  rebuilding runs out of space or another reader blocks WAL truncation,
+  the database remains usable. Free space or close the reader and retry.
+  Compaction affects only metrics events, leaving the other stores alone.
 
 Do not delete either database as routine troubleshooting. Removing the streams
 database discards watermarks and can cause eligible agent-owned content to be

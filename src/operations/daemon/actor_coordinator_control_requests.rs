@@ -80,6 +80,13 @@ impl ActorDaemonCoordinator {
                 }
                 Ok(ControlResponse::ok(None, None))
             }
+            ControlRequest::CompactMetrics => match &self.telemetry_worker {
+                Some(worker) => match worker.compact_metrics().await {
+                    Ok(report) => Ok(ControlResponse::ok(None, Some(json!(report)))),
+                    Err(error) => Ok(ControlResponse::err(error)),
+                },
+                None => Ok(ControlResponse::err("telemetry worker is not available")),
+            },
             ControlRequest::ReingestMetrics { from_ts, to_ts } => {
                 let response = if let Some(worker) = &self.telemetry_worker {
                     match worker.reingest_metrics(from_ts, to_ts).await {

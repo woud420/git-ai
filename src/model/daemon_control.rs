@@ -13,6 +13,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MetricsCompaction {
+    pub days: u32,
+    pub deleted: usize,
+}
+
 /// A request sent to the daemon over the control socket.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "method", content = "params")]
@@ -49,6 +55,8 @@ pub enum ControlRequest {
     /// Signal the daemon that new notes are pending in notes-db and should be flushed.
     #[serde(rename = "notes.flush")]
     FlushNotes,
+    #[serde(rename = "metrics.compact")]
+    CompactMetrics,
     /// Reset retained metric delivery state for all rows or a half-open range.
     #[serde(rename = "metrics.reingest")]
     ReingestMetrics {

@@ -9,6 +9,7 @@ use rusqlite::Connection;
 use std::sync::{Mutex, OnceLock};
 
 mod backfill;
+mod compaction;
 mod dequeue;
 mod event_writes;
 mod recovery_queries;
@@ -38,6 +39,8 @@ pub(crate) use upload_queue::METRIC_PROCESSING_LOCK_TIMEOUT_SECS;
 mod test_support;
 #[cfg(test)]
 mod tests_backfill;
+#[cfg(test)]
+mod tests_compaction;
 #[cfg(test)]
 mod tests_dequeue_bytes;
 #[cfg(test)]

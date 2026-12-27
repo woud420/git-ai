@@ -1,6 +1,6 @@
 use crate::repos::test_file::ExpectedLineExt;
 
-use crate::test_utils::{fixture_path, raw_git, run_git_stdout};
+use crate::test_utils::{fixture_path, normalize_blame_snapshot, raw_git, run_git_stdout};
 use git_ai::model::attribution_tracker::LineAttribution;
 use git_ai::model::authorship_log::PromptRecord;
 use git_ai::model::working_log::{AgentId, CheckpointKind};
@@ -39,11 +39,7 @@ fn canonicalize_for_assert(path: &Path) -> PathBuf {
 }
 
 fn normalize_blame_output(blame_output: &str) -> String {
-    let re_sha = Regex::new(r"[0-9a-f]{40}|[0-9a-f]{7,}").expect("valid sha regex");
-    let result = re_sha.replace_all(blame_output, "COMMIT_SHA");
-    let re_timestamp = Regex::new(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [\+\-]\d{4}")
-        .expect("valid timestamp regex");
-    let result = re_timestamp.replace_all(&result, "TIMESTAMP");
+    let result = normalize_blame_snapshot(blame_output);
     let re_author = Regex::new(r"\(([^)]+?)\s+TIMESTAMP").expect("valid author regex");
     re_author
         .replace_all(&result, "(AUTHOR TIMESTAMP")

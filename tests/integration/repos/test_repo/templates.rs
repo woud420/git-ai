@@ -1,4 +1,5 @@
 use super::*;
+use crate::repos::copy_dir_recursive;
 
 static DEFAULT_BRANCH_NAME: OnceLock<String> = OnceLock::new();
 static TEMPLATE_REPO: OnceLock<PathBuf> = OnceLock::new();
@@ -198,24 +199,6 @@ pub(super) fn init_bare_template_repo() -> PathBuf {
     assert!(output.status.success());
 
     path
-}
-
-pub(super) fn copy_dir_recursive(
-    src: &std::path::Path,
-    dst: &std::path::Path,
-) -> std::io::Result<()> {
-    fs::create_dir_all(dst)?;
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let ty = entry.file_type()?;
-        let dest = dst.join(entry.file_name());
-        if ty.is_dir() {
-            copy_dir_recursive(&entry.path(), &dest)?;
-        } else {
-            fs::copy(entry.path(), &dest)?;
-        }
-    }
-    Ok(())
 }
 
 /// Clone the cached template repo to a new destination path.

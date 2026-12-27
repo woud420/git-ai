@@ -1,3 +1,4 @@
+use crate::repos::copy_dir_recursive;
 use crate::test_utils::fixture_path;
 use git_ai::model::stream_watermark::RecordIndexWatermark;
 use git_ai::operations::commands::checkpoint_agent::presets::{ParsedHookEvent, resolve_preset};
@@ -181,7 +182,7 @@ fn test_amp_e2e_checkpoint_and_commit() {
     repo.stage_all_and_commit("Initial commit").unwrap();
 
     let temp_threads = tempfile::tempdir().unwrap();
-    copy_dir_all(&amp_threads_fixture_path(), temp_threads.path()).unwrap();
+    copy_dir_recursive(&amp_threads_fixture_path(), temp_threads.path()).unwrap();
 
     unsafe {
         std::env::set_var("GIT_AI_AMP_THREADS_PATH", temp_threads.path());
@@ -257,7 +258,7 @@ fn test_amp_post_commit_resyncs_latest_thread_transcript() {
     repo.stage_all_and_commit("Initial commit").unwrap();
 
     let temp_threads = tempfile::tempdir().unwrap();
-    copy_dir_all(&amp_threads_fixture_path(), temp_threads.path()).unwrap();
+    copy_dir_recursive(&amp_threads_fixture_path(), temp_threads.path()).unwrap();
     let thread_path = temp_threads
         .path()
         .join(format!("{}.json", AMP_SIMPLE_THREAD_ID));
@@ -351,20 +352,6 @@ fn append_assistant_message(thread_path: &Path, text: &str) {
 
     let serialized = serde_json::to_string_pretty(&value).expect("Failed to serialize thread JSON");
     fs::write(thread_path, serialized).expect("Failed to write updated thread file");
-}
-
-fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(dst)?;
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let ty = entry.file_type()?;
-        if ty.is_dir() {
-            copy_dir_all(&entry.path(), &dst.join(entry.file_name()))?;
-        } else {
-            fs::copy(entry.path(), dst.join(entry.file_name()))?;
-        }
-    }
-    Ok(())
 }
 
 crate::reuse_tests_in_worktree!(

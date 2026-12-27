@@ -1,7 +1,6 @@
-use crate::commit_metric_metadata::isolated_metrics_db_path;
 use crate::repos::test_file::ExpectedLineExt;
 use crate::repos::test_repo::TestRepo;
-use crate::test_utils::extract_json_object;
+use crate::test_utils::{extract_json_object, isolated_metrics_db_path};
 use chrono::NaiveDate;
 use serde_json::Value;
 use std::time::{Duration, Instant};

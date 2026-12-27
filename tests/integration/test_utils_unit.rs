@@ -1,5 +1,8 @@
-use crate::repos::{test_repo::TestRepo, write_executable_script};
-use crate::test_utils::{CodexHookInput, DurationStatistics, read_jsonl_fixture};
+use crate::repos::{copy_dir_recursive, test_repo::TestRepo, write_executable_script};
+use crate::test_utils::{
+    CodexHookInput, DurationStatistics, isolated_metrics_db_path, normalize_blame_snapshot,
+    read_jsonl_fixture,
+};
 use git_ai::model::working_log::{AgentId, CheckpointKind};
 use git_ai::operations::commands::checkpoint_agent::orchestrator::{
     BaseCommit, CheckpointFile, CheckpointRequest,
@@ -10,6 +13,68 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+
+#[test]
+fn fixture_blame_snapshot_preserves_other_text() {
+    let input = "abc1234 123456789abc fedcba9876543210fedcba9876543210fedcba98\n\
+                 (A 2025-10-27 11:29:32 -0400) (B 2026-01-01 00:00:00 +0930)\n\
+                 abc123 COMMIT_SHA TIMESTAMP plain text";
+    assert_eq!(
+        normalize_blame_snapshot(input),
+        "COMMIT_SHA COMMIT_SHA COMMIT_SHA\n(A TIMESTAMP) (B TIMESTAMP)\nabc123 COMMIT_SHA TIMESTAMP plain text"
+    );
+}
+
+#[test]
+fn fixture_copy_preserves_bytes_empty_directories_and_missing_source_error() {
+    let temp = tempfile::tempdir().unwrap();
+    let src = temp.path().join("src");
+    let dst = temp.path().join("dst");
+    fs::create_dir_all(src.join("nested/empty")).unwrap();
+    fs::write(src.join("one"), [0, 255, 3]).unwrap();
+    fs::write(src.join("nested/two"), b"two\n").unwrap();
+    copy_dir_recursive(&src, &dst).unwrap();
+    assert!(dst.join("nested/empty").is_dir());
+    assert_eq!(fs::read(dst.join("one")).unwrap(), [0, 255, 3]);
+    assert_eq!(fs::read(dst.join("nested/two")).unwrap(), b"two\n");
+
+    let missing = temp.path().join("missing");
+    let error = copy_dir_recursive(&missing, &dst).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+}
+
+#[cfg(unix)]
+#[test]
+fn fixture_copy_uses_file_copy_semantics_for_symlinks() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let src = temp.path().join("src");
+    let dst = temp.path().join("dst");
+    fs::create_dir(&src).unwrap();
+    fs::write(temp.path().join("target"), b"bytes").unwrap();
+    symlink("../target", src.join("link")).unwrap();
+    copy_dir_recursive(&src, &dst).unwrap();
+    assert!(!dst.join("link").is_symlink());
+    assert_eq!(fs::read(dst.join("link")).unwrap(), b"bytes");
+
+    fs::create_dir(temp.path().join("external")).unwrap();
+    symlink("../external", src.join("dir")).unwrap();
+    assert!(copy_dir_recursive(&src, &dst).is_err());
+    assert!(!dst.join("dir").exists());
+}
+
+#[test]
+fn fixture_metrics_paths_own_distinct_live_directories() {
+    let (first, a) = isolated_metrics_db_path();
+    let (second, b) = isolated_metrics_db_path();
+    assert_ne!(first.path(), second.path());
+    assert_ne!(a, b);
+    for (dir, path) in [(&first, a), (&second, b)] {
+        assert!(dir.path().is_dir());
+        assert_eq!(Path::new(&path), dir.path().join("metrics.db"));
+    }
+}
 
 fn build_scoped_human_checkpoint_request(
     repo_path: &str,

@@ -1,7 +1,7 @@
+use super::{checkout_base, clone_with_head, fetch_merge_commit_if_missing};
 use crate::clients::git_cli::exec_git;
 use crate::error::GitAiError;
 use crate::operations::ci::ci_context::{CiContext, CiEvent};
-use crate::operations::git::refs::ref_exists;
 use crate::operations::git::repository::{Repository, find_repository_in_path};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -101,7 +101,11 @@ pub fn get_github_ci_context() -> Result<Option<CiContext>, GitAiError> {
         && let Some(merge_commit_sha) = pull_request.merge_commit_sha
     {
         let repo = clone_with_pr_head(&authenticated_url, &clone_dir, pr_number)?;
-        fetch_merge_commit_if_missing(&repo, &merge_commit_sha, pr_number)?;
+        fetch_merge_commit_if_missing(
+            &repo,
+            &merge_commit_sha,
+            &format!("refs/git-ai/github/pr/{pr_number}/merge-commit"),
+        )?;
         // The merge left the base branch at the merge commit.
         let base_ref = checkout_base(&repo, &base_ref, &merge_commit_sha)?;
 
@@ -194,79 +198,16 @@ pub fn get_github_ci_context() -> Result<Option<CiContext>, GitAiError> {
     }))
 }
 
-/// Clone every branch into `clone_dir` and fetch the PR head into
-/// `refs/github/pr/<n>`. GitHub keeps `pull/<n>/head` even after the PR branch
-/// is deleted, and the local ref keeps those commits reachable.
-///
-/// The clone names no branch, so it cannot fail because the base is deleted.
 fn clone_with_pr_head(
     url: &str,
     clone_dir: &str,
     pr_number: u32,
 ) -> Result<Repository, GitAiError> {
-    exec_git(&[
-        "clone".to_string(),
-        "--no-checkout".to_string(),
-        "--".to_string(),
-        url.to_string(),
-        clone_dir.to_string(),
-    ])?;
-    exec_git(&[
-        "-C".to_string(),
-        clone_dir.to_string(),
-        "fetch".to_string(),
-        "--".to_string(),
-        url.to_string(),
-        format!("pull/{}/head:refs/github/pr/{}", pr_number, pr_number),
-    ])?;
-    find_repository_in_path(clone_dir)
-}
-
-/// A squash or rebase result is on neither the PR head nor, once the base
-/// branch is deleted, necessarily on any other branch.
-fn fetch_merge_commit_if_missing(
-    repo: &Repository,
-    merge_commit_sha: &str,
-    pr_number: u32,
-) -> Result<(), GitAiError> {
-    if repo
-        .revparse_single(&format!("{merge_commit_sha}^{{commit}}"))
-        .is_ok()
-    {
-        return Ok(());
-    }
-    let mut args = repo.global_args_for_exec();
-    args.extend([
-        "fetch".to_string(),
-        "--no-tags".to_string(),
-        "--".to_string(),
-        "origin".to_string(),
-        format!("{merge_commit_sha}:refs/git-ai/github/pr/{pr_number}/merge-commit"),
-    ]);
-    exec_git(&args)?;
-    Ok(())
-}
-
-/// Check out the cloned base branch, or `fallback_sha` if the branch is deleted,
-/// and return the revision used. The rewrite needs a working tree because Git
-/// reads `.gitattributes` from it when diffing commits.
-fn checkout_base(
-    repo: &Repository,
-    base_ref: &str,
-    fallback_sha: &str,
-) -> Result<String, GitAiError> {
-    let remote_base_ref = format!("refs/remotes/origin/{base_ref}");
-    let base = if ref_exists(repo, &remote_base_ref) {
-        remote_base_ref
-    } else {
-        println!("Base branch {base_ref} is not on the remote; using commit {fallback_sha}");
-        repo.revparse_single(&format!("{fallback_sha}^{{commit}}"))?
-            .id()
-    };
-    let mut args = repo.global_args_for_exec();
-    args.extend(["checkout".to_string(), "--detach".to_string(), base.clone()]);
-    exec_git(&args)?;
-    Ok(base)
+    clone_with_head(
+        url,
+        clone_dir,
+        format!("pull/{pr_number}/head:refs/github/pr/{pr_number}"),
+    )
 }
 
 fn authenticate_clone_url(clone_url: &str, token: &str) -> String {

@@ -1,36 +1,87 @@
 use super::*;
 
+use git_ai::model::repository::notes_db::NotesDatabase;
+
+fn upload_repo(api: &str, notes: &str, state: &Path) -> TestRepo {
+    TestRepo::new_with_daemon_env_and_patch(
+        &[
+            ("GIT_AI_API_BASE_URL", api),
+            ("GIT_AI_API_KEY", "test-api-key"),
+            ("GIT_AI_NOTES_BACKEND_KIND", "http"),
+            ("GIT_AI_NOTES_BACKEND_URL", notes),
+            (
+                "GIT_AI_TEST_METRICS_DB_PATH",
+                state.join("metrics.db").to_str().unwrap(),
+            ),
+            (
+                "GIT_AI_TEST_NOTES_DB_PATH",
+                state.join("notes.db").to_str().unwrap(),
+            ),
+        ],
+        |patch| {
+            patch.exclude_prompts_in_repositories = Some(vec![]);
+            patch.prompt_storage = Some("default".to_string());
+            patch.telemetry = Some("on".to_string());
+            patch.telemetry_oss_disabled = Some(true);
+            patch.notes_backend = Some(NotesBackendConfig {
+                kind: NotesBackendKind::Http,
+                backend_url: Some(notes.to_owned()),
+            });
+        },
+    )
+}
+
+#[test]
+fn await_waits_for_an_upload_that_already_leased_the_last_note() {
+    let api = MockApiServer::start();
+    let notes = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", notes.local_addr().unwrap());
+    let state = tempfile::tempdir().unwrap();
+    let repo = upload_repo(api.base_url(), &url, state.path());
+    let socket = repo.daemon_control_socket_path();
+    let mut db = NotesDatabase::open_at_path(&state.path().join("notes.db")).unwrap();
+    let sha = "1234567890abcdef1234567890abcdef12345678";
+    db.upsert_note(sha, "waiting for upload").unwrap();
+    assert_eq!(db.count_pending_uploadable().unwrap(), 1);
+
+    // Accept the connection but withhold HTTP receipt until the first await
+    // has returned. Metrics and other API traffic use a separate listener.
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(notes.accept().unwrap().0);
+    });
+    assert!(
+        send_control_request(&socket, &ControlRequest::FlushNotes)
+            .unwrap()
+            .ok
+    );
+    let stream = rx.recv_timeout(DAEMON_TEST_READY_TOTAL_TIMEOUT).unwrap();
+    assert_eq!(db.count_pending_uploadable().unwrap(), 0);
+    assert!(db.get_synced_shas(&[sha]).unwrap().is_empty());
+    let wait = |timeout_secs| {
+        send_control_request(&socket, &ControlRequest::Await { timeout_secs })
+            .unwrap()
+            .data
+            .unwrap()
+    };
+    let blocked = wait(1);
+
+    let (tx, requests) = mpsc::channel();
+    handle_http_connection(stream, &tx);
+    assert_eq!(requests.recv().unwrap()["path"], "/worker/notes/upload");
+    assert_eq!(blocked["done"], false, "{blocked}");
+    assert_eq!(blocked["timed_out"], true, "{blocked}");
+    assert_eq!(wait(30)["done"], true);
+    assert!(db.get_synced_shas(&[sha]).unwrap().contains(sha));
+}
+
 #[test]
 fn await_waits_for_metrics_and_notes_flush() {
     let mut mock_api = MockApiServer::start();
 
-    // Metrics recording is gated in test builds; point it at an isolated DB so
-    // post-commit metric events actually get stored and flushed.
-    let metrics_db_path =
-        std::env::temp_dir().join(format!("git-ai-test-metrics-{}.db", std::process::id()));
-    let mut repo = TestRepo::new_with_daemon_env(&[
-        ("GIT_AI_API_BASE_URL", mock_api.base_url()),
-        ("GIT_AI_API_KEY", "test-api-key"),
-        ("GIT_AI_NOTES_BACKEND_KIND", "http"),
-        ("GIT_AI_NOTES_BACKEND_URL", mock_api.base_url()),
-        (
-            "GIT_AI_TEST_METRICS_DB_PATH",
-            metrics_db_path.to_str().unwrap(),
-        ),
-    ]);
-    repo.patch_git_ai_config(|patch| {
-        patch.exclude_prompts_in_repositories = Some(vec![]);
-        patch.prompt_storage = Some("default".to_string());
-        // This test exercises upload delivery; opt into the master telemetry
-        // switch (off by default) while keeping Sentry/PostHog OSS paths off.
-        patch.telemetry = Some("on".to_string());
-        patch.telemetry_oss_disabled = Some(true);
-        patch.notes_backend = Some(NotesBackendConfig {
-            kind: NotesBackendKind::Http,
-            backend_url: Some(mock_api.base_url().to_string()),
-        });
-    });
-
+    let state = tempfile::tempdir().unwrap();
+    let repo = upload_repo(mock_api.base_url(), mock_api.base_url(), state.path());
+    let db = NotesDatabase::open_at_path(&state.path().join("notes.db")).unwrap();
     let repo_root = repo.canonical_path();
     let file_path = repo_root.join("test.ts");
 
@@ -46,6 +97,7 @@ fn await_waits_for_metrics_and_notes_flush() {
     repo.git(&["commit", "-m", "Initial commit"])
         .expect("initial commit should succeed");
 
+    let first = repo.git_og(&["rev-parse", "HEAD"]).unwrap();
     // Second commit: repeat the same pattern to queue more metrics and notes.
     fs::write(&file_path, "const x = 3;\n").expect("failed to write update");
     repo.git_ai(&["checkpoint", "mock_known_human", "test.ts"])
@@ -57,6 +109,7 @@ fn await_waits_for_metrics_and_notes_flush() {
     repo.git(&["commit", "-m", "Second commit"])
         .expect("second commit should succeed");
 
+    let second = repo.git_og(&["rev-parse", "HEAD"]).unwrap();
     // Wait for the daemon to finish and flush telemetry.
     let output = repo
         .git_ai(&["await", "--timeout", "30"])
@@ -67,6 +120,15 @@ fn await_waits_for_metrics_and_notes_flush() {
         output
     );
 
+    let commits = [first.trim(), second.trim()];
+    for commit in commits {
+        assert!(
+            db.get_note(commit).unwrap().is_some(),
+            "missing note for {commit}"
+        );
+    }
+    assert_eq!(db.count_pending_uploadable().unwrap(), 0);
+    assert_eq!(db.get_synced_shas(&commits).unwrap().len(), 2);
     let requests = mock_api.collect_requests();
     let metrics_requests = requests
         .iter()

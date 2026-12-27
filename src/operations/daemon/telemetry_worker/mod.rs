@@ -60,8 +60,9 @@ pub struct FlushStatus {
     pub notes_remaining: usize,
 }
 
-struct FlushRequest {
-    completion: tokio::sync::oneshot::Sender<FlushStatus>,
+enum FlushRequest {
+    Notes,
+    Await(tokio::sync::oneshot::Sender<FlushStatus>),
 }
 
 struct MetricsReingestRequest {
@@ -147,9 +148,7 @@ impl DaemonTelemetryWorkerHandle {
     pub async fn flush_and_wait(&self) -> Result<FlushStatus, GitAiError> {
         let (completion_tx, completion_rx) = tokio::sync::oneshot::channel();
         self.flush_tx
-            .send(FlushRequest {
-                completion: completion_tx,
-            })
+            .send(FlushRequest::Await(completion_tx))
             .map_err(|_| GitAiError::Generic("telemetry worker has stopped".to_string()))?;
         completion_rx
             .await
@@ -195,9 +194,10 @@ impl DaemonTelemetryWorkerHandle {
         }
     }
 
-    /// Flush pending notes synchronously (for the FlushNotes control-request arm).
-    pub fn flush_notes_sync(&self) {
-        flush_notes_with(self.stores);
+    /// Queue notes on the same worker as await. A leased row stops being
+    /// eligible for dequeue before the server receives the upload.
+    pub fn request_notes_flush(&self) {
+        let _ = self.flush_tx.send(FlushRequest::Notes);
     }
 
     /// Submit telemetry envelopes synchronously (best-effort, non-blocking).
@@ -337,19 +337,27 @@ async fn telemetry_flush_loop(
 ) {
     let started_at = std::time::Instant::now();
     let mut next_heartbeat_at = started_at + DAEMON_LOG_HEARTBEAT_INTERVAL;
-    let mut flush_requests: Vec<FlushRequest> = Vec::new();
+    let mut next_flush = next_telemetry_flush_at(Instant::now());
     let mut metrics_reingest_requests: Vec<MetricsReingestRequest> = Vec::new();
 
     loop {
-        tokio::select! {
-            _ = sleep_until(next_telemetry_flush_at(Instant::now())) => {}
-            Some(request) = flush_rx.recv() => {
-                flush_requests.push(request);
-            }
+        let completion = tokio::select! {
+            _ = sleep_until(next_flush) => None,
+            Some(request) = flush_rx.recv() => match request {
+                FlushRequest::Await(sender) => Some(sender),
+                FlushRequest::Notes => {
+                    if let Err(error) = tokio::task::spawn_blocking(move || flush_notes_with(Some(stores))).await {
+                        tracing::error!(%error, "notes flush task panicked");
+                    }
+                    // Notes alone must not postpone the next periodic flush.
+                    continue;
+                }
+            },
             Some(request) = metrics_reingest_rx.recv() => {
                 metrics_reingest_requests.push(request);
+                None
             }
-        }
+        };
 
         for request in metrics_reingest_requests.drain(..) {
             let result = tokio::task::spawn_blocking(move || {
@@ -371,7 +379,7 @@ async fn telemetry_flush_loop(
             None
         };
 
-        let flush_mode = if flush_requests.is_empty() {
+        let flush_mode = if completion.is_none() {
             FlushMode::Periodic
         } else {
             FlushMode::Await
@@ -413,8 +421,8 @@ async fn telemetry_flush_loop(
 
         let (requeue_daemon_logs, await_status) = flush_result;
 
-        for request in flush_requests.drain(..) {
-            let _ = request.completion.send(await_status.unwrap_or_default());
+        if let (Some(sender), Some(status)) = (completion, await_status) {
+            let _ = sender.send(status);
         }
 
         if !requeue_daemon_logs.is_empty() {
@@ -423,6 +431,7 @@ async fn telemetry_flush_loop(
                 .await
                 .requeue_failed_daemon_logs(requeue_daemon_logs);
         }
+        next_flush = next_telemetry_flush_at(Instant::now());
     }
 }
 

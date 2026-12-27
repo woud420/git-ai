@@ -22,22 +22,6 @@ impl RepositoryPolicyLocation {
         &self.canonical_workdir
     }
 
-    pub(crate) fn allows_clone_from(&self, config: &config::Config, source: &str) -> bool {
-        let Ok(file) = git_config_file_for_repo_paths(&self.git_dir, &self.git_common_dir) else {
-            return false;
-        };
-        // A section can contain several URLs. Checking the last value alone
-        // could approve a different first URL, which is the one Git fetches.
-        let Some(urls) = file.strings("remote.origin.url") else {
-            return false;
-        };
-        matches!(urls.as_slice(), [url] if url.as_ref() == source.as_bytes())
-            && config.is_allowed_repository_with_context(
-                Some(&remotes_with_urls_from_config(&file)),
-                Some(&self.canonical_workdir),
-            )
-    }
-
     pub(crate) fn working_logs_dir(&self) -> PathBuf {
         super::worktree_storage_ai_dir(&self.git_dir, &self.git_common_dir).join("working_logs")
     }
@@ -63,6 +47,25 @@ pub(crate) fn discover_repository_policy_location_no_git_exec(
         git_dir: paths.git_dir,
         git_common_dir: paths.git_common_dir,
     })
+}
+
+// Verify the clone source against the same config snapshot used for authorization.
+impl RepositoryPolicyLocation {
+    pub(crate) fn allows_clone_from(&self, config: &config::Config, source: &str) -> bool {
+        let Ok(file) = git_config_file_for_repo_paths(&self.git_dir, &self.git_common_dir) else {
+            return false;
+        };
+        // A section can contain several URLs. Checking the last value alone
+        // could approve a different first URL, which is the one Git fetches.
+        let Some(urls) = file.strings("remote.origin.url") else {
+            return false;
+        };
+        matches!(urls.as_slice(), [url] if url.as_ref() == source.as_bytes())
+            && config.is_allowed_repository_with_context(
+                Some(&remotes_with_urls_from_config(&file)),
+                Some(&self.canonical_workdir),
+            )
+    }
 }
 
 pub(crate) fn load_repository_policy_context_no_git_exec(

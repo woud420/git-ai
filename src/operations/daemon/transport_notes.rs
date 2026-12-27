@@ -4,7 +4,9 @@ use crate::operations::daemon::trace_helpers::parsed_invocation_for_normalized_c
 use crate::operations::git::cli_parser::is_dry_run;
 use crate::operations::git::find_repository_in_path;
 use crate::operations::git::oid::is_non_zero_oid;
-use crate::operations::git::sync_authorship::{fetch_authorship_notes, fetch_remote_from_args};
+use crate::operations::git::sync_authorship::{
+    explicit_remote_from_args, fetch_authorship_notes, fetch_remote_from_args,
+};
 use std::collections::HashSet;
 
 pub(super) fn sync_before_rewrite(
@@ -98,7 +100,7 @@ fn explicit_fetch_pack_source(cmd: &NormalizedCommand) -> Option<String> {
 }
 
 pub(super) fn explicit_fetch_remote(cmd: &NormalizedCommand) -> Option<String> {
-    if cmd.raw_argv.is_empty() {
+    if !cmd.fetch_one || cmd.raw_argv.is_empty() {
         return None;
     }
     let parsed = parsed_invocation_for_normalized_command(cmd);
@@ -131,10 +133,19 @@ fn apply_transport_notes_sync_side_effect(
     }
     let repo = find_repository_in_path(worktree)?;
     let config = crate::config::Config::fresh();
-    if command == Some("fetch") && !repo.is_collection_allowed(&config) {
-        return Ok(());
-    }
-    let remote = fetch_remote_from_args(&repo, &parsed)?;
+    let remote = if command == Some("fetch") {
+        if !repo.is_collection_allowed(&config) {
+            return Ok(());
+        }
+        // A single operand can also name a group. Do not expand it from
+        // later config or fall back to a remote outside the user's fetch.
+        let Some(remote) = explicit_remote_from_args(&repo, &parsed) else {
+            return Ok(());
+        };
+        remote
+    } else {
+        fetch_remote_from_args(&repo, &parsed)?
+    };
     let notes_backend = config.notes_backend_kind();
 
     tracing::info!(

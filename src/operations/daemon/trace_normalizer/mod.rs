@@ -32,6 +32,7 @@ pub struct PendingTraceCommand {
     pub root_cmd_name: Option<String>,
     pub observed_child_commands: Vec<String>,
     pub transport_targets: Option<Vec<String>>,
+    fetch_one: Option<bool>,
     pub push_alias: Option<bool>,
     pub push_alias_sid: Option<String>,
     pub push_alias_targets: Option<Vec<String>>,
@@ -210,6 +211,9 @@ impl<B: GitBackend> TraceNormalizer<B> {
         match event {
             "region_enter" | "data" => {
                 if let Some(pending) = self.state.pending.get_mut(&root_sid) {
+                    if sid == root_sid && event == "region_enter" {
+                        transport_targets::observe_fetch(pending, payload);
+                    }
                     index_write::record(pending, payload, sid, &root_sid);
                 }
                 Ok(None)

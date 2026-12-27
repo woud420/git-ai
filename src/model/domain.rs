@@ -78,6 +78,9 @@ pub struct NormalizedCommand {
     /// synthetic/unit-test fixture.
     #[serde(skip)]
     pub trace_derived: bool,
+    /// The root selected Git's single-repository fetch, independent of later config.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fetch_one: bool,
     pub raw_argv: Vec<String>,
     pub primary_command: Option<String>,
     pub invoked_command: Option<String>,

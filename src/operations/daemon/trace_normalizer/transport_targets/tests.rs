@@ -176,4 +176,45 @@ fn capture_ignores_nested_transport_and_non_push_commands() {
     );
 }
 
+#[test]
+fn only_a_single_fetch_on_the_root_can_select_a_remote() {
+    use super::super::tests_lifecycle::MockBackend;
+    use std::sync::Arc;
+
+    let single =
+        json!({"event":"region_enter","sid":"r","repo":1,"category":"fetch","label":"fetch-one"});
+    let mut legacy = single.clone();
+    legacy["label"] = json!("consume_refs");
+    let mut group = single.clone();
+    group["label"] = json!("fetch-multiple");
+    let mut child = single.clone();
+    child["sid"] = json!("r/c");
+    let mut other = single.clone();
+    other["repo"] = json!(2);
+    for (regions, expected) in [
+        (vec![&single], true),
+        (vec![&legacy], true),
+        (vec![&single, &legacy], true),
+        (vec![&group, &legacy], false),
+        (vec![], false),
+        (vec![&group, &child], false),
+        (vec![&child], false),
+        (vec![&other], false),
+        (vec![&group, &single], false),
+        (vec![&single, &group], false),
+    ] {
+        let mut normalizer = TraceNormalizer::new(Arc::new(MockBackend::default()));
+        let start = json!({"event":"start","sid":"r","argv":["git","fetch","origin"]});
+        let name = json!({"event":"cmd_name","sid":"r","name":"fetch"});
+        for event in [&start, &name].into_iter().chain(regions) {
+            assert!(normalizer.ingest_payload(event).unwrap().is_none());
+        }
+        let cmd = normalizer
+            .ingest_payload(&json!({"event":"atexit","sid":"r","code":0}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(cmd.fetch_one, expected);
+    }
+}
+
 mod aliases;

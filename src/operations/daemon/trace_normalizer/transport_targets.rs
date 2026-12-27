@@ -10,6 +10,27 @@ pub(super) use alias::finish;
 const MAX_TARGETS: usize = 8;
 const MAX_TARGET_BYTES: usize = 32 * 1024;
 
+// A group's children also enter fetch-one. Only the root can establish
+// which mode Git chose. Missing or conflicting evidence cannot select a remote.
+pub(super) fn observe_fetch(pending: &mut super::PendingTraceCommand, payload: &Value) {
+    if pending.root_cmd_name.as_deref() != Some("fetch")
+        || payload.get("category").and_then(Value::as_str) != Some("fetch")
+    {
+        return;
+    }
+    match payload.get("label").and_then(Value::as_str) {
+        // Older Git (including 2.39) only reports consume_refs on the
+        // process that actually fetched, including an up-to-date ref.
+        Some("fetch-one" | "consume_refs")
+            if payload.get("repo").and_then(Value::as_u64) == Some(1) =>
+        {
+            pending.fetch_one.get_or_insert(true);
+        }
+        Some("fetch-one" | "consume_refs" | "fetch-multiple") => pending.fetch_one = Some(false),
+        _ => {}
+    }
+}
+
 impl<B: GitBackend> TraceNormalizer<B> {
     pub(super) fn capture_transport_target(&mut self, payload: &Value, sid: &str, root: &str) {
         let Some(pending) = self.state.pending.get_mut(root) else {

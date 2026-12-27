@@ -16,7 +16,9 @@ mod authorship;
 mod cache_warming;
 pub use cache_warming::{warm_cache_for_remote, warm_cache_for_revisions};
 mod primary_backend;
+mod reconcile;
 pub use authorship::{read_authorship_v3, read_authorship_v3_batch, read_local_notes_batch};
+pub(crate) use reconcile::reconcile_ref_cache;
 
 use crate::config::{Config, NotesBackendKind};
 use crate::error::GitAiError;
@@ -115,7 +117,7 @@ pub fn read_notes_batch(
                 .collect();
             if !missing.is_empty() {
                 let git_notes = GitNotesStore { repo }.read_notes_batch(&missing)?;
-                SqliteNoteStore::backfill_cache(&git_notes);
+                SqliteNoteStore::backfill_cache(repo, &git_notes);
                 notes.extend(git_notes);
             }
 
@@ -294,7 +296,10 @@ pub fn export_notes_to_git_refs(
 /// backfill it into the cache so the next read is served from the database.
 fn sqlite_fallback_read_from_refs(repo: &Repository, commit_sha: &str) -> Option<String> {
     let content = GitNotesStore { repo }.read_note(commit_sha)?;
-    SqliteNoteStore::backfill_cache(&HashMap::from([(commit_sha.to_string(), content.clone())]));
+    SqliteNoteStore::backfill_cache(
+        repo,
+        &HashMap::from([(commit_sha.to_string(), content.clone())]),
+    );
     Some(content)
 }
 

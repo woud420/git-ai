@@ -6,8 +6,9 @@
 //!  - `origin = 'queue'` — HTTP-backend rows: `synced = 0` pending upload,
 //!    `synced = 1` uploaded (kept as read cache)
 //!  - `origin = 'cache'` — read-cache rows imported from the remote backend or
-//!    from `refs/notes/ai`; evictable. Rewritten by an HTTP-backend write they
-//!    are pending upload (`synced = 0`) exactly like a queue row
+//!    from legacy unscoped refs fallback. New refs fallback rows use
+//!    `refs-cache/v1/<common-dir digest>` for repository-scoped maintenance.
+//!    These cache entries are evictable and lose ref provenance on HTTP write.
 //!
 //! Rows are NEVER deleted on successful upload — they are retained as the local
 //! read cache so that subsequent reads can be served without git or a network call.
@@ -17,6 +18,8 @@
 
 use crate::error::GitAiError;
 use crate::model::repository::error::PersistenceError;
+mod ref_cache;
+
 use crate::model::repository::sqlite::in_placeholders;
 use rusqlite::{Connection, ToSql, params, params_from_iter};
 use std::collections::{HashMap, HashSet};
@@ -63,6 +66,7 @@ const UPSERT_NOTE_SQL: &str = r#"
 INSERT INTO notes (commit_sha, content, synced, created_at, updated_at, next_retry_at)
 VALUES (?1, ?2, 0, ?3, ?3, ?3)
 ON CONFLICT(commit_sha) DO UPDATE SET
+    origin         = CASE WHEN notes.origin GLOB 'refs-cache/v1/*' THEN 'queue' ELSE notes.origin END,
     content        = excluded.content,
     synced         = CASE WHEN notes.content = excluded.content THEN notes.synced ELSE 0 END,
     attempts       = CASE WHEN notes.content = excluded.content THEN notes.attempts ELSE 0 END,
@@ -231,6 +235,7 @@ impl NotesDatabase {
             INSERT INTO notes (commit_sha, content, synced, origin, created_at, updated_at, last_sync_at, next_retry_at)
             VALUES (?1, ?2, 1, 'cache', ?3, ?3, ?3, 0)
             ON CONFLICT(commit_sha) DO UPDATE SET
+                origin       = CASE WHEN notes.origin GLOB 'refs-cache/v1/*' THEN 'cache' ELSE notes.origin END,
                 content      = excluded.content,
                 synced       = 1,
                 last_sync_at = excluded.last_sync_at,

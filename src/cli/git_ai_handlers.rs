@@ -236,9 +236,8 @@ pub(crate) fn handle_notes_subcommand(args: &[String]) {
     let subcommand = args.first().map(|s| s.as_str()).unwrap_or("--help");
     match subcommand {
         "bundle" => commands::notes_bundle::handle_notes_bundle(&args[1..]),
-        "migrate" => {
-            commands::notes_migrate::handle_notes_migrate(&args[1..]);
-        }
+        "migrate" => commands::notes_migrate::handle_notes_migrate(&args[1..]),
+        "reconcile" => commands::notes_reconcile::run(&args[1..]),
         // Hidden: in-memory reference implementation of the notes backend HTTP
         // contract. Intentionally not advertised in `--help`; it is for
         // developers, tests, and benchmarks, not end users.
@@ -253,6 +252,7 @@ pub(crate) fn handle_notes_subcommand(args: &[String]) {
             eprintln!("Subcommands:");
             eprintln!("  bundle     Export selected notes in a companion Git bundle");
             eprintln!("  migrate    Bulk-upload existing git notes to the HTTP backend");
+            eprintln!("  reconcile  Refresh a SQLite refs cache entry by full commit ID");
             eprintln!();
             eprintln!("Run 'git ai notes <subcommand> --help' for details.");
         }

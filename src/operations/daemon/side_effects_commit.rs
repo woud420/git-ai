@@ -50,7 +50,10 @@ impl ActorDaemonCoordinator {
     // administrative directory off ingestion, without a Git process or HEAD.
     pub(super) fn remember_index_write(&self, cmd: &crate::model::domain::NormalizedCommand) {
         use crate::model::domain::IndexWriteEvidence;
-        use crate::operations::git::repository::discover_repository_in_path_no_git_exec;
+        use crate::operations::git::repository::{
+            discover_repository_policy_location_no_git_exec,
+            load_repository_policy_context_no_git_exec,
+        };
         let Some(scope) = index_scope(cmd) else {
             return;
         };
@@ -58,18 +61,21 @@ impl ActorDaemonCoordinator {
         else {
             return;
         };
-        let Ok(repo) = discover_repository_in_path_no_git_exec(worktree) else {
+        // This worker only needs the worktree's Git directory. Opening a
+        // repository would create storage before checking collection policy.
+        let Ok(location) = discover_repository_policy_location_no_git_exec(worktree) else {
             return;
         };
-        if lock == &repo.path().join("index.lock")
-            && repo.is_collection_allowed(&crate::config::Config::fresh())
+        if lock == &location.git_dir().join("index.lock")
+            && load_repository_policy_context_no_git_exec(&location)
+                .is_ok_and(|policy| policy.is_collection_allowed(&crate::config::Config::fresh()))
         {
             let mut pending = self
                 .explicit_index_writes
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let entry = pending
-                .entry(repo.path().to_owned())
+                .entry(location.git_dir().to_owned())
                 .or_insert_with(|| IndexScope::Named(Default::default()));
             match (entry, scope) {
                 (IndexScope::Named(previous), IndexScope::Named(paths))

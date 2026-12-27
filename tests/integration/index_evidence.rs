@@ -243,3 +243,42 @@ fn removed_entries_do_not_fabricate_notes_or_discard_unrelated_credit() {
             .assert_committed_lines(crate::lines!["survives".ai()]);
     }
 }
+
+#[test]
+fn denied_index_writes_do_not_initialize_worktree_storage() {
+    for command in ["read-tree", "update-index"] {
+        let mut repo = TestRepo::new_dedicated_daemon();
+        repo.patch_git_ai_config(|patch| patch.allowed_repositories = Some(Vec::new()));
+        let oid = blob(&repo, "fixture\n");
+        let entry = format!("100644,{oid},f");
+        let tree = tree(&repo, "fixture\n");
+        let args: &[&str] = if command == "read-tree" {
+            &[command, &tree]
+        } else {
+            &[command, "--add", "--cacheinfo", &entry]
+        };
+        let target = DaemonConfig::trace2_event_target_for_path(&repo.daemon_trace_socket_path());
+        // Resolve the harness family key before watching the fixture.
+        let before = repo.daemon_total_completion_count();
+        let metadata = repo.path().join(".git/ai");
+        if metadata.exists() {
+            fs::rename(&metadata, repo.test_home_path().join("fixture-metadata")).unwrap();
+        }
+        let result = RawGitCommand::with_git_c(repo.path(), args)
+            .env("GIT_TRACE2_EVENT", target)
+            .env("GIT_TRACE2_EVENT_NESTING", "0")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{command} {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        repo.wait_for_daemon_total_completion_count(before, before + 1);
+        repo.sync_daemon_force();
+        assert!(
+            !metadata.exists(),
+            "{command} created storage without consent"
+        );
+    }
+}

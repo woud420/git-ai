@@ -19,6 +19,8 @@ struct AwaitResponse {
     timed_out: bool,
     metrics_remaining: usize,
     notes_remaining: usize,
+    #[serde(default)]
+    commit_links: Option<crate::model::repository::commit_links::LinkStatus>,
 }
 
 /// Handle `git-ai await [--timeout <seconds>]`.
@@ -114,6 +116,9 @@ pub(crate) fn handle_await(args: &[String]) {
         }
     };
 
+    if let Some(links) = &data.commit_links {
+        eprintln!("await: commit links: {links}");
+    }
     if data.timed_out {
         eprintln!("await: timed out after {}s", timeout_secs);
         std::process::exit(1);

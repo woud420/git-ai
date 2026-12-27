@@ -107,6 +107,17 @@ Configuration alone does not change what an external server retains. Before
 enabling any network-capable mode, inspect the endpoint, authentication, and
 operator policy that apply to that deployment.
 
+### Optional session links
+
+[Session-link export](docs/operations/commit-links.md) is disabled by default.
+It additionally requires explicit repository permission, master telemetry,
+`GIT_AI_COMMIT_LINKS=1`, a dedicated collector URL and a separate bearer token
+for delivery. The collector receives native session IDs, agent, commit SHA,
+time and optional parent ID, repository digest and patch ID. These identifiers
+can correlate activity across commits. The local queue retains the original
+destination, worktree location, association and delivery history. Turning off
+export leaves queued records and deduplication history on disk.
+
 ### Retired editor extensions
 
 This fork no longer ships standalone VS Code, JetBrains/IntelliJ, or Visual

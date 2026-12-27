@@ -216,6 +216,8 @@ impl ActorDaemonCoordinator {
                                     &applied,
                                     &mut commit_file_timestamp_snapshots,
                                 );
+                                let future = crate::operations::commit_links::OPERATION_TIME
+                                    .scope(applied.command.finished_at_ns, future);
                                 let caught = std::panic::AssertUnwindSafe(future);
                                 match futures::FutureExt::catch_unwind(caught).await {
                                     Ok(result) => result,

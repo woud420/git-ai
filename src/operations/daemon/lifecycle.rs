@@ -396,6 +396,7 @@ pub(crate) async fn run_daemon(config: DaemonConfig) -> Result<DaemonExitAction,
         telemetry_handle.clone(),
     );
     coordinator_inner.telemetry_worker = Some(telemetry_handle.clone());
+    crate::operations::commit_links::spawn();
     coordinator_inner.bash_history_db = bash_history_db;
     coordinator_inner.metrics_db = Some(
         crate::model::repository::metrics_db::MetricsDatabase::prepare_daemon_reader(metrics_db)

@@ -16,6 +16,7 @@
 
 pub mod bash_history_db;
 pub mod checkpoint_outbox;
+pub(crate) mod commit_links;
 pub mod error;
 pub mod internal_db;
 pub mod jj_observation_journal;

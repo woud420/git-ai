@@ -1,0 +1,267 @@
+//! Independent, durable outbox for opt-in note/session links. There is no
+//! in-memory fallback: a capture error must be visible to the caller.
+use super::sqlite;
+use rusqlite::{Connection, OptionalExtension, Result, params};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::time::Duration;
+
+pub(crate) struct Outbox(Connection);
+
+#[derive(Clone, Debug)]
+pub(crate) struct Link {
+    pub sha: String,
+    pub agent: String,
+    pub session: String,
+    pub parent: Option<String>,
+}
+
+pub(crate) struct Pending {
+    pub id: i64,
+    pub link: Link,
+    pub event_time: String,
+    pub payload: Option<String>,
+    pub attempts: u32,
+}
+
+pub(crate) struct Batch {
+    pub worktree: String,
+    pub repository: String,
+    pub rows: Vec<Pending>,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub(crate) struct LinkStatus {
+    pub remaining: usize,
+    pub failed: usize,
+    pub credential_blocked: usize,
+    pub inactive: usize,
+    pub capture_failures: usize,
+    pub unavailable: bool,
+}
+
+impl LinkStatus {
+    pub fn complete(&self) -> bool {
+        self.remaining == 0 && self.capture_failures == 0 && !self.unavailable
+    }
+}
+
+pub(crate) enum Delivery<'a> {
+    Sent,
+    Retry,
+    Failed,
+    Blocked(&'a str),
+}
+
+impl Outbox {
+    pub fn open(path: &Path) -> Result<Self> {
+        let conn = sqlite::open_with_memory_limits(path)?;
+        conn.busy_timeout(Duration::from_millis(500))?;
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
+        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        match version {
+            0 => conn.execute_batch(
+                "BEGIN IMMEDIATE;
+                 CREATE TABLE IF NOT EXISTS links(
+                     id INTEGER PRIMARY KEY,
+                     endpoint TEXT NOT NULL,
+                     repository TEXT NOT NULL,
+                     worktree TEXT NOT NULL,
+                     agent TEXT NOT NULL,
+                     session TEXT NOT NULL,
+                     parent TEXT,
+                     sha TEXT NOT NULL,
+                     event_time TEXT NOT NULL,
+                     payload TEXT,
+                     state TEXT NOT NULL DEFAULT 'pending',
+                     attempts INTEGER NOT NULL DEFAULT 0,
+                     due INTEGER NOT NULL DEFAULT 0,
+                     blocked_key TEXT,
+                     UNIQUE(endpoint, repository, agent, session, sha)
+                 );
+                 CREATE INDEX IF NOT EXISTS next_delivery ON links(endpoint, state, due, id);
+                 PRAGMA user_version=1;
+                 COMMIT;",
+            )?,
+            1 => {}
+            _ => return Err(rusqlite::Error::InvalidQuery),
+        }
+        Ok(Self(conn))
+    }
+
+    pub fn capture(
+        &mut self,
+        endpoint: &str,
+        repository: &str,
+        worktree: &str,
+        time: &str,
+        links: &[Link],
+    ) -> Result<()> {
+        let tx = self.0.transaction()?;
+        {
+            // A 401 applies to the credential for the entire destination,
+            // including notes captured after the original rejection.
+            let blocked: Option<String> = tx
+                .query_row(
+                    "SELECT blocked_key FROM links WHERE endpoint=?1 AND state='blocked' LIMIT 1",
+                    [endpoint],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let state = if blocked.is_some() {
+                "blocked"
+            } else {
+                "pending"
+            };
+            let mut insert = tx.prepare(
+                "INSERT INTO links(endpoint,repository,worktree,agent,session,parent,sha,event_time,state,blocked_key)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
+                 ON CONFLICT(endpoint,repository,agent,session,sha) DO NOTHING")?;
+            for link in links {
+                insert.execute(params![
+                    endpoint,
+                    repository,
+                    worktree,
+                    link.agent,
+                    link.session,
+                    link.parent,
+                    link.sha,
+                    time,
+                    state,
+                    blocked
+                ])?;
+            }
+        }
+        tx.commit()
+    }
+
+    /// Each pass operates on one repository. Retries always reuse prepared bytes.
+    pub fn next(&self, endpoint: &str, key: &str, now: i64) -> Result<Option<Batch>> {
+        self.0.execute(
+            "UPDATE links SET state='pending', blocked_key=NULL, due=0
+             WHERE endpoint=?1 AND state='blocked' AND blocked_key<>?2",
+            params![endpoint, key],
+        )?;
+        let target: Option<(String, String)> = self.0.query_row(
+            "SELECT worktree,repository FROM links WHERE endpoint=?1 AND state='pending' AND due<=?2
+             ORDER BY due,id LIMIT 1", params![endpoint, now], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let Some((worktree, repository)) = target else {
+            return Ok(None);
+        };
+        let mut query = self.0.prepare(
+            "SELECT id,sha,agent,session,parent,event_time,payload,attempts FROM links
+             WHERE endpoint=?1 AND state='pending' AND due<=?2 AND worktree=?3 AND repository=?4
+             ORDER BY due,id LIMIT 64",
+        )?;
+        let rows = query
+            .query_map(params![endpoint, now, worktree, repository], |r| {
+                Ok(Pending {
+                    id: r.get(0)?,
+                    link: Link {
+                        sha: r.get(1)?,
+                        agent: r.get(2)?,
+                        session: r.get(3)?,
+                        parent: r.get(4)?,
+                    },
+                    event_time: r.get(5)?,
+                    payload: r.get(6)?,
+                    attempts: r.get(7)?,
+                })
+            })?
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Some(Batch {
+            worktree,
+            repository,
+            rows,
+        }))
+    }
+
+    /// Commit the exact event bytes before attempting transport.
+    pub fn prepare(&mut self, rows: &[Pending]) -> Result<()> {
+        let tx = self.0.transaction()?;
+        {
+            let mut insert =
+                tx.prepare("UPDATE links SET payload=?1 WHERE id=?2 AND payload IS NULL")?;
+            for row in rows {
+                insert.execute(params![row.payload, row.id])?;
+            }
+        }
+        tx.commit()
+    }
+
+    pub fn record(&mut self, rows: &[Pending], result: Delivery<'_>, now: i64) -> Result<()> {
+        let (state, blocked) = match result {
+            Delivery::Sent => ("sent", None),
+            Delivery::Retry => ("pending", None),
+            Delivery::Failed => ("failed", None),
+            Delivery::Blocked(key) => ("blocked", Some(key)),
+        };
+        let tx = self.0.transaction()?;
+        {
+            let mut save = tx.prepare(
+                "UPDATE links SET state=?1,blocked_key=?2,due=?3,attempts=attempts+1
+                 WHERE id=?4 AND state='pending'",
+            )?;
+            for row in rows {
+                let delay = (2i64 << row.attempts.min(10)).min(900);
+                save.execute(params![state, blocked, now + delay, row.id])?;
+            }
+        }
+        if let (Some(key), Some(first)) = (blocked, rows.first()) {
+            tx.execute(
+                "UPDATE links SET state='blocked',blocked_key=?1
+                 WHERE endpoint=(SELECT endpoint FROM links WHERE id=?2) AND state='pending'",
+                params![key, first.id],
+            )?;
+        }
+        tx.commit()
+    }
+
+    pub fn inspect(path: &Path, endpoint: &str) -> Result<LinkStatus> {
+        let connection = sqlite::open_with_flags_and_memory_limits(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        connection.busy_timeout(Duration::from_millis(125))?;
+        Self(connection).status(endpoint)
+    }
+
+    pub fn status(&self, endpoint: &str) -> Result<LinkStatus> {
+        self.0.query_row(
+            "SELECT count(*) FILTER(WHERE endpoint=?1),
+                    count(*) FILTER(WHERE endpoint=?1 AND state='failed'),
+                    count(*) FILTER(WHERE endpoint=?1 AND state='blocked'),
+                    count(*) FILTER(WHERE endpoint<>?1)
+             FROM links WHERE state<>'sent'",
+            [endpoint],
+            |r| {
+                Ok(LinkStatus {
+                    remaining: r.get(0)?,
+                    failed: r.get(1)?,
+                    credential_blocked: r.get(2)?,
+                    inactive: r.get(3)?,
+                    ..LinkStatus::default()
+                })
+            },
+        )
+    }
+}
+
+impl std::fmt::Display for LinkStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} remaining, {} failed, {} credential-blocked, {} inactive, {} capture failures{}",
+            self.remaining,
+            self.failed,
+            self.credential_blocked,
+            self.inactive,
+            self.capture_failures,
+            if self.unavailable {
+                ", outbox unavailable"
+            } else {
+                ""
+            }
+        )
+    }
+}

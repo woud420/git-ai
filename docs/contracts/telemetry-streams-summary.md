@@ -57,6 +57,13 @@ debug and release builds, but an empty `allowed_repositories` list still denies
 all repository transcript collection. The master `telemetry` setting defaults
 to off. See the privacy boundary above before enabling any networked mode.
 
+## Optional session links
+
+[Session links](../operations/commit-links.md) have an independent, versioned
+OTLP log contract. Successful authorship writes supply native session and
+commit identities. The link worker has its own queue and retry state. It
+leaves event IDs, stream watermarks, usage and local history unchanged.
+
 ## Metrics event surface
 
 The compact wire envelope is version 1 and uses `t` (timestamp), `e` (event

@@ -3,6 +3,7 @@
 pub mod authorship;
 pub mod ci;
 pub mod commands;
+pub(crate) mod commit_links;
 pub mod daemon;
 pub mod git;
 pub mod jj;

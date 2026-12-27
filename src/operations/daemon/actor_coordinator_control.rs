@@ -76,6 +76,7 @@ impl ActorDaemonCoordinator {
             timed_out: false,
             metrics_remaining: 0,
             notes_remaining: 0,
+            commit_links: None,
         };
 
         let mut maybe_log = |phase: &str| {
@@ -157,6 +158,9 @@ impl ActorDaemonCoordinator {
             }
         }
 
+        let links = (!result.timed_out && crate::operations::commit_links::enabled())
+            .then(|| tokio::spawn(crate::operations::commit_links::flush()));
+
         // Phase 3: flush telemetry and wait for the worker to finish.
         if !result.timed_out
             && let Some(worker) = &self.telemetry_worker
@@ -183,7 +187,23 @@ impl ActorDaemonCoordinator {
             }
         }
 
+        if let Some(links) = links {
+            match tokio::time::timeout_at(deadline, links).await {
+                Ok(Ok(counts)) => result.commit_links = counts,
+                Ok(Err(_)) => {
+                    result.commit_links = Some(crate::model::repository::commit_links::LinkStatus {
+                        unavailable: true,
+                        ..Default::default()
+                    })
+                }
+                Err(_) => result.timed_out = true,
+            }
+        }
         result.done = !result.timed_out
+            && result
+                .commit_links
+                .as_ref()
+                .is_none_or(|status| status.complete())
             && result.metrics_remaining == 0
             && result.notes_remaining == 0
             && !self.has_pending_daemon_work();

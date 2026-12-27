@@ -1047,7 +1047,7 @@ fn claude_edge_file_edit_checkpoint(
         .expect("Claude checkpoint should succeed");
 }
 
-fn prepare_edge_recovery(
+pub(crate) fn prepare_edge_recovery(
     repo: &TestRepo,
     file_name: &str,
     transcript_path: &Path,
@@ -1087,7 +1087,7 @@ fn prepare_edge_recovery(
     .unwrap();
 }
 
-fn wait_for_edge_recovery_metric(db_path: &str, file_path: &str) -> MetricEvent {
+pub(crate) fn wait_for_edge_recovery_metric(db_path: &str, file_path: &str) -> MetricEvent {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let db = MetricsDatabase::open_at_path(Path::new(db_path))
@@ -1110,7 +1110,7 @@ fn wait_for_edge_recovery_metric(db_path: &str, file_path: &str) -> MetricEvent 
     }
 }
 
-fn claude_model_transcript() -> tempfile::NamedTempFile {
+pub(crate) fn claude_model_transcript() -> tempfile::NamedTempFile {
     let transcript = tempfile::Builder::new()
         .suffix(".jsonl")
         .tempfile()

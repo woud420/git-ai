@@ -94,15 +94,7 @@ fn build_event_attrs(
     }
 
     if let Some(repo) = repo {
-        if let Some(url) = crate::operations::git::remote_url::resolve_repo_url_from_repo(repo) {
-            attrs = attrs.repo_url(url);
-        }
-
-        if let Ok(head_ref) = repo.head()
-            && let Ok(short_branch) = head_ref.shorthand()
-        {
-            attrs = attrs.branch(short_branch);
-        }
+        attrs = crate::operations::metric_context::with_repository(attrs, repo);
     }
 
     attrs

@@ -758,24 +758,13 @@ pub(crate) fn commit_metric_attrs(
     parent_sha: &str,
     human_author: &str,
 ) -> crate::metrics::EventAttributes {
-    let mut attrs = crate::metrics::EventAttributes::with_version(env!("CARGO_PKG_VERSION"))
+    let attrs = crate::metrics::EventAttributes::with_version(env!("CARGO_PKG_VERSION"))
         .author(human_author)
         .commit_sha(commit_sha)
         .base_commit_sha(parent_sha);
 
-    if let Ok(Some((_, url))) = repo.default_remote_with_url()
-        && let Ok(normalized) = crate::operations::git::remote_url::normalize_repo_url(&url)
-    {
-        attrs = attrs.repo_url(normalized);
-    }
-
-    if let Ok(head_ref) = repo.head()
-        && let Ok(short_branch) = head_ref.shorthand()
-    {
-        attrs = attrs.branch(short_branch);
-    }
-
-    attrs.custom_attributes_map(Config::fresh().custom_attributes())
+    crate::operations::metric_context::with_repository(attrs, repo)
+        .custom_attributes_map(Config::fresh().custom_attributes())
 }
 
 /// Record metrics for a committed change.

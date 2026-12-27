@@ -151,6 +151,7 @@ mod rebase_squash_boundaries;
 mod ref_storage;
 mod refs_unit;
 mod regular_file;
+mod replace_views;
 mod repo_storage_unit;
 mod repository_unit;
 mod rerere;

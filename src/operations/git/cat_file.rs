@@ -42,6 +42,8 @@ pub(crate) fn batch_read_blob_contents_with_policy(
     }
 
     let mut args = repo.global_args_for_exec();
+    // The requested OIDs identify canonical blobs, including authorship notes.
+    args.push("--no-replace-objects".to_string());
     args.push("cat-file".to_string());
     args.push("--batch".to_string());
 

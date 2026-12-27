@@ -129,15 +129,28 @@ impl Repository {
         args.push("--".to_string());
         args.push(file_path.to_string());
 
-        // Execute git blame, using stdin if we have contents data
-        let output = if let Some(ref data) = options.contents_data {
-            exec_git_stdin(&args, data)?
-        } else {
-            exec_git(&args)?
+        let run = |args: &[String]| match options.contents_data.as_deref() {
+            Some(data) => exec_git_stdin(args, data),
+            None => exec_git(args),
         };
-        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-
-        let mut hunks = parse_porcelain_blame_output(&stdout, file_path);
+        let check_view = std::env::var_os("GIT_NO_REPLACE_OBJECTS").is_none()
+            && crate::operations::git::fast_reader::FastObjectReader::new(self.common_dir())
+                .blame_needs_verification();
+        // Pin the ordinary single-call path too. A replacement created after
+        // the existence check must not affect this command.
+        if !check_view {
+            args.insert(0, "--no-replace-objects".into());
+        }
+        let output = run(&args)?;
+        let mut hunks =
+            parse_porcelain_blame_output(&String::from_utf8_lossy(&output.stdout), file_path);
+        if check_view {
+            args.insert(0, "--no-replace-objects".into());
+            // A missing canonical file or invalid range proves no coordinates.
+            let raw = run(&args).map(|output| output.stdout).unwrap_or_default();
+            hunks =
+                super::replacement_view::verify(hunks, &output.stdout, &raw, file_path, options);
+        }
 
         self.populate_hunk_abbrev_shas(&mut hunks, options);
 
@@ -326,6 +339,7 @@ impl OpenHunk {
             is_boundary: meta.boundary,
             is_ignored: meta.ignored,
             is_unblamable: meta.unblamable,
+            unverified_replacement: false,
             orig_filename: (!meta.filename.is_empty() && filename != file_path).then_some(filename),
             summary: meta.summary,
             previous: meta.previous,
@@ -344,7 +358,7 @@ fn bare_mail(value: &str) -> String {
 }
 
 /// Parse git blame --line-porcelain output into a list of hunks.
-fn parse_porcelain_blame_output(stdout: &str, file_path: &str) -> Vec<BlameHunk> {
+pub(super) fn parse_porcelain_blame_output(stdout: &str, file_path: &str) -> Vec<BlameHunk> {
     let mut hunks: Vec<BlameHunk> = Vec::new();
     let mut open: Option<OpenHunk> = None;
     let mut meta = HunkMeta::default();

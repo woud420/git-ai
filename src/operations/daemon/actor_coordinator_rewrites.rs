@@ -48,7 +48,9 @@ impl ActorDaemonCoordinator {
         let takes_pending_rebase = is_rebase_cmd && !rebase_stays_stopped(cmd);
         // Nothing to rewrite: skip repository discovery (a git spawn) for commands
         // such as fetch, push or tag. Rebase still consults its pending state below.
-        if branch_changes.is_empty() && !takes_pending_rebase {
+        // Same-tip resets have a reflog entry but no history transition.
+        // Opening storage here would bypass the recovery consent check.
+        if !takes_pending_rebase && branch_changes.iter().all(|rc| rc.old == rc.new) {
             return Ok(());
         }
 

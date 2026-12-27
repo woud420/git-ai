@@ -530,6 +530,163 @@ fn branch_fast_forwarded_by_other_worktree_keeps_pending_ai() {
     fixture.assert_committed(&fixture.feature, &[("ai.txt", true)]);
 }
 
+fn pending_after_branch_move(commands: &[&[&str]], fast_forward: bool) {
+    let fixture = LinkedFeature::new();
+    fixture.ai_edit(&fixture.feature, "pending.txt");
+    if fast_forward {
+        fixture.fast_forward_feature();
+    } else {
+        fixture.move_feature_to_child_of(&[]);
+    }
+    for args in commands {
+        fixture
+            .repo
+            .git_from_working_dir(&fixture.feature, args)
+            .unwrap();
+        fixture.repo.sync_daemon();
+    }
+    fixture.commit_all(&fixture.feature, &[]);
+    fixture.assert_committed(&fixture.feature, &[("pending.txt", fast_forward)]);
+}
+
+fn replay_branch_move_command(args: &[&str], restart: bool) {
+    use crate::repos::test_repo::TestRepo;
+    use std::io::Write;
+
+    let mut fixture = LinkedFeature::with_repo(TestRepo::new_dedicated_daemon());
+    fixture.ai_edit(&fixture.feature, "pending.txt");
+    fixture.fast_forward_feature();
+    if restart {
+        fixture.repo.restart_dedicated_daemon_for_test();
+    }
+
+    // Capture the real command, then let the daemon see it only after the
+    // command's own same-tip row is already in the HEAD log.
+    let trace = fixture.worktrees.path().join("operation.trace");
+    fixture
+        .repo
+        .git_without_test_sync_from_working_dir_for_test(
+            &fixture.feature,
+            args,
+            &[("GIT_TRACE2_EVENT", path_arg(&trace))],
+        )
+        .unwrap();
+    let before = fixture.repo.daemon_total_completion_count();
+    let mut socket = git_ai::operations::daemon::open_local_socket_stream_with_timeout(
+        &fixture.repo.daemon_trace_socket_path(),
+        std::time::Duration::from_secs(5),
+    )
+    .unwrap();
+    socket.write_all(&fs::read(&trace).unwrap()).unwrap();
+    socket.flush().unwrap();
+    drop(socket);
+    fixture
+        .repo
+        .wait_for_daemon_total_completion_count(before, before + 1);
+    fixture.repo.sync_daemon_force();
+
+    fixture.commit_all(&fixture.feature, &[]);
+    fixture.repo.sync_daemon_force();
+    fixture.assert_committed(&fixture.feature, &[("pending.txt", true)]);
+}
+
+#[test]
+fn late_unseen_branch_move_before_soft_reset() {
+    replay_branch_move_command(&["reset", "--soft", "HEAD"], false);
+}
+
+#[test]
+fn late_unseen_branch_move_before_switch() {
+    replay_branch_move_command(&["switch", "-c", "topic"], false);
+}
+
+#[test]
+fn late_unseen_branch_move_after_restart_before_soft_reset() {
+    replay_branch_move_command(&["reset", "--soft", "HEAD"], true);
+}
+
+#[test]
+fn late_unseen_branch_move_after_restart_before_switch() {
+    replay_branch_move_command(&["switch", "-c", "topic"], true);
+}
+
+#[test]
+fn unseen_branch_move_before_stash() {
+    pending_after_branch_move(&[&["stash", "push", "-u"], &["stash", "pop"]], true);
+}
+
+#[test]
+fn unseen_branch_move_before_switch_create() {
+    pending_after_branch_move(&[&["switch", "-c", "topic"]], true);
+}
+
+#[test]
+fn same_tip_reset_without_consent_does_not_create_working_log_storage() {
+    use crate::repos::test_repo::{RawGitCommand, TestRepo};
+    use git_ai::operations::daemon::DaemonConfig;
+
+    let mut repo = TestRepo::new_dedicated_daemon();
+    repo.git_og_with_env(
+        &["commit", "--allow-empty", "-m", "base"],
+        &[("GIT_TRACE2_EVENT", "0")],
+    )
+    .unwrap();
+    repo.patch_git_ai_config(|patch| patch.allowed_repositories = Some(Vec::new()));
+    let target = DaemonConfig::trace2_event_target_for_path(&repo.daemon_trace_socket_path());
+    let before = repo.daemon_total_completion_count();
+    let metadata = repo.path().join(".git/ai");
+    if metadata.exists() {
+        fs::rename(&metadata, repo.test_home_path().join("fixture-metadata")).unwrap();
+    }
+    let output = RawGitCommand::with_git_c(repo.path(), &["reset", "--soft", "HEAD"])
+        .env("GIT_TRACE2_EVENT", target)
+        .env("GIT_TRACE2_EVENT_NESTING", "0")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    repo.wait_for_daemon_total_completion_count(before, before + 1);
+    repo.sync_daemon_force();
+    assert!(!metadata.exists(), "initialized storage before consent");
+}
+
+#[test]
+fn unseen_branch_move_before_soft_reset() {
+    pending_after_branch_move(&[&["reset", "--soft", "HEAD"]], true);
+}
+
+#[test]
+fn unseen_branch_move_before_mixed_reset() {
+    pending_after_branch_move(&[&["reset", "HEAD"]], true);
+}
+
+#[test]
+fn unseen_branch_move_rejects_rewrites_even_after_same_head_commands() {
+    pending_after_branch_move(&[&["stash", "push", "-u"], &["stash", "pop"]], false);
+    pending_after_branch_move(&[&["switch", "-c", "topic"]], false);
+    pending_after_branch_move(&[&["reset", "--soft", "HEAD"]], false);
+    pending_after_branch_move(&[&["reset", "HEAD"]], false);
+}
+
+#[test]
+fn unseen_branch_move_does_not_skip_a_prior_hard_reset() {
+    let fixture = LinkedFeature::new();
+    fixture.ai_edit(&fixture.feature, "seed.txt");
+    fixture.fast_forward_feature();
+    for args in [
+        &["reset", "--hard", "HEAD"][..],
+        &["reset", "--soft", "HEAD"],
+    ] {
+        fixture
+            .repo
+            .git_from_working_dir(&fixture.feature, args)
+            .unwrap();
+        fixture.repo.sync_daemon();
+    }
+    fs::write(fixture.feature.join("seed.txt"), "AI line\n").unwrap();
+    fixture.commit_all(&fixture.feature, &[]);
+    fixture.assert_committed(&fixture.feature, &[("seed.txt", false)]);
+}
+
 #[test]
 fn branch_fast_forwarded_by_other_worktree_keeps_pending_ai_for_amend() {
     let fixture = LinkedFeature::new();

@@ -11,7 +11,7 @@ use crate::operations::git::oid::{
     is_full_oid as is_valid_git_oid, is_non_zero_oid as valid_non_zero_oid,
 };
 use crate::operations::git::repo_state::{common_dir_for_git_dir, git_dir_for_worktree};
-use crate::operations::git::repository::discover_repository_in_path_no_git_exec;
+use crate::operations::git::repository::discover_repository_policy_location_no_git_exec;
 use crate::operations::git::sequencer_args::{
     cherry_pick_source_args_from_command_args, revert_source_args_from_command_args,
 };
@@ -42,7 +42,9 @@ pub use types::RefCursor;
 
 pub(crate) use git_history::history_subcommand;
 pub(crate) use reflog_io::capture_reflog_start_offsets_for_worktree;
-pub(crate) use unseen_moves::branch_tips_unseen_by_head;
+pub(crate) use unseen_moves::{
+    branch_tips_unseen_by_head, created_branch, preserves_pending_reset,
+};
 
 // Re-export the module-private items so every submodule's `use super::*;` can
 // see the shared types and free functions defined in sibling modules.

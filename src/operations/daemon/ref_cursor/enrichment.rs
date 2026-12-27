@@ -61,7 +61,8 @@ impl RefCursor {
                 state,
                 &["checkout:", "switch:"],
                 ExpectedTransition {
-                    allow_identity: super::super::analyzers::switch_discard::target(cmd).is_some(),
+                    allow_identity: super::super::analyzers::switch_discard::target(cmd).is_some()
+                        || created_branch(cmd).is_some(),
                     ..self.head_expected_transition(cmd, state)
                 },
             ),
@@ -138,6 +139,10 @@ impl RefCursor {
                 if seed != offset {
                     self.command_start_hints.insert(key.clone(), offset);
                 }
+                self.initialize_reflog_cursor(&key, seed)?;
+            } else if key.starts_with("worktree:")
+                && let Some(seed) = unseen_moves::late_identity_seed(cmd, &key, offset)
+            {
                 self.initialize_reflog_cursor(&key, seed)?;
             } else if command_can_clamp_non_authoritative_cold_seed(cmd) {
                 let seed = self.clamp_seed_to_own_entry(&key, offset, cmd)?;

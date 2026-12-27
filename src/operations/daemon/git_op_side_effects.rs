@@ -326,12 +326,7 @@ pub fn rebase_onto_from_command(
     let head_changes = cmd
         .ref_changes
         .iter()
-        .filter(|change| {
-            change.reference == "HEAD"
-                && is_non_zero_oid(&change.old)
-                && is_non_zero_oid(&change.new)
-                && change.old != change.new
-        })
+        .filter(|change| change.reference == "HEAD" && valid_non_zero_ref_change(change))
         .collect::<Vec<_>>();
 
     head_changes

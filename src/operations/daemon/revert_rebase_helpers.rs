@@ -1,3 +1,4 @@
+use super::valid_non_zero_ref_change;
 use crate::error::GitAiError;
 use crate::model::domain::RewriteEvent;
 use crate::operations::daemon::parent_diff_batch::{
@@ -11,12 +12,7 @@ fn revert_destination_changes(
 ) -> Vec<&crate::model::domain::RefChange> {
     cmd.ref_changes
         .iter()
-        .filter(|change| {
-            change.reference == "HEAD"
-                && is_non_zero_oid(&change.old)
-                && is_non_zero_oid(&change.new)
-                && change.old != change.new
-        })
+        .filter(|change| change.reference == "HEAD" && valid_non_zero_ref_change(change))
         .collect()
 }
 
@@ -200,4 +196,59 @@ fn explicit_rebase_branch_ref_name(branch_spec: &str) -> Option<String> {
         return None;
     }
     Some(format!("refs/heads/{}", branch_spec))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::revert_destination_changes;
+    use crate::model::domain::RefChange;
+    use crate::operations::daemon::cherry_pick_helpers::{
+        cherry_pick_destination_commits, cherry_pick_original_head, rebase_new_tip_from_command,
+    };
+    use crate::operations::daemon::tests_fixtures::normalized_command;
+    use crate::operations::daemon::valid_non_zero_ref_change;
+
+    #[test]
+    fn ref_transition_selection_preserves_order_and_reference_scope() {
+        let zero = "0".repeat(40);
+        let a = "1".repeat(40);
+        let b = "2".repeat(40);
+        let c = "3".repeat(40);
+        let change = |reference: &str, old: &str, new: &str| RefChange {
+            reference: reference.into(),
+            old: old.into(),
+            new: new.into(),
+        };
+        let mut cmd = normalized_command("rebase", &["git", "rebase", "--continue"]);
+        cmd.invoked_args = vec!["--continue".into()];
+        cmd.ref_changes = vec![
+            change("HEAD", &zero, &a),
+            change("HEAD", &a, &a),
+            change("refs/tags/side", &c, &a),
+            change("HEAD", &a, &b),
+            change("HEAD", &b, &c),
+            change("HEAD", &c, &zero),
+        ];
+        assert_eq!(
+            cmd.ref_changes
+                .iter()
+                .map(valid_non_zero_ref_change)
+                .collect::<Vec<_>>(),
+            [false, false, true, true, true, false]
+        );
+        assert_eq!(cherry_pick_original_head(&cmd).as_ref(), Some(&a));
+        assert_eq!(
+            cherry_pick_destination_commits(&cmd),
+            [&b, &c].map(String::clone)
+        );
+        assert_eq!(
+            revert_destination_changes(&cmd),
+            [&cmd.ref_changes[3], &cmd.ref_changes[4]]
+        );
+        assert_eq!(rebase_new_tip_from_command(&cmd, &a).as_ref(), Some(&c));
+
+        cmd.ref_changes.push(change("refs/heads/main", &a, &b));
+        assert_eq!(rebase_new_tip_from_command(&cmd, &a).as_ref(), Some(&b));
+        assert_eq!(revert_destination_changes(&cmd).len(), 2);
+    }
 }

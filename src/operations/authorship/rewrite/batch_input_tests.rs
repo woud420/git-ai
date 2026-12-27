@@ -54,3 +54,12 @@ fn parent_batch_exceeds_platform_argv_limits() {
     let parents = range_diff::get_commit_parents_batch(&repo, &vec![commit.clone(); 65536]);
     assert_eq!(parents, HashMap::from([(commit, Vec::<String>::new())]));
 }
+
+#[test]
+fn explicit_parent_batch_returns_empty_on_empty_or_invalid_input() {
+    let (_dir, repo, root, _) = committed_repo();
+    assert!(range_diff::get_commit_parents_batch(&repo, &[]).is_empty());
+    assert!(
+        range_diff::get_commit_parents_batch(&repo, &[root, "invalid-object-id".into()]).is_empty()
+    );
+}

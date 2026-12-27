@@ -1,10 +1,33 @@
 //! Commit-graph ancestry queries for [`Repository`].
 
 use super::core::Repository;
-use crate::clients::git_cli::exec_git_allow_nonzero;
+use crate::clients::git_cli::{exec_git_allow_nonzero, exec_git_stdin};
 use crate::error::GitAiError;
+use std::collections::HashMap;
 
 impl Repository {
+    /// Resolve just the listed commit IDs. Keep the batch off the command line
+    /// even when it is larger than the platform's argument limit.
+    pub fn commit_parents_batch(
+        &self,
+        shas: &[String],
+    ) -> Result<HashMap<String, Vec<String>>, GitAiError> {
+        if shas.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut args = self.global_args_for_exec();
+        args.extend(["log", "--format=%H %P", "--no-walk", "--stdin"].map(str::to_owned));
+        let output = exec_git_stdin(&args, shas.join("\n").as_bytes())?;
+        Ok(String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.split_whitespace();
+                let sha = parts.next()?.to_owned();
+                Some((sha, parts.map(str::to_owned).collect()))
+            })
+            .collect())
+    }
+
     /// Return whether `ancestor` is reachable from `descendant`.
     ///
     /// Revision expressions are passed directly to Git. Exit status 1 means

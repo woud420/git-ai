@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::clients::git_cli::{exec_git, exec_git_allow_nonzero, exec_git_stdin};
+use crate::clients::git_cli::{exec_git, exec_git_allow_nonzero};
 use crate::error::GitAiError;
 use crate::operations::git::notes_api;
 use crate::operations::git::oid::{is_full_oid, is_zero_oid};
@@ -343,35 +343,7 @@ pub(super) fn get_commit_parents_batch(
     repo: &Repository,
     shas: &[String],
 ) -> HashMap<String, Vec<String>> {
-    if shas.is_empty() {
-        return HashMap::new();
-    }
-    let mut args = repo.global_args_for_exec();
-    args.extend([
-        "log".to_string(),
-        "--stdin".to_string(),
-        "--format=%H %P".to_string(),
-        "--no-walk".to_string(),
-    ]);
-    let input = format!("{}\n", shas.join("\n"));
-
-    let Ok(output) = exec_git_stdin(&args, input.as_bytes()) else {
-        return HashMap::new();
-    };
-    if !output.status.success() {
-        return HashMap::new();
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    stdout
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.split_whitespace();
-            let sha = parts.next()?.to_string();
-            let parents = parts.map(ToOwned::to_owned).collect::<Vec<_>>();
-            Some((sha, parents))
-        })
-        .collect()
+    repo.commit_parents_batch(shas).unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -137,42 +137,21 @@ fn parent_shas_for_commits(
     repo: &Repository,
     commit_shas: &[String],
 ) -> Option<HashMap<String, String>> {
-    if commit_shas.is_empty() {
-        return Some(HashMap::new());
-    }
-
-    let mut args = repo.global_args_for_exec();
-    // The list goes over stdin: a large rebase does not fit on a command line.
-    args.extend([
-        "log".to_string(),
-        "--format=%H %P".to_string(),
-        "--no-walk".to_string(),
-        "--stdin".to_string(),
-    ]);
-
-    let output =
-        crate::clients::git_cli::exec_git_stdin(&args, commit_shas.join("\n").as_bytes()).ok()?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut parent_by_commit = HashMap::new();
-    for line in stdout.lines() {
-        let mut parts = line.split_whitespace();
-        let Some(commit_sha) = parts.next() else {
-            continue;
-        };
-        let parents = parts.collect::<Vec<_>>();
-        match parents.as_slice() {
-            [] => {
-                parent_by_commit.insert(commit_sha.to_string(), "initial".to_string());
-            }
-            [parent_sha] => {
-                parent_by_commit.insert(commit_sha.to_string(), (*parent_sha).to_string());
-            }
-            _ => {
-                // Existing rewrite metrics skip merge commits.
-            }
-        }
-    }
-    Some(parent_by_commit)
+    let parents = repo.commit_parents_batch(commit_shas).ok()?;
+    Some(
+        parents
+            .into_iter()
+            .filter_map(|(sha, mut parents)| {
+                let parent = match parents.len() {
+                    0 => "initial".to_string(),
+                    1 => parents.pop()?,
+                    // Rewrite metrics skip merge commits.
+                    _ => return None,
+                };
+                Some((sha, parent))
+            })
+            .collect(),
+    )
 }
 
 struct RewriteMetricBatchContext {

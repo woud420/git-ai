@@ -37,6 +37,16 @@ impl CommandAnalyzer for GenericAnalyzer {
             });
         }
 
+        if matches!(command_name.as_str(), "init" | "scalar")
+            && super::scalar::source(cmd).is_some()
+        {
+            return Ok(AnalysisResult {
+                class: CommandClass::Transport,
+                events: vec![SemanticEvent::CloneCompleted],
+                confidence: Confidence::High,
+            });
+        }
+
         if is_transport_command(&command_name) {
             return Ok(AnalysisResult {
                 class: CommandClass::Transport,

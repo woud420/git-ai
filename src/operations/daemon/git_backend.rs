@@ -5,7 +5,9 @@ use crate::operations::git::alias_parser::parse_alias_tokens;
 use crate::operations::git::cli_parser::parse_git_cli_args;
 use crate::operations::git::command_policy::is_builtin_command;
 use crate::operations::git::repo_state::{common_dir_for_repo_path, common_dir_for_worktree};
-use crate::operations::git::repository::discover_repository_in_path_no_git_exec;
+use crate::operations::git::repository::{
+    config_get_str_for_path_no_git_exec, git_config_file_for_path_no_git_exec,
+};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -159,9 +161,7 @@ impl SystemGitBackend {
         worktree: &Path,
         alias_name: &str,
     ) -> Result<Option<String>, GitAiError> {
-        let repo = discover_repository_in_path_no_git_exec(worktree)?;
-        let key = format!("alias.{}", alias_name);
-        repo.config_get_str(&key)
+        config_get_str_for_path_no_git_exec(worktree, &format!("alias.{alias_name}"))
     }
 
     /// Iteratively expand user aliases until reaching a builtin command (or an
@@ -212,11 +212,10 @@ fn refresh_alias_cache(
     family_key: &str,
     alias_cache: &Mutex<HashMap<String, AliasCacheEntry>>,
 ) {
-    let aliases = match discover_repository_in_path_no_git_exec(worktree).and_then(|repo| {
-        repo.get_git_config_file()
-            .map(|cfg| read_all_aliases_from_config(&cfg))
-    }) {
-        Ok(aliases) => aliases,
+    // Alias resolution precedes collection policy. Read only Git config,
+    // without constructing storage in an unapproved checkout.
+    let aliases = match git_config_file_for_path_no_git_exec(worktree) {
+        Ok(cfg) => read_all_aliases_from_config(&cfg),
         Err(_) => {
             // Clear refresh_in_progress so a future attempt can retry.
             if let Ok(mut cache) = alias_cache.lock()

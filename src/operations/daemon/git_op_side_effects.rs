@@ -128,8 +128,43 @@ pub fn apply_clone_notes_sync_side_effect(
 ) -> Result<(), GitAiError> {
     use crate::config::NotesBackendKind;
 
-    let repo = find_repository_in_path(worktree)?;
     let config = crate::config::Config::fresh();
+    let repo = if let Some(source) = super::analyzers::scalar::source(cmd) {
+        // The enlistment may be gone or point elsewhere when we process it.
+        let root = std::path::Path::new(worktree);
+        use crate::operations::git::repository::{
+            discover_repository_in_path_no_git_exec,
+            discover_repository_policy_location_no_git_exec,
+        };
+        // Opening RepoStorage creates local directories, so validate the
+        // checkout and its unique origin through the read-only policy API first.
+        let Ok(location) = discover_repository_policy_location_no_git_exec(root) else {
+            return Ok(());
+        };
+        let expected = location.repository_root();
+        #[cfg(windows)]
+        let same_checkout = expected == root
+            || crate::operations::mdm::paths::clean_path(expected.to_owned()) == root;
+        #[cfg(not(windows))]
+        let same_checkout = expected == root;
+        if !same_checkout || !location.allows_clone_from(&config, source) {
+            return Ok(());
+        }
+        let Ok(repo) = discover_repository_in_path_no_git_exec(root) else {
+            return Ok(());
+        };
+        if repo.canonical_workdir() != expected
+            || cmd.family_key.as_ref()
+                != Some(&super::git_backend::family_key_for_common_dir(
+                    repo.common_dir(),
+                ))
+        {
+            return Ok(());
+        }
+        repo
+    } else {
+        find_repository_in_path(worktree)?
+    };
     let explicit_remote = explicit_clone_remote(cmd);
     if explicit_remote.is_some() && !repo.is_collection_allowed(&config) {
         return Ok(());

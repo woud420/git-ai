@@ -34,6 +34,7 @@ pub(crate) use diff::{
 pub use diff::{parse_diff_added_lines_with_insertions, parse_git_version};
 pub(crate) use discovery::batch_read_paths_at_treeishes;
 pub use discovery::{find_repository, find_repository_in_path, resolve_command_base_dir};
+pub(crate) use discovery_no_exec::git_config_file_for_path_no_git_exec;
 pub use discovery_no_exec::{
     config_get_str_for_path_no_git_exec, discover_repository_in_path_no_git_exec,
     from_bare_repository, worktree_storage_ai_dir,

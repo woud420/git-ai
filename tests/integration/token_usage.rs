@@ -1,3 +1,5 @@
+mod storage;
+
 use crate::repos::test_repo::TestRepo;
 use git_ai::model::token_usage::{Change, Cursor, Tool};
 use git_ai::operations::streams::token_usage::{MAX_DIAGNOSTICS, Stop, parse_batch};

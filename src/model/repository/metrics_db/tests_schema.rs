@@ -22,7 +22,7 @@ fn test_initialize_schema() {
     assert_eq!(count, 1);
 
     // Verify schema_metadata exists with correct version
-    assert_persisted_schema_version(&db.conn, "6");
+    assert_persisted_schema_version(&db.conn, "7");
 
     for column in [
         "delivered_ts",
@@ -110,7 +110,7 @@ fn test_initialize_schema_handles_preexisting_agent_usage_table() {
     let mut db = MetricsDatabase { conn };
     db.initialize_schema().unwrap();
 
-    assert_persisted_schema_version(&db.conn, "6");
+    assert_persisted_schema_version(&db.conn, "7");
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn test_migrates_version_2_to_row_level_retry_schema() {
     let mut db = MetricsDatabase { conn };
     db.initialize_schema().unwrap();
 
-    assert_persisted_schema_version(&db.conn, "6");
+    assert_persisted_schema_version(&db.conn, "7");
     assert_eq!(db.count().unwrap(), 1);
     assert_eq!(db.count_retryable().unwrap(), 1);
 }
@@ -176,7 +176,7 @@ fn test_migrates_version_2_with_preexisting_retry_columns() {
     let mut db = MetricsDatabase { conn };
     db.initialize_schema().unwrap();
 
-    assert_persisted_schema_version(&db.conn, "6");
+    assert_persisted_schema_version(&db.conn, "7");
 
     for column in [
         "delivered_ts",
@@ -237,7 +237,7 @@ fn test_migrates_version_3_to_event_metadata_schema_without_sync_backfill() {
     let mut db = MetricsDatabase { conn };
     db.initialize_schema().unwrap();
 
-    assert_persisted_schema_version(&db.conn, "6");
+    assert_persisted_schema_version(&db.conn, "7");
     assert!(column_exists(&db.conn, "metrics", "event_ts").unwrap());
     assert!(column_exists(&db.conn, "metrics", "event_kind").unwrap());
     for index in [
@@ -277,6 +277,10 @@ fn test_migrates_version_4_to_retryable_only_index() {
     db.conn
         .execute_batch(
             r#"
+            DROP TABLE token_usage_entries;
+            DROP TABLE token_usage_buckets;
+            DROP TABLE token_usage_sources;
+            DROP TABLE skill_turns;
             DROP INDEX metrics_retryable;
             CREATE INDEX metrics_pending_retry
                 ON metrics (delivered_ts, next_retry_at, id)
@@ -288,7 +292,7 @@ fn test_migrates_version_4_to_retryable_only_index() {
 
     db.initialize_schema().unwrap();
 
-    assert_persisted_schema_version(&db.conn, "6");
+    assert_persisted_schema_version(&db.conn, "7");
     assert_metric_index_exists(&db, "metrics_retryable");
     assert_metric_index_missing(&db, "metrics_pending_retry");
     assert_eq!(db.count().unwrap(), 1);

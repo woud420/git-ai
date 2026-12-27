@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::io::{self, BufRead, Seek, SeekFrom};
 
 pub const MAX_DIAGNOSTICS: usize = 8;
-pub const MAX_RECORDS: usize = 256;
+pub use crate::model::token_usage::MAX_RECORDS;
 pub const MAX_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Eq, PartialEq)]
@@ -25,11 +25,30 @@ pub enum Stop {
 
 #[derive(Debug)]
 pub struct Batch {
+    start: Cursor,
     pub entries: Vec<Entry>,
     pub cursor: Cursor,
     /// Byte offsets only. Even a syntax error can contain transcript text.
     pub diagnostics: Vec<u64>,
     pub stop: Stop,
+}
+
+impl Batch {
+    /// Finish pricing and serialization before the caller takes the database lock.
+    pub fn prepare(
+        self,
+        observed_ms: u64,
+    ) -> Result<crate::model::repository::metrics_db::TokenBatch, crate::error::GitAiError> {
+        use crate::metrics::model_pricing::token_cost::{catalog_id, micro_usd};
+        crate::model::repository::metrics_db::TokenBatch::prepare(
+            self.start,
+            self.cursor,
+            self.entries,
+            observed_ms,
+            catalog_id(),
+            micro_usd,
+        )
+    }
 }
 
 pub fn parse_batch(reader: &mut (impl BufRead + Seek), cursor: &Cursor) -> io::Result<Batch> {
@@ -39,12 +58,14 @@ pub fn parse_batch(reader: &mut (impl BufRead + Seek), cursor: &Cursor) -> io::R
             "token parser version mismatch",
         ));
     }
+    let start = cursor.clone();
     let mut cursor = cursor.clone();
     if reader.seek(SeekFrom::End(0))? < cursor.offset {
         cursor.rewind();
     }
     reader.seek(SeekFrom::Start(cursor.offset))?;
     let mut batch = Batch {
+        start,
         cursor,
         entries: Vec::new(),
         diagnostics: Vec::new(),
@@ -132,13 +153,7 @@ fn timestamp_ms(event: &Value) -> Result<u64, Invalid> {
 fn model(value: &Value) -> Option<String> {
     value
         .as_str()
-        .filter(|id| {
-            !id.is_empty()
-                && id.len() <= 128
-                && id
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"-_.:".contains(&c))
-        })
+        .filter(|id| crate::model::token_usage::valid_model(id))
         .map(str::to_owned)
 }
 

@@ -18,6 +18,8 @@ mod schema;
 pub(crate) mod skill_turns;
 pub(crate) mod skill_usage;
 mod status_queries;
+mod token_usage;
+pub use token_usage::TokenBatch;
 mod types;
 mod upload_queue;
 

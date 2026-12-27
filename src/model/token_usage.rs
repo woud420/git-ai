@@ -5,6 +5,16 @@ use sha2::{Digest, Sha256};
 
 pub type Key = [u8; 32];
 
+pub const MAX_RECORDS: usize = 256;
+
+pub(crate) fn valid_model(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.:".contains(&c))
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Tool {
     Claude,

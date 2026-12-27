@@ -358,6 +358,7 @@ impl ActorDaemonCoordinator {
                                     kind: "checkpoint".to_string(),
                                     primary_command: Some("checkpoint".to_string()),
                                     test_sync_session: None,
+                                    worktree_add_sid: None,
                                     exit_code: None,
                                     sync_tracked: true,
                                     status: "suppressed".to_string(),
@@ -497,6 +498,7 @@ impl ActorDaemonCoordinator {
                             kind: "checkpoint".to_string(),
                             primary_command: Some("checkpoint".to_string()),
                             test_sync_session: None,
+                            worktree_add_sid: None,
                             exit_code: None,
                             sync_tracked: true,
                             status: if result.is_ok() {

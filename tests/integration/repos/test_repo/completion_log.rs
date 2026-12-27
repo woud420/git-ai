@@ -38,6 +38,8 @@ pub(crate) struct DaemonTestCompletionLogEntry {
     pub(crate) sync_tracked: bool,
     #[serde(default)]
     pub(crate) test_sync_session: Option<String>,
+    #[serde(default)]
+    pub(crate) worktree_add_sid: Option<String>,
     pub(crate) status: String,
     pub(crate) error: Option<String>,
     /// Semantic event kinds the daemon's analyzer produced for this command
@@ -58,6 +60,24 @@ pub(crate) struct DaemonTestCompletionLogEntry {
 }
 
 impl DaemonTestCompletionLogEntry {
+    pub(crate) fn completes_session(&self, entries: &[Self]) -> bool {
+        let Some(sid) = self
+            .worktree_add_sid
+            .as_deref()
+            .filter(|_| self.primary_command.as_deref() == Some("worktree"))
+        else {
+            return true;
+        };
+        // The reset may arrive before or after its parent. A reset belonging
+        // to an earlier add in the same family cannot complete this session.
+        entries.iter().any(|entry| {
+            entry.primary_command.as_deref() == Some("reset")
+                && entry.worktree_add_sid.as_deref() == Some(sid)
+                && entry.status == "ok"
+                && entry.exit_code == Some(0)
+        })
+    }
+
     fn is_tracked_checkpoint(&self) -> bool {
         self.sync_tracked && self.kind == "checkpoint"
     }
@@ -309,7 +329,9 @@ impl TestRepo {
                         entry.error.as_deref().unwrap_or("unknown completion error")
                     );
                 }
-                completed.insert(session);
+                if entry.completes_session(entries) {
+                    completed.insert(session);
+                }
             }
 
             let observed = tracked_entries.count() as u64;
@@ -444,6 +466,7 @@ mod tests {
             exit_code: Some(0),
             sync_tracked: true,
             test_sync_session: None,
+            worktree_add_sid: None,
             status: "ok".to_string(),
             error: None,
             semantic_events: semantic_events.into_iter().map(String::from).collect(),

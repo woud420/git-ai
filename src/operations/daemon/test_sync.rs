@@ -5,6 +5,28 @@ use std::path::{Path, PathBuf};
 
 pub const TEST_SYNC_SESSION_CONFIG_KEY: &str = "git-ai.testSyncSession";
 
+/// Tests wait for the checkout as well as its parent. The checkout has its
+/// own routed root and does not carry the parent's command-line -c session.
+pub(super) fn worktree_add_sid(cmd: &crate::model::domain::NormalizedCommand) -> Option<&str> {
+    match cmd.primary_command.as_deref()? {
+        "worktree" if cmd.exit_code == 0 && cmd.invoked_args.first()?.as_str() == "add" => {
+            let checkout = cmd
+                .invoked_args
+                .iter()
+                .take_while(|arg| arg.as_str() != "--")
+                .filter(|arg| matches!(arg.as_str(), "--checkout" | "--no-checkout"))
+                .last()
+                .is_none_or(|arg| arg == "--checkout");
+            checkout.then_some(&cmd.root_sid)
+        }
+        "reset" => cmd
+            .root_sid
+            .rsplit_once(crate::model::domain::ROUTED_SID_SEPARATOR)
+            .map(|(parent, _)| parent),
+        _ => None,
+    }
+}
+
 pub fn tracks_primary_command_for_test_sync(
     primary_command: Option<&str>,
     invoked_args: &[String],

@@ -275,6 +275,8 @@ pub struct TestCompletionLogEntry {
     pub(crate) primary_command: Option<String>,
     #[serde(default)]
     pub(crate) test_sync_session: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) worktree_add_sid: Option<String>,
     pub(crate) exit_code: Option<i32>,
     #[serde(default)]
     pub(crate) sync_tracked: bool,

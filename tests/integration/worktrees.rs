@@ -757,7 +757,14 @@ fn worktree_checkout_read_after_its_add_finished_does_not_inherit_pending_ai() {
     fixture
         .repo
         .git_without_test_sync_for_test(
-            &["worktree", "add", feature, "feature"],
+            &[
+                "-c",
+                "git-ai.testSyncSession=late-checkout",
+                "worktree",
+                "add",
+                feature,
+                "feature",
+            ],
             &[("GIT_TRACE2_EVENT", path_arg(&trace))],
         )
         .unwrap();
@@ -789,7 +796,23 @@ fn worktree_checkout_read_after_its_add_finished_does_not_inherit_pending_ai() {
     fixture
         .repo
         .wait_for_daemon_total_completion_count(before, before + 1);
+    let session_complete = || {
+        let entries = fixture.repo.daemon_completion_entries();
+        let add = entries
+            .iter()
+            .find(|entry| entry.test_sync_session.as_deref() == Some("late-checkout"))
+            .expect("the parent add has completed");
+        add.completes_session(&entries)
+    };
+    assert!(
+        !session_complete(),
+        "a tracked add released the caller before checkout"
+    );
     send(&checkout);
+    fixture
+        .repo
+        .wait_for_daemon_total_completion_count(before, before + 2);
+    assert!(session_complete());
 
     fixture.uncheckpointed_copy(&fixture.feature, "ai.txt");
     fixture.commit_all(&fixture.feature, &[]);
@@ -923,6 +946,22 @@ fn worktree_add_read_after_a_checkpoint_in_the_new_worktree_drops_its_pending_ai
 
     fixture.commit_all(&fixture.feature, &[]);
     fixture.assert_committed(&fixture.feature, &[("ai.txt", false)]);
+}
+
+#[test]
+fn worktree_without_checkout_does_not_wait_for_a_reset() {
+    let fixture = LinkedFeature::without_worktree(crate::repos::test_repo::TestRepo::new());
+    fixture
+        .worktree(&[
+            "add",
+            "--no-checkout",
+            "-b",
+            "feature",
+            path_arg(&fixture.feature),
+        ])
+        .unwrap();
+    assert!(fixture.feature.join(".git").is_file());
+    assert!(!fixture.feature.join("seed.txt").exists());
 }
 
 #[test]

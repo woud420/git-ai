@@ -170,6 +170,47 @@ fn token_usage_skips_malformed_rows_but_never_steps_past_missing_identity() {
     assert_eq!(cleaned.diagnostics.len(), 1);
 }
 
+fn identified_report(id: &str, input: u64) -> String {
+    let mut event: serde_json::Value = serde_json::from_str(&report(1, input, 0, 0, 0)).unwrap();
+    event.as_object_mut().unwrap().remove("ordinal");
+    event["id"] = json!(id);
+    format!("{event}\n")
+}
+
+#[test]
+fn token_usage_repeated_codex_id_after_another_report_requires_replay() {
+    let first = identified_report("first", 10);
+    let second = identified_report("second", 20);
+    let correction = identified_report("first", 12);
+    let history = format!("{first}{second}");
+    let source = start(Tool::Codex);
+    let expected = read(history.as_bytes(), &source);
+    let batch = read(format!("{history}{correction}").as_bytes(), &source);
+    assert_eq!(batch.stop, Stop::OutOfOrder);
+    assert_eq!(batch.cursor, expected.cursor);
+    assert_eq!(batch.entries, expected.entries);
+
+    let resumed = read(first.as_bytes(), &source);
+    let late = read(format!("{history}{correction}").as_bytes(), &resumed.cursor);
+    assert_eq!(late.stop, Stop::OutOfOrder);
+    assert_eq!(late.cursor, expected.cursor);
+
+    let mixed = format!(
+        "{}{second}{}",
+        report(3, 10, 0, 0, 0),
+        report(2, 12, 0, 0, 0)
+    );
+    assert_eq!(read(mixed.as_bytes(), &source).stop, Stop::OutOfOrder);
+
+    let adjacent = read(format!("{first}{correction}").as_bytes(), &source);
+    assert_eq!(adjacent.stop, Stop::End);
+    assert_eq!(adjacent.entries[1].counts.input, 12);
+    assert_eq!(
+        adjacent.entries[1].change_from(Some(&adjacent.entries[0])),
+        Change::Replace
+    );
+}
+
 #[test]
 fn token_usage_replaying_a_corrected_history_revises_both_deltas() {
     let first = report(1, 10, 2, 5, 1);

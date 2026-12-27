@@ -4,6 +4,7 @@
 use crate::model::stream_types::{JsonlLineState, read_jsonl_bytes};
 use crate::model::token_usage::{Counts, Cursor, Entry, Key, Snapshot, Tool, Totals};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::io::{self, BufRead, Seek, SeekFrom};
 
 pub const MAX_DIAGNOSTICS: usize = 8;
@@ -49,6 +50,7 @@ pub fn parse_batch(reader: &mut (impl BufRead + Seek), cursor: &Cursor) -> io::R
         diagnostics: Vec::new(),
         stop: Stop::Limit,
     };
+    let mut reports = HashSet::from_iter(batch.cursor.last_key);
     let mut line = Vec::new();
     let mut remaining = MAX_BYTES;
     for _ in 0..MAX_RECORDS {
@@ -77,7 +79,7 @@ pub fn parse_batch(reader: &mut (impl BufRead + Seek), cursor: &Cursor) -> io::R
             .map_err(|_| Invalid::Malformed)
             .and_then(|value| match batch.cursor.tool {
                 Tool::Claude => claude_v1(&value, &batch.cursor),
-                Tool::Codex => codex_v1(&value, &mut batch.cursor),
+                Tool::Codex => codex_v1(&value, &mut batch.cursor, &mut reports),
             });
         match row {
             Ok(Some(entry)) => batch.entries.push(entry),
@@ -195,7 +197,11 @@ fn report_key(event: &Value, cursor: &Cursor) -> Result<Key, Invalid> {
     }
 }
 
-fn codex_v1(event: &Value, cursor: &mut Cursor) -> Result<Option<Entry>, Invalid> {
+fn codex_v1(
+    event: &Value,
+    cursor: &mut Cursor,
+    reports: &mut HashSet<Key>,
+) -> Result<Option<Entry>, Invalid> {
     let payload = &event["payload"];
     match event["type"].as_str() {
         Some("session_meta") => {
@@ -261,7 +267,12 @@ fn codex_v1(event: &Value, cursor: &mut Cursor) -> Result<Option<Entry>, Invalid
     if counts.reasoning > counts.output {
         return Err(Invalid::Malformed);
     }
-    cursor.last_ordinal = ordinal;
+    // A provider ID can recur without an ordinal. Only the most recent
+    // report still has the predecessor needed to recompute its delta.
+    if !reports.insert(key) && cursor.last_key != Some(key) {
+        return Err(Invalid::Blocked(Stop::OutOfOrder));
+    }
+    cursor.last_ordinal = ordinal.or(cursor.last_ordinal);
     cursor.previous = before;
     cursor.current = Snapshot { totals, epoch };
     cursor.last_key = Some(key);

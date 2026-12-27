@@ -1,6 +1,7 @@
 use crate::repos::test_file::ExpectedLineExt;
 use crate::repos::test_repo::TestRepo;
-use crate::test_utils::{CodexHookInput, checkpoint_codex, isolated_metrics_db_path};
+pub(crate) use crate::test_utils::isolated_metrics_db_path;
+use crate::test_utils::{CodexHookInput, checkpoint_codex};
 use git_ai::metrics::MetricEvent;
 use git_ai::metrics::attrs::attr_pos;
 use git_ai::metrics::events::committed_pos;

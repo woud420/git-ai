@@ -35,6 +35,7 @@ pub mod stream_error;
 pub mod stream_types;
 pub mod stream_watermark;
 pub mod telemetry;
+pub mod token_usage;
 pub mod transcript;
 pub mod working_log;
 

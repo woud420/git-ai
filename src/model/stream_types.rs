@@ -4,6 +4,7 @@ use std::str::FromStr;
 
 mod jsonl;
 pub use crate::model::stream_error::StreamError;
+pub(crate) use jsonl::read_jsonl_bytes;
 pub use jsonl::{JsonlLineState, read_jsonl_line};
 
 /// Batch of transcript events returned by transcript readers after processing.

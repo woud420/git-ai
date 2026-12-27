@@ -49,6 +49,7 @@ pub(crate) mod reader;
 pub(crate) mod sqlite_budget;
 pub mod sweep;
 pub(crate) mod timestamp;
+pub mod token_usage;
 
 // Re-export main types for convenient access. Watermark strategies are pure
 // value types owned by `model`; re-exported here for convenient stream access.

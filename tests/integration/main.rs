@@ -183,6 +183,7 @@ mod sweep_e2e;
 mod telemetry_config;
 mod test_utils_unit;
 mod tls_native_certs;
+mod token_usage;
 mod uninstall;
 mod usage_period;
 mod utf8_filenames;

@@ -3,7 +3,11 @@ use crate::clients::http::build_agent;
 use crate::config::Config;
 use crate::model::repository::commit_links::{Delivery, LinkStatus, Outbox, Pending};
 use crate::operations::git::patch_id::{PatchDiffMode, stable_patch_ids_for_commits};
-use crate::operations::git::repository::find_repository_in_path;
+use crate::operations::git::repository::{
+    Repository, discover_repository_in_path_no_git_exec,
+    discover_repository_policy_location_no_git_exec, load_repository_policy_context_no_git_exec,
+};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::Semaphore;
@@ -74,6 +78,37 @@ fn now() -> i64 {
         .as_secs() as i64
 }
 
+// canonicalize() includes a verbatim prefix on Windows. Use a Git-compatible
+// path for -C, but keep the exact canonical identity in the durable queue.
+#[cfg(any(windows, test))]
+fn windows_git_root(saved: &str) -> PathBuf {
+    if let Some(share) = saved.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{share}"));
+    }
+    crate::operations::mdm::paths::clean_path(PathBuf::from(saved))
+}
+
+fn delivery_repository(saved: &str, config: &Config) -> Option<Repository> {
+    #[cfg(windows)]
+    let root = windows_git_root(saved);
+    #[cfg(not(windows))]
+    let root = PathBuf::from(saved);
+    if !root.is_absolute() {
+        return None;
+    }
+    // Opening a Repository initializes storage. Validate consent and reject
+    // parent discovery or redirected checkouts before doing so.
+    let location = discover_repository_policy_location_no_git_exec(&root).ok()?;
+    if location.repository_root() != Path::new(saved)
+        || !load_repository_policy_context_no_git_exec(&location)
+            .ok()?
+            .is_collection_allowed(config)
+    {
+        return None;
+    }
+    discover_repository_in_path_no_git_exec(&root).ok()
+}
+
 fn deliver_batch(db: &mut Outbox, target: &str, token: &str, key: &str) -> rusqlite::Result<bool> {
     let Some(mut batch) = db.next(target, key, now())? else {
         return Ok(false);
@@ -86,7 +121,7 @@ fn deliver_batch(db: &mut Outbox, target: &str, token: &str, key: &str) -> rusql
     if endpoint(&config).as_deref() != Some(target) {
         return Ok(false);
     }
-    let Ok(repo) = find_repository_in_path(&batch.worktree) else {
+    let Some(repo) = delivery_repository(&batch.worktree, &config) else {
         db.record(&batch.rows, Delivery::Retry, now())?;
         return Ok(true);
     };

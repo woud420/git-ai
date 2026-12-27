@@ -389,9 +389,12 @@ fn a_revoked_repository_stays_queued_after_credential_repair() {
         .expect(0)
         .create();
     restart(&mut repo, &endpoint, "replacement");
+    let metadata = repo.path().join(".git/ai");
+    fs::rename(&metadata, repo.test_home_path().join("previous-metadata")).unwrap();
     let err = repo.git_ai(&["await", "--timeout", "15"]).unwrap_err();
     assert!(err.contains("1 remaining"), "{err}");
     denied.assert();
+    assert!(!metadata.exists(), "delivery initialized denied storage");
 }
 
 #[test]

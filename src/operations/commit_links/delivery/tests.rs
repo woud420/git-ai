@@ -78,3 +78,14 @@ fn oversized_batch_splits_until_only_the_rejected_rows_are_parked() {
     let status = deliver_to_mock(413, &["first", "second", "third"], 5);
     assert_eq!((status.remaining, status.failed), (3, 3));
 }
+
+#[test]
+fn canonical_windows_roots_keep_the_drive_or_network_share_for_git() {
+    for (saved, expected) in [
+        (r"\\?\C:\checkout", r"C:\checkout"),
+        (r"\\?\UNC\host\share\checkout", r"\\host\share\checkout"),
+        (r"D:\checkout", r"D:\checkout"),
+    ] {
+        assert_eq!(windows_git_root(saved), Path::new(expected));
+    }
+}

@@ -82,7 +82,10 @@ fn allowed_repository(repo: &Repository, config: &Config) -> Option<String> {
     if let Some(canonical) = remote.and_then(|(_, url)| normalize_repo_url(url).ok()) {
         return Some(format!("remote:{}", digest(&canonical)));
     }
-    Some(format!("local:{}", digest(repo.common_dir().to_str()?)))
+    // Git and filesystem discovery can spell the same directory differently
+    // (notably drive separators and extended-length prefixes on Windows).
+    let common = repo.common_dir().canonicalize().ok()?;
+    Some(format!("local:{}", digest(common.to_str()?)))
 }
 
 fn native_id(id: &str) -> bool {

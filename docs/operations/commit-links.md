@@ -48,7 +48,7 @@ string attributes.
 | `git_ai.commit.sha` | Exact nonzero commit OID from the write |
 | `session.parent_id` | Optional unique parent from the same repository's matching tracked transcript. A parent alone cannot identify its child. |
 | `git_ai.repository.sha256` | Optional SHA-256 digest of the normalized origin or fallback remote. Local-only identities stay local. |
-| `git_ai.commit.patch_id` | Optional stable canonical patch ID. Empty or unavailable patches can still have a session association. |
+| `git_ai.commit.patch_id` | Optional stable patch ID of the original commit, ignoring Git replacement views. Empty or unavailable patches can still have a session association. |
 
 Treat IDs and digests as linkable data. This payload excludes the remote URL,
 worktree path, branch, author, email, commit message, prompts, tool data,

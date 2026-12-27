@@ -159,6 +159,61 @@ fn restart(repo: &mut TestRepo, endpoint: &str, token: &str) {
 }
 
 #[test]
+fn delayed_delivery_uses_the_written_commit_even_under_a_replacement() {
+    let mut collector = mockito::Server::new();
+    let endpoint = format!("{}/v1/logs", collector.url());
+    let logs = collector.mock("POST", "/v1/logs").with_status(200).create();
+    let mut repo = repository(&endpoint, true, true, NotesBackendKind::Sqlite);
+    restart(&mut repo, &endpoint, "");
+    let sha = codex_commit(&repo);
+    assert!(
+        repo.git_ai(&["await", "--timeout", "15"])
+            .unwrap_err()
+            .contains("1 credential-blocked")
+    );
+
+    // An ordinary Git view now has an empty patch. The queued commit does not.
+    let empty = repo
+        .git(&[
+            "commit-tree",
+            "HEAD^1^{tree}",
+            "-p",
+            "HEAD^1",
+            "-m",
+            "empty",
+        ])
+        .unwrap();
+    repo.git(&["replace", &sha, empty.trim()]).unwrap();
+    assert!(repo.git(&["diff", "HEAD^1", "HEAD"]).unwrap().is_empty());
+    restart(&mut repo, &endpoint, "ready");
+    repo.git_ai(&["await", "--timeout", "15"]).unwrap();
+    logs.assert();
+    let conn = git_ai::model::repository::sqlite::open_with_memory_limits(outbox(&repo)).unwrap();
+    let payload: String = conn
+        .query_row(
+            "SELECT payload FROM links WHERE sha=?1 AND state='sent'",
+            [&sha],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let record: Value = serde_json::from_str(&payload).unwrap();
+    assert!(
+        record["attributes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|attribute| {
+                attribute["key"] == "git_ai.commit.patch_id"
+                    && attribute["value"]["stringValue"]
+                        .as_str()
+                        .is_some_and(|id| !id.is_empty())
+            }),
+        "the canonical patch ID is missing"
+    );
+    assert!(repo.git(&["diff", "HEAD^1", "HEAD"]).unwrap().is_empty());
+}
+
+#[test]
 fn a_credential_block_survives_restart_and_a_new_target_cannot_receive_old_links() {
     let mut first = mockito::Server::new();
     let endpoint = format!("{}/v1/logs", first.url());

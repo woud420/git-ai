@@ -10,7 +10,7 @@ pub(crate) enum PatchDiffMode {
     /// Preserve repository-configured diff behavior used by authorship rewrites
     /// and post-commit metrics.
     Configured,
-    /// Use the explicit diff behavior used to compare rebased CI commit ranges.
+    /// Compare original objects for CI commit ranges and queued session links.
     Canonical,
 }
 
@@ -37,6 +37,9 @@ pub(crate) fn stable_patch_ids_for_commits(
         .collect();
 
     let mut log_args = repo.global_args_for_exec();
+    if mode == PatchDiffMode::Canonical {
+        log_args.push("--no-replace-objects".into());
+    }
     log_args.extend(
         [
             "log",
@@ -224,6 +227,22 @@ mod tests {
             .expect("patch ids");
             assert_eq!(patch_ids, vec![None, None]);
         }
+    }
+
+    #[test]
+    fn canonical_patches_stay_bound_to_the_requested_objects() {
+        let (repo, first, second) = repo_with_two_patches();
+        let commits = [first, second];
+        let ids = |mode| stable_patch_ids_for_commits(repo.gitai_repo(), &commits, mode).unwrap();
+        let raw = ids(PatchDiffMode::Canonical);
+        assert_ne!(raw[0], raw[1]);
+
+        repo.git_command(&["replace", &commits[1], &commits[0]])
+            .expect("give the second commit the first commit's view");
+        let configured = ids(PatchDiffMode::Configured);
+        assert!(configured[0].is_some());
+        assert_eq!(configured[0], configured[1]);
+        assert_eq!(ids(PatchDiffMode::Canonical), raw);
     }
 
     #[test]

@@ -12,12 +12,14 @@ fn metrics_retention_enables_full_auto_vacuum_only_for_new_stores() {
             .unwrap()
     };
     let legacy = dir.path().join("legacy.db");
-    rusqlite::Connection::open(&legacy)
+    crate::model::repository::sqlite::open_with_memory_limits(&legacy)
         .unwrap()
         .execute_batch("PRAGMA auto_vacuum=NONE; CREATE TABLE existing (id INTEGER);")
         .unwrap();
     assert_eq!(mode(&open("legacy.db")), 0);
-    assert_eq!(mode(&open("new.db")), 1);
+    let fresh = open("new.db");
+    assert_eq!(mode(&fresh), 1);
+    drop(fresh);
     assert_eq!(mode(&open("new.db")), 1);
 }
 

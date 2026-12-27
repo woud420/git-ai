@@ -2,6 +2,44 @@ use super::*;
 use insta::assert_debug_snapshot;
 
 #[test]
+fn stats_cutoff_matches_post_commit_and_zero_context_cost() {
+    use crate::operations::git::repository::parse_diff_added_lines;
+
+    let patch = "\
+diff --git a/f.txt b/f.txt
+--- a/f.txt
++++ b/f.txt
+@@ -3 +3 @@
+-old
++first
+@@ -20 +20,2 @@
+-old
++middle
++extra
+@@ -36 +37 @@
+-old
++last
+";
+    let damaged = patch.replace("@@ -20 +20,2 @@", "@@ -17,7 +17");
+    for (diff, expected) in [(damaged.as_str(), (1, 1)), (patch, (4, 3))] {
+        let hunks = parse_stats_hunks(diff);
+        let stats = stats_for_commit_stats_from_hunks_with_merge_flag(&[], &hunks, None, false);
+        let (post, _) = post_commit_stats_from_diff(diff, &[], &AuthorshipLog::new());
+        let (added, deleted) = parse_diff_added_lines(diff).unwrap();
+        assert_eq!((added["f.txt"].len(), deleted), expected);
+        for counts in [stats, post] {
+            assert_eq!(
+                (
+                    counts.git_diff_added_lines as usize,
+                    counts.git_diff_deleted_lines as usize
+                ),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
 fn test_terminal_stats_display() {
     // Test with mixed human/AI stats
     let stats = CommitStats {

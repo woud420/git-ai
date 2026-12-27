@@ -33,7 +33,8 @@ pub struct DiffHunk {
 // Public entry points
 // ============================================================================
 
-/// Get diff hunks between two commits with absolute line numbers for each change.
+/// Get display hunks with absolute line numbers, resuming at the next valid header.
+/// For attribution statistics, use `get_stats_hunks` to stop at a damaged file.
 pub fn get_diff_with_line_numbers(
     repo: &Repository,
     from: &str,

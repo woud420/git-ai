@@ -5,7 +5,9 @@ use crate::operations::authorship::diff_base::empty_tree_for;
 use crate::operations::authorship::ignore::{
     build_ignore_matcher, should_ignore_file_with_matcher,
 };
-use crate::operations::commands::diff_parsing::{DiffHunk, MalformedHunkRecovery, parse_hunks};
+use crate::operations::commands::diff_parsing::{
+    DiffHunk, MalformedHunkRecovery, get_diff_text, parse_hunks,
+};
 use crate::operations::git::notes_api::read_authorship;
 use crate::operations::git::repository::Repository;
 use serde::{Deserialize, Serialize};
@@ -312,7 +314,7 @@ pub fn stats_for_commit_stats_with_authorship(
         } else {
             commit_obj.parent(0)?.id()
         };
-        crate::operations::commands::diff::get_diff_with_line_numbers(repo, &from_ref, commit_sha)?
+        get_stats_hunks(repo, &from_ref, commit_sha)?
     };
 
     Ok(stats_for_commit_stats_from_hunks_with_merge_flag(
@@ -408,12 +410,26 @@ pub fn line_range_overlap_len(range: &LineRange, added_lines: &[u32]) -> u32 {
     }
 }
 
+pub(crate) fn get_stats_hunks(
+    repo: &Repository,
+    from: &str,
+    to: &str,
+) -> Result<Vec<DiffHunk>, GitAiError> {
+    let diff = get_diff_text(repo, from, to, true)?;
+    Ok(parse_stats_hunks(&diff))
+}
+
+fn parse_stats_hunks(diff: &str) -> Vec<DiffHunk> {
+    // Match the cost estimate. Only display may resume within a damaged file.
+    parse_hunks(diff, MalformedHunkRecovery::NextFile)
+}
+
 pub(super) fn post_commit_stats_from_diff(
     diff: &str,
     ignore_patterns: &[String],
     log: &AuthorshipLog,
 ) -> (CommitStats, Vec<DiffHunk>) {
-    let mut hunks = parse_hunks(diff, MalformedHunkRecovery::NextFile);
+    let mut hunks = parse_stats_hunks(diff);
     let matcher = build_ignore_matcher(ignore_patterns);
     hunks.retain(|hunk| !should_ignore_file_with_matcher(&hunk.file_path, &matcher));
     let stats = stats_for_commit_stats_from_hunks_with_merge_flag(

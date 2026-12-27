@@ -40,8 +40,8 @@ pub struct PendingTraceCommand {
     pub push_alias_targets: Option<Vec<String>>,
     pub index_write: crate::model::domain::IndexWriteEvidence,
     pub index_versions: index_write::IndexVersions,
-    bisect_checkout: bisect::BisectCheckoutCapture,
     merge_helper: Option<Box<merge_helpers::Capture>>,
+    bisect_checkout: bisect::BisectCheckoutCapture,
     filter_branch: Option<Box<filter_branch::Capture>>,
     pub invocation_worktree: Option<PathBuf>,
     pub worktree: Option<PathBuf>,
@@ -209,10 +209,10 @@ impl<B: GitBackend> TraceNormalizer<B> {
         let ts = payload_timestamp_ns(payload);
 
         if let Some(pending) = self.state.pending.get_mut(&root_sid) {
-            pending.bisect_checkout.observe(payload, sid, &root_sid, ts);
             if let Some(capture) = &mut pending.merge_helper {
                 capture.observe(event, payload, sid, &root_sid);
             }
+            pending.bisect_checkout.observe(payload, sid, &root_sid, ts);
             if let Some(capture) = &mut pending.filter_branch {
                 capture.observe(event, payload, sid, &root_sid);
             }

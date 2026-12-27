@@ -44,8 +44,8 @@ pub enum IndexWriteEvidence {
     Exact(PathBuf),
     // Only identifies a routed worktree checkout. Never proves an index write.
     CheckoutRead(PathBuf),
-    Merge(Box<MergedPaths>),
     Conflicting,
+    Merge(Box<MergedPaths>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

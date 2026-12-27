@@ -362,6 +362,10 @@ impl ActorDaemonCoordinator {
             kind: "command".to_string(),
             primary_command: applied.command.primary_command.clone(),
             test_sync_session,
+            worktree_add_sid: crate::operations::daemon::test_sync::worktree_add_sid(
+                &applied.command,
+            )
+            .map(str::to_owned),
             exit_code: Some(applied.command.exit_code),
             sync_tracked,
             status: if result.is_ok() {

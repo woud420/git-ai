@@ -1,11 +1,10 @@
 //! Guards for the daemon's bounded-runtime memory policy: the glibc arena cap,
-//! helper-runtime reuse across commits, and checkpoint throughput on the small
+//! helper-runtime reuse across commits, and checkpoint concurrency on the small
 //! bounded blocking pool.
 
 use crate::repos::test_file::ExpectedLineExt;
 use crate::repos::test_repo::TestRepo;
 use std::fs;
-use std::time::{Duration, Instant};
 
 fn runtime_build_count(path: &std::path::Path) -> usize {
     fs::read_to_string(path).unwrap_or_default().lines().count()
@@ -32,17 +31,13 @@ fn daemon_limits_glibc_allocator_arenas() {
 }
 
 #[test]
-fn bounded_helper_pool_sustains_multifile_checkpoint_throughput() {
-    // Amortize fixed CLI and daemon-control overhead across enough batches
-    // for the throughput floor to stay meaningful on slower hosts.
+fn bounded_helper_pool_completes_multifile_checkpoints_in_parallel() {
     const FILE_COUNT: usize = 48;
-    const FILE_WORK_MILLIS: u64 = 200;
-    const MIN_FILES_PER_SECOND: f64 = 10.0;
-
-    let file_work_millis = FILE_WORK_MILLIS.to_string();
+    let temp = tempfile::tempdir().unwrap();
+    let log = temp.path().join("pool.log");
     let repo = TestRepo::new_with_daemon_env(&[(
-        "GIT_AI_TEST_CHECKPOINT_FILE_DELAY_MS",
-        file_work_millis.as_str(),
+        "GIT_AI_TEST_CHECKPOINT_POOL_LOG",
+        log.to_str().unwrap(),
     )]);
     let filenames: Vec<_> = (0..FILE_COUNT)
         .map(|index| format!("throughput-{index}.txt"))
@@ -67,24 +62,20 @@ fn bounded_helper_pool_sustains_multifile_checkpoint_throughput() {
     let mut checkpoint_args = vec!["checkpoint", "mock_ai"];
     checkpoint_args.extend(filenames.iter().map(String::as_str));
 
-    let started = Instant::now();
+    // Arm the dedicated daemon only after the baseline has finished.
+    fs::write(&log, "").unwrap();
     repo.git_ai(&checkpoint_args).unwrap();
     repo.sync_daemon();
-    let elapsed = started.elapsed();
-    let files_per_second = FILE_COUNT as f64 / elapsed.as_secs_f64();
-    eprintln!(
-        "bounded helper checkpoint throughput: {files_per_second:.1} files/s \
-         ({FILE_COUNT} files in {elapsed:?})"
-    );
-
-    assert!(
-        elapsed >= Duration::from_millis(FILE_WORK_MILLIS),
-        "the injected per-file work was not exercised; elapsed={elapsed:?}"
-    );
-    assert!(
-        files_per_second >= MIN_FILES_PER_SECOND,
-        "bounded helper pool checkpoint throughput regressed: {files_per_second:.1} files/s \
-         ({FILE_COUNT} files in {elapsed:?}, minimum {MIN_FILES_PER_SECOND:.1} files/s)"
+    let overlap = fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .map(|line| line.parse::<usize>().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(overlap.len(), FILE_COUNT, "every file must reach a helper");
+    assert_eq!(
+        overlap.iter().max(),
+        Some(&4),
+        "expected exactly four helpers: {overlap:?}"
     );
 
     repo.stage_all_and_commit("throughput checkpoint").unwrap();

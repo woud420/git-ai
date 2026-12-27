@@ -181,6 +181,7 @@ pub fn handle_git_ai(args: &[String]) {
         "flush-metrics-db" => {
             commands::flush_metrics_db::handle_flush_metrics_db(&args[1..]);
         }
+        "metrics-db" => commands::metrics_db::handle(&args[1..]),
         "reingest" => {
             commands::reingest::handle_reingest(&args[1..]);
         }
@@ -385,6 +386,7 @@ fn print_help() {
     eprintln!("    --all                 Select every retained metric event");
     eprintln!("    --since <duration>    Select a recent duration such as 2h or 7d");
     eprintln!("    --from <time> --to <time>  Select a half-open RFC3339 time range");
+    eprintln!("  metrics-db compact Delete expired events and reclaim disk space");
     eprintln!("  upgrade            Check for updates and install if available");
     eprintln!("    --force               Reinstall latest version even if already up to date");
     eprintln!("  fetch-notes [remote] Synchronously fetch AI authorship notes");

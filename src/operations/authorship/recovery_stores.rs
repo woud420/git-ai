@@ -24,7 +24,7 @@ impl RecoveryStores {
             bash_history_db::BashHistoryDatabase, metrics_db::MetricsDatabase,
         };
         Self {
-            metrics: MetricsDatabase::global().ok(),
+            metrics: MetricsDatabase::recovery_handle().ok(),
             bash_history: BashHistoryDatabase::global().ok(),
         }
     }

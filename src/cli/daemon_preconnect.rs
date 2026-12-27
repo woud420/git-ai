@@ -23,6 +23,7 @@ pub(crate) fn command_requires_daemon_preconnect(command: &str) -> bool {
             | "usage"
             | "checkpoint"
             | "reingest"
+            | "metrics-db"
     )
 }
 

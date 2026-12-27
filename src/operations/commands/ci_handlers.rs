@@ -1,3 +1,4 @@
+use super::debug::redact_url_userinfo;
 use crate::error::GitAiError;
 use crate::operations::ci::ci_context::{CiContext, CiEvent, CiRunOptions, CiRunResult};
 use crate::operations::ci::github::{get_github_ci_context, install_github_ci_workflow};
@@ -74,11 +75,6 @@ fn handle_ci_github(args: &[String]) {
         "run" => run_ci_context(
             "GitHub CI",
             get_github_ci_context(),
-            // The clone has just fetched the base, which may be deleted by now.
-            CiRunOptions {
-                skip_fetch_base: true,
-                ..Default::default()
-            },
             &args[1..],
             // Not an actionable event (e.g. a `synchronize` that is not a
             // rebased-PR-head sync). With the workflow now firing on every
@@ -109,13 +105,7 @@ fn handle_ci_gitlab(args: &[String]) {
     // Subcommands: install | run
     match args[0].as_str() {
         // No matching MR found - this is not an error, just nothing to do
-        "run" => run_ci_context(
-            "GitLab CI",
-            get_gitlab_ci_context(),
-            CiRunOptions::default(),
-            &args[1..],
-            None,
-        ),
+        "run" => run_ci_context("GitLab CI", get_gitlab_ci_context(), &args[1..], None),
         "install" => {
             print_gitlab_ci_yaml();
             std::process::exit(0);
@@ -132,7 +122,6 @@ fn handle_ci_gitlab(args: &[String]) {
 fn run_ci_context(
     label: &str,
     ci_context: Result<Option<CiContext>, GitAiError>,
-    options: CiRunOptions,
     args: &[String],
     nothing_to_do_message: Option<&str>,
 ) -> ! {
@@ -145,18 +134,33 @@ fn run_ci_context(
             std::process::exit(0);
         }
         Err(e) => {
-            eprintln!("Failed to get {} context: {}", label, e);
+            eprintln!(
+                "Failed to get {label} context: {}",
+                redact_url_userinfo(&e.to_string())
+            );
             std::process::exit(1);
         }
     };
-    tracing::debug!("{} context: {:?}", label, ci_context);
+    tracing::debug!(
+        "{label} context: {}",
+        redact_url_userinfo(&format!("{ci_context:?}"))
+    );
+    // Both providers have checked out a local revision. Fetching the target
+    // again could resolve a different tip or fail after branch deletion.
+    let options = CiRunOptions {
+        skip_fetch_base: true,
+        ..Default::default()
+    };
     match ci_context.run_with_options(options) {
         Ok(result) => {
             tracing::debug!("{} result: {:?}", label, result);
             print_ci_result(&result, label);
         }
         Err(e) => {
-            eprintln!("Error running {} context: {}", label, e);
+            eprintln!(
+                "Error running {label} context: {}",
+                redact_url_userinfo(&e.to_string())
+            );
             std::process::exit(1);
         }
     }
@@ -164,7 +168,10 @@ fn run_ci_context(
         tracing::debug!("Skipping teardown (--no-cleanup)");
     } else {
         if let Err(e) = ci_context.teardown() {
-            eprintln!("Error tearing down {} context: {}", label, e);
+            eprintln!(
+                "Error tearing down {label} context: {}",
+                redact_url_userinfo(&e.to_string())
+            );
             std::process::exit(1);
         }
         tracing::debug!("{} context teared down", label);

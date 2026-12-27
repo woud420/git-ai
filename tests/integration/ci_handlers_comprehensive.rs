@@ -4,6 +4,8 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output};
 
+mod gitlab;
+
 fn run_real_git(args: &[&str]) -> String {
     let output = Command::new(real_git_executable())
         .args(args)
@@ -258,6 +260,10 @@ impl StackedMerge {
             output.status
         );
 
+        self.assert_remote_attribution();
+    }
+
+    fn assert_remote_attribution(&self) {
         self.work
             .git_og(&["fetch", "origin", "+refs/notes/ai:refs/notes/ai"])
             .unwrap();

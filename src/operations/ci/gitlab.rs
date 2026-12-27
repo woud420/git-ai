@@ -1,8 +1,8 @@
+use super::{checkout_base, clone_with_head, fetch_merge_commit_if_missing};
 use crate::clients::api::{ApiError, error::http_status_error};
 use crate::clients::git_cli::exec_git;
 use crate::error::GitAiError;
 use crate::operations::ci::ci_context::{CiContext, CiEvent};
-use crate::operations::git::repository::find_repository_in_path;
 use chrono::{Duration, Utc};
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -377,15 +377,19 @@ pub fn get_gitlab_ci_context() -> Result<Option<CiContext>, GitAiError> {
         clone_auth_url.clone()
     };
 
-    // Clone the repo using CI_JOB_TOKEN
+    // Use the job token for all reads before switching origin to the push URL.
     println!("[GitLab CI] Cloning repository...");
-    exec_git(&[
-        "clone".to_string(),
-        "--branch".to_string(),
-        mr.target_branch.clone(),
-        clone_auth_url.clone(),
-        clone_dir.clone(),
-    ])?;
+    let repo = clone_with_head(
+        &clone_auth_url,
+        &clone_dir,
+        format!("refs/merge-requests/{0}/head:refs/gitlab/mr/{0}", mr.iid),
+    )?;
+    fetch_merge_commit_if_missing(
+        &repo,
+        &effective_merge_sha,
+        &format!("refs/git-ai/gitlab/mr/{}/merge-commit", mr.iid),
+    )?;
+    let base_ref = checkout_base(&repo, &mr.target_branch, &effective_merge_sha)?;
 
     // Set origin URL to GITLAB_TOKEN URL for push
     println!("[GitLab CI] Setting origin URL for push...");
@@ -397,26 +401,6 @@ pub fn get_gitlab_ci_context() -> Result<Option<CiContext>, GitAiError> {
         "origin".to_string(),
         push_auth_url,
     ])?;
-
-    // Fetch MR commits using GitLab's special MR refs
-    // This is necessary because the MR branch may be deleted after merge
-    // but GitLab keeps the commits accessible via refs/merge-requests/{iid}/head
-    println!(
-        "[GitLab CI] Fetching MR commits from refs/merge-requests/{}/head...",
-        mr.iid
-    );
-    exec_git(&[
-        "-C".to_string(),
-        clone_dir.clone(),
-        "fetch".to_string(),
-        clone_auth_url,
-        format!(
-            "refs/merge-requests/{}/head:refs/gitlab/mr/{}",
-            mr.iid, mr.iid
-        ),
-    ])?;
-
-    let repo = find_repository_in_path(&clone_dir)?;
 
     // Fetch diff_refs.base_sha from the single-MR endpoint. The list endpoint
     // we hit earlier doesn't include diff_refs; without base_sha the
@@ -439,7 +423,7 @@ pub fn get_gitlab_ci_context() -> Result<Option<CiContext>, GitAiError> {
         effective_merge_sha,
         mr.sha,
         mr.source_branch,
-        mr.target_branch,
+        base_ref,
         if base_sha.is_empty() {
             "(unavailable)"
         } else {
@@ -465,7 +449,7 @@ pub fn get_gitlab_ci_context() -> Result<Option<CiContext>, GitAiError> {
             merge_commit_sha: effective_merge_sha,
             head_ref: mr.source_branch.clone(),
             head_sha: mr.sha.clone(),
-            base_ref: mr.target_branch,
+            base_ref,
             base_sha,
             fork_clone_url: authenticated_fork_url,
         },

@@ -8,33 +8,56 @@
 //! frames on its own connection, and the daemon can read them after the parent
 //! has finished. So, before any other bookkeeping, ingestion gives such a child
 //! a root sid of its own, and every later stage treats it as a command of its
-//! own: a command run in the submodule, or the new worktree's checkout.
+//! own. The same rule applies to direct commits launched by `for-each-repo`
+//! and `hook run`.
 
 use super::ActorDaemonCoordinator;
-use super::completed_roots::CompletedRoots;
+use super::completed_roots::{CompletedRoots, RETENTION_LIMIT};
 use super::trace_helpers::{trace_argv_primary_command, trace_payload_argv};
 use crate::error::GitAiError;
 use crate::model::domain::ROUTED_SID_SEPARATOR;
 use crate::model::repository::error::PersistenceError;
 use serde_json::Value;
 
-const SUBMODULE_COMMANDS: &[&str] = &["checkout", "commit", "merge", "rebase"];
-/// `worktree add` checks the new worktree out with `reset --hard`. No other
-/// routed child is a `reset`, which is how analysis recognizes this checkout.
-const WORKTREE_COMMANDS: &[&str] = &["reset"];
+#[derive(Debug, Clone, Copy)]
+enum Parent {
+    DirectCommit,
+    Submodule,
+    Worktree,
+}
+
+impl Parent {
+    fn from_command(command: Option<&str>) -> Option<Self> {
+        match command? {
+            "for-each-repo" | "hook" => Some(Self::DirectCommit),
+            "submodule" => Some(Self::Submodule),
+            "worktree" => Some(Self::Worktree),
+            _ => None,
+        }
+    }
+
+    fn routes(self, suffix: &str, child: &str) -> bool {
+        match self {
+            // A nested commit may be an implementation detail of a rebase.
+            Self::DirectCommit => child == "commit" && !suffix.contains('/'),
+            Self::Submodule => matches!(child, "checkout" | "commit" | "merge" | "rebase"),
+            // Only worktree add can route a reset. Analysis relies on this.
+            Self::Worktree => child == "reset",
+        }
+    }
+}
 
 /// Whether ingestion gave this root sid to a command another command ran.
 pub(crate) fn is_routed_child(root_sid: &str) -> bool {
     root_sid.contains(ROUTED_SID_SEPARATOR)
 }
 
-/// `git submodule` and `git worktree` roots and the children routed out of
-/// them. All are bounded and outlive the root, because a child's frames can be
-/// read after it.
+/// Remember the dispatch kind with the existing bounded root receipt. A
+/// child's connection can be processed after its parent has already exited.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct RoutedChildren {
-    submodule_roots: CompletedRoots,
-    worktree_roots: CompletedRoots,
+    // One lookup, with the combined budget of the old submodule and worktree tables.
+    parents: CompletedRoots<Parent, { 2 * RETENTION_LIMIT }>,
     children: CompletedRoots,
 }
 
@@ -42,25 +65,17 @@ impl RoutedChildren {
     /// The root sid of a frame from a routed child or one of its descendants.
     /// `started` is the primary command of a `start` frame.
     pub(crate) fn route(&mut self, sid: &str, started: Option<&str>) -> Option<String> {
-        let Some((root, _)) = sid.split_once('/') else {
-            match started {
-                Some("submodule") => self.submodule_roots.remember(sid),
-                Some("worktree") => self.worktree_roots.remember(sid),
-                _ => {}
+        let Some((root, suffix)) = sid.split_once('/') else {
+            if let Some(parent) = Parent::from_command(started) {
+                self.parents.remember_with(sid, parent);
             }
             return None;
         };
-        let routed_commands = if self.submodule_roots.contains(root) {
-            SUBMODULE_COMMANDS
-        } else if self.worktree_roots.contains(root) {
-            WORKTREE_COMMANDS
-        } else {
-            return None;
-        };
+        let parent = self.parents.get(root)?;
         if let Some(child) = ancestors_and_self(sid).find(|sid| self.children.contains(sid)) {
             return Some(child.replace('/', ROUTED_SID_SEPARATOR) + &sid[child.len()..]);
         }
-        if started.is_some_and(|command| routed_commands.contains(&command)) {
+        if started.is_some_and(|command| parent.routes(suffix, command)) {
             self.children.remember(sid);
             return Some(sid.replace('/', ROUTED_SID_SEPARATOR));
         }
@@ -78,7 +93,7 @@ impl ActorDaemonCoordinator {
         let started = (payload.get("event").and_then(Value::as_str) == Some("start"))
             .then(|| trace_argv_primary_command(&trace_payload_argv(payload)))
             .flatten();
-        if !sid.contains('/') && !matches!(started.as_deref(), Some("submodule" | "worktree")) {
+        if !sid.contains('/') && Parent::from_command(started.as_deref()).is_none() {
             return Ok(());
         }
         let routed = self
@@ -157,6 +172,24 @@ mod tests {
         let mut routing = RoutedChildren::default();
         assert_eq!(routing.route("P", Some("pull")), None);
         assert_eq!(routing.route("P/C", Some("commit")), None);
+    }
+
+    #[test]
+    fn direct_dispatchers_route_distinct_commit_children_and_keep_nested_operations_together() {
+        for command in ["hook", "for-each-repo"] {
+            let mut routing = RoutedChildren::default();
+            assert_eq!(routing.route("P", Some(command)), None);
+            assert_eq!(routing.route("P/R", Some("rebase")), None);
+            assert_eq!(routing.route("P/R/C", Some("commit")), None);
+            assert_eq!(routing.route("P/D", Some("reset")), None);
+            assert_eq!(routing.route("P/A", Some("commit")).as_deref(), Some("P|A"));
+            assert_eq!(routing.route("P/B", Some("commit")).as_deref(), Some("P|B"));
+            assert_eq!(
+                routing.route("P/A/C", Some("commit")).as_deref(),
+                Some("P|A/C")
+            );
+            assert_eq!(routing.route("P/B", None).as_deref(), Some("P|B"));
+        }
     }
 
     #[test]

@@ -12,10 +12,10 @@
 //! expects credit starts with such a command (`warm_up`); a cold submodule
 //! fails closed.
 
+use crate::child_commands::{note_after_child, seeds_cursor, warm_up};
 use crate::repos::test_file::ExpectedLineExt;
 use crate::repos::test_repo::TestRepo;
 use git_ai::operations::git::path_format::normalize_to_posix;
-use std::fs;
 use std::path::Path;
 use std::thread;
 use std::time::Duration;
@@ -78,62 +78,8 @@ fn submodule() -> Submodule {
     }
 }
 
-/// Waits for the daemon to process commands that `git submodule` ran in `repo`.
-/// Test sync cannot track them, so poll for the note within a bound.
-fn note_after_submodule_command(repo: &TestRepo, commit: &str) -> Option<String> {
-    for delay_ms in [0, 50, 100, 200, 400, 800, 1600] {
-        thread::sleep(Duration::from_millis(delay_ms));
-        repo.sync_daemon_force();
-        if let Some(note) = repo.read_authorship_note(commit) {
-            return Some(note);
-        }
-    }
-    None
-}
-
 fn ai_edit_lib(sub: &TestRepo) {
     sub.ai_edit("lib.txt", "base\n", "base\nai line\n");
-}
-
-/// `-c core.hooksPath=...` for a command that gives `repo`'s family a reflog
-/// cursor. The daemon seeds that cursor only when it reads the command's start
-/// before Git writes the command's reflog entry. On a busy machine a fast
-/// command can win that race, so a `reference-transaction` hook holds each ref
-/// update back.
-fn seeds_cursor(repo: &TestRepo) -> String {
-    let hooks = repo
-        .git_og(&[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            "seed-hooks",
-        ])
-        .unwrap();
-    let hooks = Path::new(hooks.trim());
-    fs::create_dir_all(hooks).unwrap();
-    let hook = hooks.join("reference-transaction");
-    fs::write(
-        &hook,
-        "#!/bin/sh\ncat >/dev/null\n[ \"$1\" = prepared ] && sleep 0.5\nexit 0\n",
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    format!(
-        "core.hooksPath={}",
-        normalize_to_posix(&hooks.to_string_lossy())
-    )
-}
-
-/// Runs `args` directly in `repo`, which gives its family a reflog cursor.
-fn warm_up(repo: &TestRepo, args: &[&str]) {
-    let config = seeds_cursor(repo);
-    let mut warm = vec!["-c", config.as_str()];
-    warm.extend_from_slice(args);
-    repo.git(&warm).unwrap();
 }
 
 fn start_branch(repo: &TestRepo) {
@@ -166,7 +112,7 @@ fn foreach_commit_in_submodule_keeps_ai_credit() {
 
     let head = rev(&fixture.sub, "HEAD");
     assert!(
-        note_after_submodule_command(&fixture.sub, &head).is_some(),
+        note_after_child(&fixture.sub, &head).is_some(),
         "the commit made through foreach should have an authorship note"
     );
     fixture
@@ -232,7 +178,7 @@ fn update_rebase_keeps_ai_credit_of_local_commit() {
     assert_eq!(rev(&fixture.sub, "HEAD~1"), fixture.target);
 
     assert!(
-        note_after_submodule_command(&fixture.sub, &head).is_some(),
+        note_after_child(&fixture.sub, &head).is_some(),
         "the rebased commit should carry the original commit's note"
     );
     fixture
@@ -291,7 +237,7 @@ fn recursive_foreach_commit_in_nested_submodule_keeps_ai_credit() {
 
     let head = rev(&nested, "HEAD");
     assert!(
-        note_after_submodule_command(&nested, &head).is_some(),
+        note_after_child(&nested, &head).is_some(),
         "the nested commit made through foreach should have an authorship note"
     );
     nested
@@ -329,7 +275,7 @@ fn superproject_attribution_is_unchanged_by_submodule_commands() {
         .git(&["submodule", "foreach", "-q", "git commit -qam 'sub ai'"])
         .unwrap();
     let sub_head = rev(&fixture.sub, "HEAD");
-    note_after_submodule_command(&fixture.sub, &sub_head);
+    note_after_child(&fixture.sub, &sub_head);
 
     let commit = fixture
         .superproject
@@ -410,7 +356,7 @@ fn foreach_commit_follows_the_submodule_allowlist() {
 
     let head = rev(&sub, "HEAD");
     assert!(
-        note_after_submodule_command(&sub, &head).is_some(),
+        note_after_child(&sub, &head).is_some(),
         "an allowed submodule is collected under a superproject that is not"
     );
     sub.filename("lib.txt")

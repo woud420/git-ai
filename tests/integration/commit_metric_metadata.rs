@@ -1,5 +1,6 @@
 use crate::repos::test_file::ExpectedLineExt;
 use crate::repos::test_repo::TestRepo;
+pub(crate) use crate::test_utils::isolated_metrics_db_path;
 use crate::test_utils::{CodexHookInput, checkpoint_codex};
 use git_ai::metrics::MetricEvent;
 use git_ai::metrics::attrs::attr_pos;
@@ -10,12 +11,6 @@ use serde_json::Value;
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
-
-pub(crate) fn isolated_metrics_db_path() -> (tempfile::TempDir, String) {
-    let dir = tempfile::tempdir().expect("failed to create isolated metrics db dir");
-    let path = dir.path().join("metrics.db");
-    (dir, path.to_string_lossy().to_string())
-}
 
 pub(crate) fn sparse_str(values: &SparseArray, pos: usize) -> Option<&str> {
     values

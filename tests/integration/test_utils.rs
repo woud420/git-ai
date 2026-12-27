@@ -1,10 +1,12 @@
 #![allow(dead_code)]
 
 use crate::repos::test_repo::TestRepo;
+use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 /// Shared descriptive statistics for integration-test duration samples.
@@ -402,6 +404,23 @@ pub fn run_git_stdout(cwd: &Path, args: &[&str]) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+/// Mask volatile blame fields before applying any worktree-specific author mask.
+pub(crate) fn normalize_blame_snapshot(output: &str) -> String {
+    static SHA: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[0-9a-f]{40}|[0-9a-f]{7,}").unwrap());
+    static TIMESTAMP: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [\+\-]\d{4}").unwrap());
+    let masked = SHA.replace_all(output, "COMMIT_SHA");
+    TIMESTAMP.replace_all(&masked, "TIMESTAMP").into_owned()
+}
+
+/// Keep the returned directory alive while the daemon uses the metrics database.
+pub(crate) fn isolated_metrics_db_path() -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().expect("failed to create isolated metrics db dir");
+    let path = dir.path().join("metrics.db");
+    (dir, path.to_string_lossy().to_string())
 }
 
 /// Create a fresh temp dir holding an isolated bash-history sqlite db path.

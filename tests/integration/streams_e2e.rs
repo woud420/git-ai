@@ -910,7 +910,7 @@ fn codex_subagent_rollouts_sharing_hook_session_register_distinct_streams() {
 fn codex_skills_background_import_checks_each_turn_repository() {
     use crate::test_utils::{CodexHookInput, checkpoint_codex};
     use serde_json::json;
-    let (_dir, metrics) = crate::commit_metric_metadata::isolated_metrics_db_path();
+    let (_dir, metrics) = crate::test_utils::isolated_metrics_db_path();
     let mut repo = TestRepo::new_with_daemon_env_and_patch(
         &[("GIT_AI_TEST_METRICS_DB_PATH", &metrics)],
         |p| {

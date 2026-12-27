@@ -1,8 +1,9 @@
-use crate::commit_metric_metadata::{isolated_metrics_db_path, sparse_str};
+use crate::commit_metric_metadata::sparse_str;
 use crate::repos::test_file::ExpectedLineExt;
 use crate::repos::test_repo::TestRepo;
 use crate::test_utils::{
     CodexHookInput, checkpoint_codex, fixture_path, isolated_bash_history_db_path,
+    isolated_metrics_db_path,
 };
 use git_ai::metrics::MetricEvent;
 use git_ai::metrics::attrs::attr_pos;

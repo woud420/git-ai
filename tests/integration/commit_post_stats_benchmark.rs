@@ -6,7 +6,7 @@
 //! Run with:
 //! `cargo test benchmark_stats_hunk_density_hotspot -- --ignored --nocapture`
 
-use crate::test_utils::raw_git;
+use crate::test_utils::{DurationStatistics, raw_git};
 use git_ai::operations::authorship::diff_ai_accepted::diff_ai_accepted_stats;
 use git_ai::operations::authorship::post_commit::estimate_stats_cost_for_head;
 use git_ai::operations::authorship::stats::stats_for_commit_stats;
@@ -165,14 +165,29 @@ fn benchmark_stats(repo_path: &Path) -> StatsBreakdown {
     }
 }
 
-fn percentile_ms(durations: &[Duration], percentile: f64) -> f64 {
-    if durations.is_empty() {
+fn percentile_ms(stats: &DurationStatistics, percentile: f64) -> f64 {
+    let sorted = stats.sorted_samples();
+    if sorted.is_empty() {
         return 0.0;
     }
-    let mut sorted: Vec<Duration> = durations.to_vec();
-    sorted.sort_unstable();
     let rank = ((sorted.len() as f64 - 1.0) * percentile).round() as usize;
     sorted[rank].as_secs_f64() * 1000.0
+}
+
+#[test]
+fn fixture_rounded_p95_uses_zero_based_rank() {
+    for (count, expected_ms) in [
+        (0, 0.0),
+        (1, 1.0),
+        (10, 10.0),
+        (11, 11.0),
+        (12, 11.0),
+        (20, 19.0),
+    ] {
+        let runs: Vec<_> = (1..=count).rev().map(Duration::from_millis).collect();
+        let stats = DurationStatistics::from_durations(&runs);
+        assert_eq!(percentile_ms(&stats, 0.95), expected_ms, "{count} runs");
+    }
 }
 
 fn git_ai_bin() -> String {
@@ -372,17 +387,14 @@ fn benchmark_stats_thousands_changed_files_fast_path() {
         runs.push(elapsed);
     }
 
-    let total: Duration = runs.iter().copied().sum();
-    let avg = total / runs_count as u32;
-    let avg_ms = avg.as_secs_f64() * 1000.0;
-    let p95_ms = percentile_ms(&runs, 0.95);
-    let max_ms = runs
-        .iter()
-        .max()
-        .copied()
-        .unwrap_or(Duration::ZERO)
+    let stats = DurationStatistics::from_durations(&runs);
+    let avg_ms = stats
+        .average()
+        .expect("at least one benchmark run")
         .as_secs_f64()
         * 1000.0;
+    let p95_ms = percentile_ms(&stats, 0.95);
+    let max_ms = stats.max().unwrap_or(Duration::ZERO).as_secs_f64() * 1000.0;
 
     println!("\n=== Stats Benchmark: Thousands of Changed Files ===");
     println!("files_changed: {}", file_count);

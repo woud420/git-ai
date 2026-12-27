@@ -1,24 +1,10 @@
 use crate::repos::test_repo::TestRepo;
+use crate::test_utils::normalize_blame_snapshot;
 use git_ai::model::attribution_tracker::LineAttribution;
 use git_ai::model::authorship_log::PromptRecord;
 use git_ai::model::working_log::AgentId;
 use insta::assert_debug_snapshot;
-use regex::Regex;
 use std::collections::{BTreeMap, HashMap};
-
-/// Normalize blame output for snapshot testing by replacing non-deterministic
-/// elements (commit SHAs and timestamps) with placeholders
-fn normalize_blame_output(blame_output: &str) -> String {
-    // Replace commit SHAs (40 hex chars) with placeholder
-    let re_sha = Regex::new(r"[0-9a-f]{40}|[0-9a-f]{7,}").unwrap();
-    let result = re_sha.replace_all(blame_output, "COMMIT_SHA");
-
-    // Replace timestamps (e.g., "2025-10-27 11:29:32 -0400") with placeholder
-    let re_timestamp = Regex::new(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [\+\-]\d{4}").unwrap();
-    let result = re_timestamp.replace_all(&result, "TIMESTAMP");
-
-    result.to_string()
-}
 
 #[test]
 fn test_initial_only_no_blame_data() {
@@ -112,7 +98,7 @@ fn test_initial_only_no_blame_data() {
         .git_ai(&["blame", "newfile.txt"])
         .expect("blame should succeed");
 
-    let normalized = normalize_blame_output(&blame_output);
+    let normalized = normalize_blame_snapshot(&blame_output);
     assert_debug_snapshot!(normalized);
 }
 
@@ -188,7 +174,7 @@ fn test_initial_wins_overlaps() {
         .git_ai(&["blame", "example.txt"])
         .expect("blame should succeed");
 
-    let normalized = normalize_blame_output(&blame_output);
+    let normalized = normalize_blame_snapshot(&blame_output);
     assert_debug_snapshot!(normalized);
 }
 
@@ -291,7 +277,7 @@ fn test_initial_and_blame_merge() {
         .git_ai(&["blame", "example.txt"])
         .expect("blame should succeed");
 
-    let normalized = normalize_blame_output(&blame_output);
+    let normalized = normalize_blame_snapshot(&blame_output);
     assert_debug_snapshot!(normalized);
 }
 
@@ -371,14 +357,14 @@ fn test_partial_file_coverage() {
         .git_ai(&["blame", "fileA.txt"])
         .expect("blame should succeed");
 
-    let normalized_a = normalize_blame_output(&blame_a);
+    let normalized_a = normalize_blame_snapshot(&blame_a);
     assert_debug_snapshot!(normalized_a);
 
     // Check blame for fileB - should show mock (no INITIAL, so blame is used)
     let blame_b = repo
         .git_ai(&["blame", "fileB.txt"])
         .expect("blame should succeed");
-    let normalized_b = normalize_blame_output(&blame_b);
+    let normalized_b = normalize_blame_snapshot(&blame_b);
     assert_debug_snapshot!(normalized_b);
 }
 
@@ -464,7 +450,7 @@ fn test_initial_attributions_in_subsequent_checkpoint() {
         .git_ai(&["blame", "fileB.txt"])
         .expect("blame should succeed");
 
-    let normalized_b = normalize_blame_output(&blame_b);
+    let normalized_b = normalize_blame_snapshot(&blame_b);
 
     // The blame output should contain "subsequent-tool" showing INITIAL worked
     assert!(

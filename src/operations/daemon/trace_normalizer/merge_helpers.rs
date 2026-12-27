@@ -3,9 +3,13 @@
 use super::frame_helpers::canonical_invocation;
 use crate::model::domain::{IndexWriteEvidence, MergedPaths};
 use crate::model::git_oid::is_non_zero_oid;
-use crate::operations::daemon::trace_helpers::{trace_payload_argv, trace_token_is_git_executable};
+use crate::operations::daemon::trace_helpers::{
+    trace_payload_argv, trace_payload_time_ns, trace_token_is_git_executable,
+};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+
+pub(super) mod late;
 
 const MAX_OUTPUTS: usize = 128;
 
@@ -15,6 +19,8 @@ pub(super) struct Capture {
     target: Option<Target>,
     child_id: Option<u64>,
     helper_ok: Option<bool>,
+    launched: Option<u128>,
+    waited: Option<u128>,
     current: Option<Writer>,
     writes: Option<MergedPaths>,
     rejected: bool,
@@ -37,6 +43,8 @@ struct Target {
 #[derive(Clone, Debug)]
 struct Writer {
     sid: String,
+    started_at_ns: Option<u128>,
+    argv: Vec<String>,
     path: PathBuf,
     named: bool,
     succeeded: Option<bool>,
@@ -56,7 +64,7 @@ impl Capture {
                 let keep_going = iter.next_if_eq(&"-o").is_some();
                 let _ = iter.next_if_eq(&"-q");
                 let program = iter.next()?;
-                if program.starts_with('-') {
+                if program.len() > 4096 || program.starts_with('-') {
                     return None;
                 }
                 Kind::Index {
@@ -73,6 +81,8 @@ impl Capture {
             target: None,
             child_id: None,
             helper_ok: None,
+            launched: None,
+            waited: None,
             current: None,
             writes: None,
             rejected: false,
@@ -133,6 +143,8 @@ impl Capture {
                 self.collect();
                 self.child_id = payload["child_id"].as_u64();
                 self.helper_ok = None;
+                self.launched = trace_payload_time_ns(payload);
+                self.waited = None;
                 self.target = if self.child_id.is_some()
                     && payload["use_shell"] == false
                     && payload.get("cd").is_none()
@@ -145,6 +157,7 @@ impl Capture {
                 && self.target.is_some()
                 && payload["child_id"].as_u64() == self.child_id
             {
+                self.waited = trace_payload_time_ns(payload);
                 let ok = payload["code"] == 0;
                 if self.helper_ok.replace(ok).is_some_and(|prev| prev != ok) {
                     self.rejected = true;
@@ -164,6 +177,9 @@ impl Capture {
             let args = trace_payload_argv(payload);
             if let [git, cmd, sep, path] = args.as_slice()
                 && trace_token_is_git_executable(git)
+                && git.len() <= 4096
+                && sid.len() <= 2048
+                && path.len() <= 8192
                 && cmd == target.command
                 && sep == "--"
             {
@@ -175,6 +191,8 @@ impl Capture {
                 self.current = Some(Writer {
                     sid: sid.to_string(),
                     path: path.into(),
+                    argv: args,
+                    started_at_ns: trace_payload_time_ns(payload),
                     named: false,
                     succeeded: None,
                     root: None,
@@ -189,7 +207,10 @@ impl Capture {
         match event {
             "cmd_name" => writer.named = payload["name"].as_str() == Some(target.command),
             "def_repo" if payload["repo"] == 1 => {
-                writer.root = payload["worktree"].as_str().map(PathBuf::from);
+                writer.root = payload["worktree"]
+                    .as_str()
+                    .filter(|root| root.len() <= 4096)
+                    .map(PathBuf::from);
             }
             "region_enter"
                 if payload["repo"] == 1
@@ -268,6 +289,25 @@ impl Capture {
             return;
         }
         writes.paths.insert(target.path.clone());
+    }
+
+    fn can_finish_late(&self, code: i32) -> bool {
+        !self.rejected
+            && self.writes.is_none()
+            && self.helper_ok == Some(true)
+            && self.target.as_ref().is_some_and(|t| t.path.len() <= 4096)
+            && self
+                .current
+                .as_ref()
+                .is_none_or(|w| w.succeeded.is_none() && w.lock.is_none())
+            && (code == 0
+                || matches!(
+                    self.kind,
+                    Kind::Index {
+                        keep_going: true,
+                        ..
+                    }
+                ))
     }
 
     pub(super) fn finish(mut self, code: i32) -> Option<IndexWriteEvidence> {

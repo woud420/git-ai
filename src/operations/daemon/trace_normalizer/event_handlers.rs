@@ -495,6 +495,9 @@ impl<B: GitBackend> TraceNormalizer<B> {
             }
         }
 
+        self.state
+            .late_writers
+            .defer(&mut pending, primary_command.as_deref());
         let transport_targets = super::transport_targets::finish(&mut pending);
         let filter_branch = pending.filter_branch.and_then(|capture| {
             capture

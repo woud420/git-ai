@@ -57,8 +57,8 @@ impl ActorDaemonCoordinator {
     }
 
     pub(crate) fn clear_trace_ingress_root_locked(ingress: &mut TraceIngressState, root_sid: &str) {
-        if ingress.roots_seen_own_start.remove(root_sid) {
-            ingress.completed_roots.remember(root_sid);
+        if let Some(kind) = ingress.roots_seen_own_start.remove(root_sid) {
+            ingress.completed_roots.remember_with(root_sid, kind);
         }
         ingress.root_worktrees.remove(root_sid);
         ingress.root_families.remove(root_sid);

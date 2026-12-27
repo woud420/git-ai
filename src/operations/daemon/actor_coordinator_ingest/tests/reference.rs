@@ -1,6 +1,6 @@
 //! `prepare_trace_payload_for_ingest` as it was before it stopped copying a
-//! root's context twice and reclassifying the root on every frame. Kept verbatim
-//! as the oracle of the differential test.
+//! root's context twice and reclassifying the root on every frame. The only adaptation is
+//! the ordinary-root tag required by the shared ingress state.
 
 use crate::operations::daemon::routed_children::is_routed_child;
 use crate::operations::daemon::*;
@@ -59,7 +59,9 @@ impl ActorDaemonCoordinator {
             .insert(root.clone(), now_unix_nanos() as u64);
 
         if root_start {
-            ingress.roots_seen_own_start.insert(root.clone());
+            ingress
+                .roots_seen_own_start
+                .insert(root.clone(), TraceRootKind::Ordinary);
             let started_at_ns = started_at_ns.unwrap_or_else(now_unix_nanos);
             ingress
                 .root_started_at_ns

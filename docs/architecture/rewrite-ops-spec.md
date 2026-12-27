@@ -530,6 +530,13 @@ the next ordinary commit to existing checkpoint evidence on those paths.
 Git's ordered helper wait can confirm success when the direct writer's
 exit is still in transit. A reported failure vetoes the result. With
 `merge-index -o`, successful paths can survive another helper's failure.
+A dashed helper yields the Unix listener at launch so its children can
+connect. If the last writer arrives after its parent, the worker can still
+recognize its own successful invocation inside the launch and wait times.
+It requires the same worktree, an exact lock, and a complete direct writer.
+The parent never runs twice. At most 64 unresolved last targets are kept,
+and the next observed commit in the family invalidates pending matches.
+
 At most 128 named results are kept per command. Missing receipts, mixed
 repositories, alternate indexes, absent stages, mode changes and ambiguous
 writers are outside this guarantee. No index or tool result is reread.

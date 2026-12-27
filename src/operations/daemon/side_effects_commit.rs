@@ -64,10 +64,11 @@ impl ActorDaemonCoordinator {
         let (scope, lock) = if let IndexWriteEvidence::Merge(output) = &cmd.index_write {
             use unicode_normalization::UnicodeNormalization;
             if !cmd.trace_derived
-                || !matches!(
+                || !(matches!(
                     cmd.invoked_command.as_deref(),
                     Some("merge-index" | "merge-one-file" | "mergetool")
-                )
+                ) || (super::routed_children::is_routed_child(&cmd.root_sid)
+                    && matches!(cmd.invoked_command.as_deref(), Some("update-index" | "add"))))
                 || !matches!((output.worktree.canonicalize(), worktree.canonicalize()), (Ok(dir), Ok(root)) if dir == root)
             {
                 return;

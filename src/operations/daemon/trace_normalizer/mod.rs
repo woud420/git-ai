@@ -27,7 +27,7 @@ pub(super) mod tests_lifecycle;
 #[cfg(test)]
 mod tests_nested_repo;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct PendingTraceCommand {
     pub root_sid: String,
     pub raw_argv: Vec<String>,
@@ -59,6 +59,7 @@ pub struct TraceNormalizerState {
     pub pending: HashMap<String, PendingTraceCommand>,
     pub deferred_exits: HashMap<String, DeferredRootExit>,
     pub completed_roots: HashSet<String>,
+    late_writers: merge_helpers::late::LateWriters,
     pub completed_root_order: VecDeque<String>,
     pub sid_to_worktree: HashMap<String, PathBuf>,
     pub sid_to_family: HashMap<String, FamilyKey>,
@@ -204,7 +205,19 @@ impl<B: GitBackend> TraceNormalizer<B> {
             })?;
         let root_sid = trace_root_sid(sid).to_string();
         if self.is_completed_root(&root_sid) {
-            return Ok(None);
+            let Some((writer, finished)) = self
+                .state
+                .late_writers
+                .observe(event, payload, sid, &root_sid)
+            else {
+                return Ok(None);
+            };
+            let writer_sid = writer.root_sid.clone();
+            if self.is_completed_root(&writer_sid) || self.state.pending.contains_key(&writer_sid) {
+                return Ok(None);
+            }
+            self.state.pending.insert(writer_sid.clone(), writer);
+            return self.finalize_root_exit(&writer_sid, 0, finished);
         }
         let ts = payload_timestamp_ns(payload);
 

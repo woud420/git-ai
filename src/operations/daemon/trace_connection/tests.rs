@@ -104,3 +104,45 @@ async fn dashed_helper_yields_the_listener_before_its_wait_status() {
     finalize_trace_connection_roots(coordinator.clone(), roots).unwrap();
     coordinator.request_shutdown();
 }
+
+#[tokio::test]
+async fn late_writer_frames_reach_the_worker_without_reopening_the_helper() {
+    for name in ["merge-index", "merge-one-file", "mergetool", "commit"] {
+        let coordinator = ActorDaemonCoordinator::new();
+        let root = "r";
+        coordinator.trace_root_connection_opened(root).unwrap();
+        for mut frame in [
+            serde_json::json!({"event":"start","sid":root,"argv":["git",name]}),
+            serde_json::json!({"event":"atexit","sid":root,"code":0}),
+        ] {
+            assert!(coordinator.prepare_trace_payload_for_ingest(&mut frame));
+        }
+        coordinator.clear_trace_root_tracking(root).unwrap();
+        assert!(
+            !coordinator
+                .trace_connection_identified(root, false)
+                .unwrap()
+        );
+        for event in [
+            "start",
+            "cmd_name",
+            "def_repo",
+            "region_enter",
+            "exit",
+            "atexit",
+            "data",
+        ] {
+            let mut raw = serde_json::json!({"event":event,"sid":"r/w"});
+            let before = raw.clone();
+            assert_eq!(
+                coordinator.prepare_trace_payload_for_ingest(&mut raw),
+                name != "commit" && event != "data"
+            );
+            assert_eq!(raw, before);
+        }
+        assert!(!coordinator.has_open_trace_roots_that_may_mutate_refs());
+        let ingress = coordinator.trace_ingress_state.lock().unwrap();
+        assert!(!ingress.root_last_activity_ns.contains_key(root));
+        assert!(!ingress.root_open_connections.contains_key(root));
+    }
+}

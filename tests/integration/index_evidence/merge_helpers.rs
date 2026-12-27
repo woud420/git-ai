@@ -211,3 +211,51 @@ fn alternate_merge_index_does_not_restrict_ordinary_staging() {
     repo.git(&["add", "f"]).unwrap();
     publish(&repo, &format!("{OURS}extra"), &[2, 3, 4, 5]);
 }
+
+#[test]
+fn merge_index_writer_read_after_the_parent_is_applied_once() {
+    use std::io::Write;
+    let repo = TestRepo::new();
+    if !available("merge-one-file", &repo) {
+        return;
+    }
+    stages(&repo);
+    let trace = repo.path().join(".git/merge.trace");
+    let output =
+        RawGitCommand::with_git_c(repo.path(), &["merge-index", "git-merge-one-file", "-a"])
+            .env("GIT_TRACE2_EVENT", trace.to_str().unwrap())
+            .env("GIT_TRACE2_EVENT_NESTING", "1")
+            .output()
+            .unwrap();
+    assert!(output.status.success());
+    // Force the socket order that allows a successful wait to be read
+    // before any of the writer's own frames. Replay actual Git payloads.
+    let frames = fs::read_to_string(&trace).unwrap();
+    let sid = frames
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|frame| frame["event"] == "start" && frame["argv"][1] == "update-index")
+        .and_then(|frame| frame["sid"].as_str().map(str::to_owned))
+        .expect("Git must have staged the merge");
+    let (writer, parent): (Vec<_>, Vec<_>) = frames.lines().partition(|line| {
+        let frame: serde_json::Value = serde_json::from_str(line).unwrap();
+        frame["sid"] == sid
+    });
+    let before = repo.daemon_total_completion_count();
+    for (index, part) in [parent, writer].iter().enumerate() {
+        let mut socket = git_ai::operations::daemon::open_local_socket_stream_with_timeout(
+            &repo.daemon_trace_socket_path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+        socket
+            .write_all((part.join("\n") + "\n").as_bytes())
+            .unwrap();
+        socket.flush().unwrap();
+        drop(socket);
+        repo.wait_for_daemon_total_completion_count(before, before + index as u64 + 1);
+        repo.sync_daemon_force();
+    }
+    assert_eq!(repo.daemon_total_completion_count(), before + 2);
+    merged(&repo, output);
+}

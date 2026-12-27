@@ -14,6 +14,7 @@ use crate::operations::authorship::stats::{
 use crate::operations::authorship::virtual_attribution::VirtualAttributions;
 use crate::operations::git::find_repository;
 use crate::operations::git::path_format::unescape_git_path;
+use crate::operations::git::ref_storage::{RefStorage, ref_storage};
 use crate::operations::git::repository::MAX_PATHSPEC_ARGS;
 use crate::operations::git::repository::{Repository, parse_numstat_line};
 use serde::Serialize;
@@ -31,7 +32,15 @@ struct CheckpointInfo {
 }
 
 #[derive(Serialize)]
+struct RefStorageWarning {
+    format: &'static str,
+    file_reflog_attribution: bool,
+}
+
+#[derive(Serialize)]
 struct StatusOutput {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ref_storage: Option<RefStorageWarning>,
     stats: CommitStats,
     /// Daemon-wide advisory; false also covers an unavailable health probe.
     checkpoint_processing_pending: bool,
@@ -65,6 +74,24 @@ pub fn handle_status(args: &[String]) {
 
 fn run_status(json: bool, diff_only: bool) -> Result<(), GitAiError> {
     let repo = find_repository(&[])?;
+    let ref_storage = match ref_storage(repo.common_dir()) {
+        RefStorage::Files => None,
+        storage => {
+            let format = match storage {
+                RefStorage::Reftable => "reftable",
+                _ => "unknown",
+            };
+            if !json {
+                eprintln!(
+                    "Ref storage is {format}. Attribution that depends on file-based reflogs is unavailable."
+                );
+            }
+            Some(RefStorageWarning {
+                format,
+                file_reflog_attribution: false,
+            })
+        }
+    };
     let (checkpoint_processing_pending, commit_links) = pending::daemon_status();
     if !json && let Some(counts) = &commit_links {
         eprintln!("Commit links: {counts}");
@@ -98,6 +125,7 @@ fn run_status(json: bool, diff_only: bool) -> Result<(), GitAiError> {
     if !has_checkpoints && !has_initial {
         if json {
             let output = StatusOutput {
+                ref_storage,
                 stats: CommitStats::default(),
                 checkpoint_processing_pending,
                 commit_links,
@@ -195,6 +223,7 @@ fn run_status(json: bool, diff_only: bool) -> Result<(), GitAiError> {
 
     if json {
         let output = StatusOutput {
+            ref_storage,
             stats,
             checkpoint_processing_pending,
             commit_links,

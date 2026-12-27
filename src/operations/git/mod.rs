@@ -12,6 +12,7 @@ pub(crate) mod notes_store;
 pub use crate::model::git_oid as oid;
 pub(crate) mod patch_id;
 pub mod path_format;
+pub(crate) mod ref_storage;
 pub mod refs;
 pub mod remote_url;
 pub mod repo_state;

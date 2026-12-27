@@ -414,6 +414,21 @@ topology. If automation decomposes one source commit into an extracted parent
 and a rewritten child, range-diff's matched destination may retain the migrated
 record but additional sibling commits are not completed heuristically.
 
+### git filter-branch
+
+For a single explicit `--msg-filter … -- refs/heads/<branch>` invocation,
+verify the successful rewrite and backup children in the same temporary
+checkout. Both must agree on the original tip. Compare the two immutable
+commit ranges in parent order and require a one-to-one correspondence of
+trees and parent links, including the two tips. A supplied `--state-branch`
+also requires its successful publication and an agreeing `filter.map` at
+that exact commit. The worker bounds each side and the map to 4,096 rows,
+then reuses the existing batch note migration. It never reruns the filter.
+
+Leave original notes in place. Missing receipts, ambiguous replacements,
+changes to trees or topology, other filter forms and partial operations do
+not establish a migration. Native ref changes and exit codes are unaffected.
+
 ### git history
 
 `git history` (experimental in Git) moves HEAD and every rewritten branch in

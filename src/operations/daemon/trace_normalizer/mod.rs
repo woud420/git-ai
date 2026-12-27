@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 mod bisect;
 mod event_handlers;
+mod filter_branch;
 mod frame_helpers;
 mod index_write;
 mod transport_targets;
@@ -39,6 +40,7 @@ pub struct PendingTraceCommand {
     pub index_write: crate::model::domain::IndexWriteEvidence,
     pub index_versions: index_write::IndexVersions,
     bisect_checkout: bisect::BisectCheckoutCapture,
+    filter_branch: Option<Box<filter_branch::Capture>>,
     pub invocation_worktree: Option<PathBuf>,
     pub worktree: Option<PathBuf>,
     pub family_key: Option<FamilyKey>,
@@ -206,6 +208,9 @@ impl<B: GitBackend> TraceNormalizer<B> {
 
         if let Some(pending) = self.state.pending.get_mut(&root_sid) {
             pending.bisect_checkout.observe(payload, sid, &root_sid, ts);
+            if let Some(capture) = &mut pending.filter_branch {
+                capture.observe(event, payload, sid, &root_sid);
+            }
         }
 
         match event {

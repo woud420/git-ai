@@ -12,6 +12,7 @@ CREATE TABLE token_usage_sources (
 CREATE TABLE token_usage_entries (
     entry BLOB PRIMARY KEY CHECK (length(entry) = 32),
     source BLOB NOT NULL REFERENCES token_usage_sources(source),
+    preceding_report BLOB CHECK (length(preceding_report) = 32),
     timestamp_ms INTEGER NOT NULL CHECK (timestamp_ms >= 0),
     bucket_ms INTEGER NOT NULL CHECK (bucket_ms = timestamp_ms / 300000 * 300000),
     model TEXT NOT NULL,

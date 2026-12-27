@@ -52,7 +52,9 @@ store local usage independently of metric upload, reingestion and retry.
   cursor, observation time and retry state.
 - `token_usage_entries` has one row per stable hashed logical identity. A
   foreign key requires a source. A correction reverses the saved contribution
-  before updating the entry and incrementing its revision.
+  before updating the entry and incrementing its revision. For cumulative
+  Codex reports, the hashed preceding report ID guards against computing
+  a delta from a different predecessor across batch boundaries.
 - `token_usage_buckets` sums counts, messages and cost by UTC five-minute
   interval, tool, model and embedded pricing snapshot hash. Empty buckets
   retain their revision. Queries should select positive message counts.

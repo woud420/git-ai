@@ -21,6 +21,7 @@ struct Contribution {
     entry: Entry,
     catalog: Key,
     cost: Option<i64>,
+    preceding_report: Option<Key>,
 }
 
 fn invalid(message: &'static str) -> GitAiError {
@@ -74,12 +75,19 @@ impl TokenBatch {
             return Err(invalid("invalid token batch"));
         }
         let mut rows = Vec::with_capacity(entries.len());
+        // A truncated file was replayed from the beginning.
+        let mut last_report = start.last_key.filter(|_| next.offset >= start.offset);
         for entry in entries {
             if !valid_model(&entry.model) || entry.counts.reasoning > entry.counts.output {
                 return Err(invalid("invalid token entry"));
             }
             let cost = price(&entry)?;
+            let preceding_report = match start.tool {
+                Tool::Codex => last_report.replace(entry.key),
+                Tool::Claude => None,
+            };
             rows.push(Contribution {
+                preceding_report,
                 entry,
                 catalog,
                 cost,
@@ -169,7 +177,7 @@ impl Contribution {
     fn previous(&self, tx: &Transaction<'_>, source: &[u8]) -> Result<Option<Self>, GitAiError> {
         let mut query = tx.prepare_cached(
             "SELECT source,timestamp_ms,model,catalog,
-                 input,cache_read,cache_write,output,reasoning,cost_micro_usd
+                 input,cache_read,cache_write,output,reasoning,cost_micro_usd,preceding_report
              FROM token_usage_entries WHERE entry=?1",
         )?;
         let mut rows = query.query([self.entry.key.as_slice()])?;
@@ -194,11 +202,20 @@ impl Contribution {
             },
             catalog: row.get(3)?,
             cost: row.get(9)?,
+            preceding_report: row.get(10)?,
         }))
     }
 
     fn apply(&self, tx: &Transaction<'_>, source: &[u8], tool: &str) -> Result<(), GitAiError> {
         if let Some(old) = self.previous(tx, source)? {
+            // The parser only remembers IDs within a batch. Across batches,
+            // a cumulative report can repeat immediately or be replayed after
+            // its original predecessor. Any other delta would corrupt totals.
+            if self.preceding_report != Some(self.entry.key)
+                && self.preceding_report != old.preceding_report
+            {
+                return Err(invalid("out-of-order token report requires replay"));
+            }
             // Replaying the same logical record must not reprice history.
             if old.entry == self.entry {
                 return Ok(());
@@ -211,8 +228,8 @@ impl Contribution {
         tx.prepare_cached(
             "INSERT INTO token_usage_entries
                 (entry,source,timestamp_ms,bucket_ms,model,catalog,
-                 input,cache_read,cache_write,output,reasoning,cost_micro_usd,revision)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,1)
+                 input,cache_read,cache_write,output,reasoning,cost_micro_usd,revision,preceding_report)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,1,?13)
              ON CONFLICT(entry) DO UPDATE SET timestamp_ms=excluded.timestamp_ms,bucket_ms=excluded.bucket_ms,
                 model=excluded.model,catalog=excluded.catalog,input=excluded.input,cache_read=excluded.cache_read,
                 cache_write=excluded.cache_write,output=excluded.output,reasoning=excluded.reasoning,
@@ -231,6 +248,7 @@ impl Contribution {
             c.output,
             c.reasoning,
             self.cost,
+            self.preceding_report,
         ])?;
         // STRICT integer columns reject SQLite's promotion of overflow to REAL.
         // NULL cost distinguishes an unknown price from a zero-dollar estimate.

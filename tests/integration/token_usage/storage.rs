@@ -128,6 +128,71 @@ fn each_fault_rolls_back_then_replay_after_daemon_restart_converges() {
 }
 
 #[test]
+fn codex_history_cannot_be_replaced_using_the_wrong_predecessor() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("metrics");
+    let mut db = MetricsDatabase::open_at_path(&path).unwrap();
+    let source = start(Tool::Codex);
+    let history = format!(
+        "{}{}",
+        identified_report("a", 10),
+        identified_report("b", 20)
+    );
+    let first = read(history.as_bytes(), &source);
+    let cursor = first.cursor.clone();
+    db.store_token_batch(&first.prepare(START).unwrap())
+        .unwrap();
+
+    // A correction of the latest report can still use its original predecessor.
+    let updated = format!("{history}{}", identified_report("b", 25));
+    let latest = read(updated.as_bytes(), &cursor);
+    db.store_token_batch(&latest.prepare(START + 1).unwrap())
+        .unwrap();
+    drop(db);
+    let mut db = MetricsDatabase::open_at_path(&path).unwrap();
+    let cursor = db.token_cursor(&source.source).unwrap().unwrap();
+    let total = || {
+        open_with_memory_limits(&path)
+            .unwrap()
+            .query_row("SELECT sum(input) FROM token_usage_buckets", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    assert_eq!(total(), 25);
+
+    // The parser cannot remember every ID across batches. Reject the entire
+    // write, including a valid preceding report, before moving the cursor.
+    let late = format!(
+        "{updated}{}{}",
+        identified_report("c", 30),
+        identified_report("a", 12)
+    );
+    let batch = read(late.as_bytes(), &cursor);
+    assert_eq!(batch.entries.len(), 2);
+    let error = db
+        .store_token_batch(&batch.prepare(START + 2).unwrap())
+        .unwrap_err();
+    assert!(error.to_string().contains("out-of-order token report"));
+    assert_eq!(
+        db.token_cursor(&source.source).unwrap().as_ref(),
+        Some(&cursor)
+    );
+    assert_eq!(total(), 25);
+
+    // Truncation rewinds parsing. Replaying the corrected chain is safe.
+    let replay = format!(
+        "{}{}",
+        identified_report("a", 12),
+        identified_report("b", 22)
+    );
+    let batch = read(replay.as_bytes(), &cursor);
+    db.store_token_batch(&batch.prepare(START + 3).unwrap())
+        .unwrap();
+    assert_eq!(total(), 22);
+}
+
+#[test]
 fn codex_resume_keeps_cumulative_state_and_global_uniqueness() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("metrics");

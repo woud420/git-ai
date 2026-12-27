@@ -71,13 +71,20 @@ fn setup_forwards_inputs_and_owns_the_installer_pin() {
 fn filtered_workflows_watch_shared_setup() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     for (workflow, count) in [
-        ("lint-format", 2),
-        ("test", 2),
+        ("lint-format", 1),
+        ("test", 1),
         ("git-core-compat", 2),
         ("install-scripts-local", 1),
     ] {
         let contents =
             fs::read_to_string(root.join(format!(".github/workflows/{workflow}.yml"))).unwrap();
+        if matches!(workflow, "lint-format" | "test") {
+            // Only push has a trigger filter. Pull requests decide after checkout.
+            let selector = fs::read_to_string(root.join("scripts/ci/pr_paths.py")).unwrap();
+            assert!(selector.contains("\".github/actions/setup-rust/\""));
+            assert!(contents.contains("python3 scripts/ci/pr_paths.py"));
+            assert!(contents.contains("\n  pull_request:\n  push:\n"));
+        }
         assert_eq!(
             contents.matches("'.github/actions/setup-rust/**'").count(),
             count,

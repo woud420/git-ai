@@ -7,18 +7,6 @@ permissions:
 on:
   workflow_dispatch:
   pull_request:
-    paths:
-      - 'src/**'
-      - 'tests/**'
-      - 'scripts/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'Makefile'
-      - 'flake.nix'
-      - 'flake.lock'
-      - '.github/actions/setup-gnu-make/**'
-      - '.github/actions/setup-rust/**'
-      - '.github/workflows/test.yml'
   push:
     branches: [main]
     paths:
@@ -49,7 +37,20 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
+      skip: ${{ steps.changes.outputs.skip }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Check pull request paths
+        id: changes
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: python3 scripts/ci/pr_paths.py test
+
       - id: set-matrix
         run: |
           if [ "${{ github.event_name }}" = "merge_group" ]; then
@@ -101,6 +102,7 @@ jobs:
   test:
     name: Test on ${{ matrix.name }}
     needs: compute-matrix
+    if: needs.compute-matrix.outputs.skip != 'true'
     runs-on: ${{ matrix.os }}
     # Successful shards finish in under 50 minutes; cap hung jobs, which
     # otherwise run for hours.
@@ -364,7 +366,7 @@ jobs:
 
   ubuntu-test-complete:
     name: Test on ubuntu-latest
-    needs: test
+    needs: [compute-matrix, test]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
@@ -375,6 +377,7 @@ jobs:
           sparse-checkout: scripts/ci
 
       - name: Check Ubuntu shards
+        if: needs.compute-matrix.result != 'success' || needs.compute-matrix.outputs.skip != 'true'
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
@@ -386,7 +389,7 @@ jobs:
 
   macos-test-complete:
     name: Test on macos-latest
-    needs: test
+    needs: [compute-matrix, test]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
@@ -397,6 +400,7 @@ jobs:
           sparse-checkout: scripts/ci
 
       - name: Check macOS shards
+        if: needs.compute-matrix.result != 'success' || needs.compute-matrix.outputs.skip != 'true'
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
@@ -408,7 +412,7 @@ jobs:
 
   windows-test-complete:
     name: Test on windows-latest
-    needs: test
+    needs: [compute-matrix, test]
     if: ${{ always() && github.event_name != 'merge_group' }}
     runs-on: ubuntu-latest
     steps:
@@ -419,6 +423,7 @@ jobs:
           sparse-checkout: scripts/ci
 
       - name: Check Windows shards
+        if: needs.compute-matrix.result != 'success' || needs.compute-matrix.outputs.skip != 'true'
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
@@ -429,6 +434,8 @@ jobs:
           --label Windows
 
   test-ignored:
+    needs: compute-matrix
+    if: needs.compute-matrix.outputs.skip != 'true'
     name: Test SCM e2e tests on just Ubuntu
     runs-on: ubuntu-latest
 

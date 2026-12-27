@@ -67,6 +67,7 @@ pub(super) fn unset_config_value(key: &str) -> Result<(), String> {
             "max_metrics_flush_chunk_bytes" => {
                 shown(file_config.max_metrics_flush_chunk_bytes.take())
             }
+            "metrics_retention_days" => shown(file_config.metrics_retention_days.take()),
             "daemon_memory_limit_mb" => shown(file_config.daemon_memory_limit_mb.take()),
             "custom_attributes" => file_config
                 .custom_attributes

@@ -259,6 +259,11 @@ const CONFIG_KEY_SPECS: &[ConfigKeySpec] = &[
         "max_metrics_flush_chunk_bytes         Queued metrics payload limit per flush batch in bytes",
     ),
     ConfigKeySpec::new(
+        "metrics_retention_days",
+        ConfigValueKind::Integer,
+        "metrics_retention_days             Keep events for this many days (default 365). Older events are deleted even if never uploaded.",
+    ),
+    ConfigKeySpec::new(
         "daemon_memory_limit_mb",
         ConfigValueKind::Integer,
         "daemon_memory_limit_mb              Daemon current-RSS limit in MiB",

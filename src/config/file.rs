@@ -81,12 +81,22 @@ pub fn load_file_config_public() -> Result<FileConfig, String> {
     let path =
         config_file_path().ok_or_else(|| "Could not determine config file path".to_string())?;
 
-    if !path.exists() {
-        // Return empty config if file doesn't exist
-        return Ok(FileConfig::default());
-    }
+    load_file_config_at(&path)
+}
 
-    let data = fs::read(&path).map_err(|e| format!("Failed to read config file: {}", e))?;
+pub(crate) fn load_file_config_at(path: &std::path::Path) -> Result<FileConfig, String> {
+    let data = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && path
+                    .symlink_metadata()
+                    .is_err_and(|failure| failure.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            return Ok(FileConfig::default());
+        }
+        Err(error) => return Err(format!("Failed to read config file: {error}")),
+    };
 
     parse_file_config_bytes(&data).map_err(|e| format!("Failed to parse config file: {}", e))
 }

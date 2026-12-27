@@ -30,10 +30,14 @@ pub fn open_with_memory_limits(path: impl AsRef<Path>) -> rusqlite::Result<Conne
 
 pub fn open_writable_with_memory_limits(path: impl AsRef<Path>) -> rusqlite::Result<Connection> {
     let conn = open_with_memory_limits(path)?;
+    configure_writes(&conn)?;
+    Ok(conn)
+}
+
+fn configure_writes(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;",
-    )?;
-    Ok(conn)
+    )
 }
 
 pub fn open_with_flags_and_memory_limits(
@@ -78,10 +82,21 @@ pub fn open_at_path<T>(
     path: &Path,
     init: impl FnOnce(Connection) -> Result<T, GitAiError>,
 ) -> Result<T, GitAiError> {
+    open_at_path_before_wal(path, |_| Ok(()), init)
+}
+
+/// A store can select its page layout before enabling WAL writes the header.
+pub(super) fn open_at_path_before_wal<T>(
+    path: &Path,
+    setup: impl FnOnce(&Connection) -> rusqlite::Result<()>,
+    init: impl FnOnce(Connection) -> Result<T, GitAiError>,
+) -> Result<T, GitAiError> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let conn = open_writable_with_memory_limits(path)?;
+    let conn = open_with_memory_limits(path)?;
+    setup(&conn)?;
+    configure_writes(&conn)?;
     init(conn)
 }
 

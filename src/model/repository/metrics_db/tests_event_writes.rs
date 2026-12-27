@@ -3,6 +3,59 @@ use super::*;
 use rusqlite::params;
 
 #[test]
+fn metrics_retention_enables_full_auto_vacuum_only_for_new_stores() {
+    let dir = tempfile::tempdir().unwrap();
+    let open = |name| MetricsDatabase::open_at_path(&dir.path().join(name)).unwrap();
+    let mode = |db: &MetricsDatabase| {
+        db.conn
+            .pragma_query_value(None, "auto_vacuum", |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    let legacy = dir.path().join("legacy.db");
+    crate::model::repository::sqlite::open_with_memory_limits(&legacy)
+        .unwrap()
+        .execute_batch("PRAGMA auto_vacuum=NONE; CREATE TABLE existing (id INTEGER);")
+        .unwrap();
+    assert_eq!(mode(&open("legacy.db")), 0);
+    let fresh = open("new.db");
+    assert_eq!(mode(&fresh), 1);
+    drop(fresh);
+    assert_eq!(mode(&open("new.db")), 1);
+}
+
+#[test]
+fn metrics_retention_skips_unreadable_policy_and_retries_without_advancing_the_clock() {
+    let (mut db, dir) = create_test_db();
+    let seed = [event_json(days_ago(31)), event_json(days_ago(29))];
+    for event in &seed {
+        db.conn
+            .execute("INSERT INTO metrics (event_json) VALUES (?1)", [event])
+            .unwrap();
+    }
+    for malformed in [false, true] {
+        let path = dir.path().join("invalid");
+        if malformed {
+            std::fs::write(&path, "{").unwrap();
+        }
+        let path = if malformed {
+            path
+        } else {
+            dir.path().to_path_buf()
+        };
+        db.prune_if_due_with(|| {
+            crate::config::load_file_config_at(&path)
+                .and_then(|cfg| crate::config::metrics_retention::effective_days(&cfg))
+        })
+        .unwrap();
+        assert_eq!(db.count().unwrap(), 2);
+    }
+    db.prune_if_due_with(|| Ok(30)).unwrap();
+    assert_eq!(db.count().unwrap(), 1);
+    db.prune_if_due_with(|| panic!("a second write must not reread the policy"))
+        .unwrap();
+}
+
+#[test]
 fn test_insert_events() {
     let (mut db, _temp_dir) = create_test_db();
     let ts1 = days_ago(2);

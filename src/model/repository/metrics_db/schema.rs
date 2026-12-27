@@ -97,8 +97,9 @@ pub(super) fn default_database_path(home: PathBuf) -> PathBuf {
 }
 
 impl MetricsDatabase {
-    /// How long metric rows are retained for local history/offline retry (365 days).
-    pub(super) const METRICS_RETENTION_SECS: u64 = 365 * 24 * 3600;
+    #[cfg(test)]
+    pub(super) const METRICS_RETENTION_SECS: u64 =
+        crate::config::metrics_retention::DEFAULT_DAYS as u64 * 86_400;
     /// Minimum interval between prune passes (24 hours).
     pub(super) const METRICS_PRUNE_INTERVAL_SECS: u64 = 24 * 3600;
 
@@ -117,29 +118,28 @@ impl MetricsDatabase {
     }
 
     fn open_at_path_impl(path: &std::path::Path) -> Result<Self, GitAiError> {
-        crate::model::repository::sqlite::open_at_path(path, |conn| {
-            let mut db = Self { conn };
-            db.initialize_schema()?;
-            Ok(db)
-        })
+        crate::model::repository::sqlite::open_at_path_before_wal(
+            path,
+            |conn| {
+                // Changing an existing layout needs VACUUM. Never do that on open.
+                if conn.pragma_query_value(None, "page_count", |r| r.get::<_, i64>(0))? == 0 {
+                    conn.pragma_update(None, "auto_vacuum", "FULL")?;
+                }
+                Ok(())
+            },
+            |conn| {
+                let mut db = Self { conn };
+                db.initialize_schema()?;
+                Ok(db)
+            },
+        )
     }
 
     #[cfg(test)]
     pub(crate) fn new_temp_for_tests() -> Result<(Self, tempfile::TempDir), GitAiError> {
         let temp_dir = tempfile::TempDir::new()?;
         let db_path = temp_dir.path().join("metrics.db");
-        let conn = crate::model::repository::sqlite::open_with_memory_limits(&db_path)?;
-        conn.execute_batch(
-            r#"
-            PRAGMA journal_mode=WAL;
-            PRAGMA synchronous=NORMAL;
-            "#,
-        )?;
-
-        let mut db = Self { conn };
-        db.initialize_schema()?;
-
-        Ok((db, temp_dir))
+        Ok((Self::open_at_path_impl(&db_path)?, temp_dir))
     }
 
     #[cfg(any(test, feature = "test-support"))]

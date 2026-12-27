@@ -99,6 +99,13 @@ impl MetricsDatabase {
     /// rows cannot be aged by event timestamp, so delivered malformed rows fall back to
     /// `delivered_ts`.
     pub(super) fn prune_old_metrics_if_due(&mut self) -> Result<(), GitAiError> {
+        self.prune_if_due_with(crate::config::metrics_retention::from_disk)
+    }
+
+    pub(super) fn prune_if_due_with(
+        &mut self,
+        retention: impl FnOnce() -> Result<u32, String>,
+    ) -> Result<(), GitAiError> {
         let now = crate::model::clock::now_secs();
 
         let last_prune: Option<i64> = self
@@ -117,7 +124,16 @@ impl MetricsDatabase {
             return Ok(());
         }
 
-        let cutoff = now.saturating_sub(Self::METRICS_RETENTION_SECS);
+        // Keep the clock unchanged on policy errors. A later write can retry
+        // after the file is repaired, without failing the original insertion.
+        let days = match retention() {
+            Ok(days) => days,
+            Err(error) => {
+                tracing::warn!(%error, "skipping metrics cleanup");
+                return Ok(());
+            }
+        };
+        let cutoff = now.saturating_sub(u64::from(days) * 86_400);
         let rows_to_prune = self.old_metric_row_ids_without_event_ts(cutoff)?;
         let tx = self.conn.transaction()?;
         tx.execute(

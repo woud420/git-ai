@@ -84,8 +84,16 @@ See [telemetry-examples.md](telemetry-examples.md) for anonymized payloads and
 - Metric rows are local history as well as an offline delivery queue. Retriable
   upload failures use row-level backoff and stop being eligible after six
   attempts; server-rejected rows remain as non-retryable history.
-- Metric history has a 365-day retention window, with pruning considered at
-  most once per 24 hours when rows are written or marked delivered.
+- Metric history defaults to 365 days. Use `git-ai config metrics_retention_days`
+  to see the effective period, `git-ai config set metrics_retention_days 90` to
+  change it, and `git-ai config unset metrics_retention_days` to remove the setting.
+  `GIT_AI_METRICS_RETENTION_DAYS` takes precedence. Use a positive whole number.
+- Cleanup deletes expired events even if they were never uploaded. Shortening
+  retention also removes evidence used for attribution recovery and local usage.
+  Cleanup runs at most once per 24 hours on writes or delivery updates. If the
+  file is unreadable, malformed or the effective period is invalid, cleanup
+  skips deletion and retries on a later write. New databases use SQLite FULL
+  auto-vacuum. Opening an existing store preserves its current mode.
 
 Do not delete either database as routine troubleshooting. Removing the streams
 database discards watermarks and can cause eligible agent-owned content to be

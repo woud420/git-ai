@@ -71,13 +71,8 @@ impl ActorDaemonCoordinator {
                 Ok(ControlResponse::ok(None, None))
             }
             ControlRequest::FlushNotes => {
-                // Trigger an immediate notes flush in a blocking task.
-                // Route through the worker so the injected notes-db handle is used.
-                // Fire-and-forget: the periodic flush loop is the safety net.
-                if let Some(worker) = self.telemetry_worker.clone() {
-                    tokio::task::spawn_blocking(move || {
-                        worker.flush_notes_sync();
-                    });
+                if let Some(worker) = &self.telemetry_worker {
+                    worker.request_notes_flush();
                 } else {
                     tokio::task::spawn_blocking(|| {
                         crate::operations::daemon::telemetry_worker::flush_notes_global();

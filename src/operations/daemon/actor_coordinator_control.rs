@@ -172,6 +172,7 @@ impl ActorDaemonCoordinator {
                     }
                     Ok(Err(e)) => {
                         tracing::warn!(error = %e, "await: telemetry flush failed");
+                        return result;
                     }
                     Err(_) => {
                         result.timed_out = true;

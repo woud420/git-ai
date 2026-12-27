@@ -74,6 +74,15 @@ pub fn handle_status(args: &[String]) {
 
 fn run_status(json: bool, diff_only: bool) -> Result<(), GitAiError> {
     let repo = find_repository(&[])?;
+    let (checkpoint_processing_pending, commit_links) = pending::daemon_status();
+    if !json && let Some(counts) = &commit_links {
+        eprintln!("Commit links: {counts}");
+    }
+    if checkpoint_processing_pending && !json {
+        eprintln!(
+            "Checkpoint processing is pending in the background service; attribution may be incomplete."
+        );
+    }
     let ref_storage = match ref_storage(repo.common_dir()) {
         RefStorage::Files => None,
         storage => {
@@ -92,15 +101,6 @@ fn run_status(json: bool, diff_only: bool) -> Result<(), GitAiError> {
             })
         }
     };
-    let (checkpoint_processing_pending, commit_links) = pending::daemon_status();
-    if !json && let Some(counts) = &commit_links {
-        eprintln!("Commit links: {counts}");
-    }
-    if checkpoint_processing_pending && !json {
-        eprintln!(
-            "Checkpoint processing is pending in the background service; attribution may be incomplete."
-        );
-    }
     let ignore_patterns = effective_ignore_patterns(&repo, &[], &[]);
     let ignore_matcher = build_ignore_matcher(&ignore_patterns);
 

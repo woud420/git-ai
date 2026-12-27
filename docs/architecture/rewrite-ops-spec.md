@@ -542,3 +542,23 @@ repositories, alternate indexes, absent stages, mode changes and ambiguous
 writers are outside this guarantee. No index or tool result is reread.
 This in-memory restriction does not reconstruct provenance of input blobs
 or persist across restart.
+
+### Directory difftool edits
+
+A single literal worktree path in `git difftool --dir-diff --extcmd=...
+HEAD -- <path>` can reach an external program as a symlink or a temporary
+copy. The root must report launching the selected program with the paired
+left and right directories. The path must be absolute inside the worktree
+or relative to an explicit absolute root `-C`. The worker never opens the
+temporary files. Tool failures and concurrent edits can leave changed
+content even when Git returns an error.
+
+The trace shows exposure, not who edited the file or whether Git copied
+it back. At the next ordinary commit, retain exact checkpoint evidence on
+that path if the committed bytes differ from the latest checkpoint. An
+unchanged file, a comparison that never started and unrelated paths keep
+their ordinary treatment. A later uncheckpointed change on the exposed
+path cannot be distinguished from a tool edit. Capture a fresh checkpoint
+for new work. Other modes, ranges, directory pathspecs, globs, multiple
+paths and configured tools without a direct executable receipt remain
+outside this in-memory guard.

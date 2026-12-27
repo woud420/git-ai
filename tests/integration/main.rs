@@ -65,6 +65,8 @@ mod debug_context;
 mod diff;
 mod diff_comprehensive;
 mod diff_ignore_binary;
+#[cfg(unix)]
+mod difftool;
 mod droid;
 mod e2big_post_filter;
 mod e2e_user_scenarios;

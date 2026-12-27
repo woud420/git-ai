@@ -20,6 +20,7 @@ pub(crate) fn normalized_command(primary: &str, argv: &[&str]) -> NormalizedComm
         invoked_command: Some(primary.to_string()),
         invoked_args: Vec::new(),
         observed_child_commands: Vec::new(),
+        directory_tool_started: false,
         transport_targets: None,
         index_write: Default::default(),
         index_v2: false,

@@ -46,3 +46,26 @@ pub(super) fn proven_literal_worktree_path(
     }
     Some(relative.to_string())
 }
+
+pub(super) fn proven_output_path(
+    global_args: &[String],
+    root: &Path,
+    current: &str,
+    same_root: impl FnOnce(&Path) -> bool,
+) -> Option<String> {
+    use unicode_normalization::UnicodeNormalization;
+    let literal = |dir| proven_literal_worktree_path(global_args, dir, current);
+    let path = literal(root).or_else(|| {
+        // Git can report the canonical worktree while argv uses an alias
+        // for the same root. Never resolve a possibly replaced output file.
+        let [flag, directory] = global_args else {
+            return None;
+        };
+        let directory = std::path::Path::new(directory);
+        if flag != "-C" || !directory.is_absolute() || !same_root(directory) {
+            return None;
+        }
+        literal(directory)
+    })?;
+    Some(path.nfc().collect())
+}

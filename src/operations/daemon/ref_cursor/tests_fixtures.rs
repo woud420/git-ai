@@ -51,6 +51,7 @@ pub(super) fn command_with_worktree(
         invoked_command: args.first().map(|arg| arg.to_string()),
         invoked_args: args.iter().skip(1).map(|arg| arg.to_string()).collect(),
         observed_child_commands: Vec::new(),
+        directory_tool_started: false,
         index_write: Default::default(),
         index_v2: false,
         bisect_checkout: None,

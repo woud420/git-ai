@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub(crate) mod checkout_discard;
+pub(crate) mod difftool;
 pub mod generic;
 pub mod history;
 mod literal_path;
@@ -186,6 +187,7 @@ mod tests {
             invoked_command: Some(primary.to_string()),
             invoked_args: argv.iter().skip(2).map(|s| s.to_string()).collect(),
             observed_child_commands: Vec::new(),
+            directory_tool_started: false,
             index_write: Default::default(),
             index_v2: false,
             bisect_checkout: None,

@@ -1,4 +1,9 @@
-use super::*;
+use super::{
+    AttestationEntry, DiffHunk, FileAttestation, HunkWarnings, LineAttribution, LineRange,
+    apply_hunk_shifts_to_attestation_entries, apply_hunk_shifts_to_file_attestation,
+    apply_hunk_shifts_to_line_attributions, parse_hunk_header, parse_range_spec,
+    shift_trusted_prefix,
+};
 
 #[test]
 fn test_parse_range_spec_with_count() {

@@ -50,7 +50,7 @@ impl Capture {
         let mut iter = options.iter().map(String::as_str);
         while let Some(arg) = iter.next() {
             match arg {
-                "--msg-filter" if !message => message = !iter.next()?.is_empty(),
+                "--msg-filter" if !message && !iter.next()?.is_empty() => message = true,
                 "--state-branch" if state.is_none() => {
                     let name = iter.next()?;
                     if !name.starts_with("refs/heads/") || name == branch {
@@ -183,6 +183,22 @@ impl Capture {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn empty_filter_cannot_hide_a_second_message_option() {
+        let argv = [
+            "git",
+            "filter-branch",
+            "--msg-filter",
+            "",
+            "--msg-filter",
+            "cat",
+            "--",
+            "refs/heads/main",
+        ]
+        .map(String::from);
+        assert!(Capture::new(&argv).is_none());
+    }
 
     #[test]
     fn only_successful_sibling_publications_in_the_same_checkout_qualify() {

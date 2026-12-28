@@ -36,6 +36,7 @@ mod checkpoint_snapshot_sharing;
 mod checkpoint_telemetry;
 mod checkpoint_unit;
 mod cherry_pick;
+mod child_commands;
 mod chinese_text_edits;
 mod ci_context_unit;
 mod ci_fork_notes;

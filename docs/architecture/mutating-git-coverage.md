@@ -62,6 +62,20 @@ A Git command appearing in fixture setup, a parser test, or Git core compatibili
 | Backward soft/mixed reset with pending edits | The existing reconstruction tests do not protect newer checkpoint/INITIAL state. | Pending AI must survive history with no usable notes; pending human edits must override older AI history. |
 | Multi-revert historical restoration | The existing multi-revert test checks content for all files but AI restoration only for the first. | Assert restored attribution for every source/destination without per-commit Git spawns or resurrecting superseded authorship. |
 
+## Commits dispatched by Git
+
+The registered [child command tests](../../tests/integration/child_commands.rs) cover
+direct `git commit` children of `git for-each-repo` and `git hook run`. Each child
+needs its own trace, an allowed worktree and an initialized family cursor. A
+successful child keeps its attribution even if a sibling or the parent fails.
+The launcher can be outside any repository. The parallel hook test requires Git
+to advertise `hook run --jobs`.
+
+A missing parent receipt, an unobserved child or a cold cursor can leave a
+commit without attribution. The daemon never enumerates the list of repositories
+or runs hooks to reconstruct missing evidence. Inner commits of other operations
+stay with those operations. Plain hook edits require normal checkpoint evidence.
+
 ## Published work outside the baseline
 
 Status here means the change was submitted for review; consult each PR for its exact head, validation and merge status. It does not upgrade the baseline rows automatically.

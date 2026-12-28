@@ -1,15 +1,35 @@
 use std::collections::{HashMap, VecDeque};
 
-const RETENTION_LIMIT: usize = 4096;
+pub(super) const RETENTION_LIMIT: usize = 4096;
 
-#[derive(Debug, Default, Clone)]
-pub(crate) struct CompletedRoots {
-    generations: HashMap<String, u64>,
+#[derive(Debug, Clone)]
+pub(crate) struct CompletedRoots<T = (), const LIMIT: usize = RETENTION_LIMIT> {
+    generations: HashMap<String, (u64, T)>,
     order: VecDeque<(String, u64)>,
     next_generation: u64,
 }
 
+impl<T, const LIMIT: usize> Default for CompletedRoots<T, LIMIT> {
+    fn default() -> Self {
+        Self {
+            generations: HashMap::new(),
+            order: VecDeque::new(),
+            next_generation: 0,
+        }
+    }
+}
+
 impl CompletedRoots {
+    pub(crate) fn remember(&mut self, root: &str) {
+        self.remember_with(root, ());
+    }
+}
+
+impl<T, const LIMIT: usize> CompletedRoots<T, LIMIT> {
+    pub(crate) fn get(&self, root: &str) -> Option<&T> {
+        self.generations.get(root).map(|(_, value)| value)
+    }
+
     pub(crate) fn contains(&self, root: &str) -> bool {
         self.generations.contains_key(root)
     }
@@ -18,19 +38,24 @@ impl CompletedRoots {
         self.generations.remove(root);
     }
 
-    pub(crate) fn remember(&mut self, root: &str) {
+    pub(crate) fn remember_with(&mut self, root: &str, value: T) {
         if self.contains(root) {
             return;
         }
         let generation = self.next_generation;
         self.next_generation = generation.wrapping_add(1);
-        self.generations.insert(root.to_string(), generation);
+        self.generations
+            .insert(root.to_string(), (generation, value));
         self.order.push_back((root.to_string(), generation));
-        if self.order.len() > RETENTION_LIMIT {
+        if self.order.len() > LIMIT {
             let (oldest, generation) = self.order.pop_front().unwrap();
             // Reactivation leaves a stale FIFO entry. Its eviction must not
             // forget a newer completion, and forgetting must never scan ingress.
-            if self.generations.get(&oldest) == Some(&generation) {
+            if self
+                .generations
+                .get(&oldest)
+                .is_some_and(|(current, _)| *current == generation)
+            {
                 self.generations.remove(&oldest);
             }
         }

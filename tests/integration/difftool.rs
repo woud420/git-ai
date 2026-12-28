@@ -34,11 +34,12 @@ case "$LINKS" in
 esac
 case "$MODE" in
   noop) exit 0;;
-  edit|concurrent|fail) printf 'base\nfirst AI\nexternal\n' > "$2/f";;
+  edit|concurrent|fail|high) printf 'base\nfirst AI\nexternal\n' > "$2/f";;
 esac
 case "$MODE" in
   concurrent) printf 'base\nfirst AI\nconcurrent\n' > "$ORIGINAL/f";;
   fail) exit 7;;
+  high) exit 255;;
 esac
 "#,
     )
@@ -121,9 +122,11 @@ fn inspecting_copies_preserves_attribution() {
 #[test]
 fn tool_failure_can_still_leave_an_external_edit() {
     for flag in ["--no-symlinks", "--symlinks"] {
-        let repo = fixture();
-        assert_eq!(tool(&repo, "fail", flag), Err(7));
-        check(&repo, EDITED, &[2]);
+        for (mode, code) in [("fail", 7), ("high", 255)] {
+            let repo = fixture();
+            assert_eq!(tool(&repo, mode, flag), Err(code));
+            check(&repo, EDITED, &[2]);
+        }
     }
 }
 

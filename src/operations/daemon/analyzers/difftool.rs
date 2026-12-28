@@ -10,7 +10,8 @@ pub(crate) fn exposed_path(
     cmd: &NormalizedCommand,
     same_root: impl FnOnce(&Path) -> bool,
 ) -> Option<String> {
-    if !cmd.trace_derived || !(0..=127).contains(&cmd.exit_code) || !cmd.directory_tool_started {
+    // A directory tool can edit the worktree and return any byte exit status.
+    if !cmd.trace_derived || !(0..=255).contains(&cmd.exit_code) || !cmd.directory_tool_started {
         return None;
     }
     let parsed = parse_git_cli_args(&super::normalized_args(&cmd.raw_argv));

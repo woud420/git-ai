@@ -69,6 +69,36 @@ fn native_edit_refreshes_only_the_explicit_refs_cache() {
 }
 
 #[test]
+fn mixed_case_native_note_paths_are_not_deletions_or_unique_when_duplicated() {
+    use crate::repos::test_repo::run_raw_git_plumbing;
+    let (repo, dir, primary) = sqlite_backend_repo();
+    let cache = dir.path().join("cache");
+    let (head, _) = ref_fixture(&repo, &primary, &cache);
+    let git = |args: &[&str], input: Option<&str>| {
+        run_raw_git_plumbing(repo.path(), args, input.map(str::as_bytes))
+            .trim()
+            .to_owned()
+    };
+    let blob = git(&["notes", "--ref=ai", "list", &head], None);
+    let upper = format!("100644 blob {blob}\t{}\n", head.to_ascii_uppercase());
+    let publish = |entries: &str| {
+        let tree = git(&["mktree"], Some(entries));
+        let tip = git(&["commit-tree", &tree, "-m", "native note layout"], None);
+        git(&["update-ref", "refs/notes/ai", &tip], None);
+    };
+
+    publish(&upper);
+    assert_eq!(git(&["notes", "--ref=ai", "list", &head], None), blob);
+    cli(&repo, &cache, &["notes", "reconcile", &head]).unwrap();
+    let db = NotesDatabase::open_at_path(&cache).unwrap();
+    assert!(db.get_note(&head).unwrap().is_some());
+
+    publish(&format!("{upper}100644 blob {blob}\t{head}\n"));
+    assert!(cli(&repo, &cache, &["notes", "reconcile", &head]).is_err());
+    assert!(db.get_note(&head).unwrap().is_some());
+}
+
+#[test]
 fn native_removal_evicts_a_warm_ref_hit_and_preserves_primary_attribution() {
     let (repo, dir, primary) = sqlite_backend_repo();
     let cache = dir.path().join("cache");

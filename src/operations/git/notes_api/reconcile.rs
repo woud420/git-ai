@@ -5,6 +5,7 @@ use crate::model::authorship_log::metadata_key;
 use crate::model::authorship_log_serialization::AUTHORSHIP_LOG_VERSION;
 use crate::model::git_oid::is_non_zero_oid;
 use crate::model::repository::notes_db::NotesDatabase;
+use crate::operations::authorship::diff_base::empty_tree_for;
 use crate::operations::git::refs::AI_AUTHORSHIP_FULL_REF;
 use crate::operations::git::repository::{
     discover_repository_in_path_no_git_exec, discover_repository_policy_location_no_git_exec,
@@ -72,21 +73,27 @@ fn notes_tip(repo: &Repository) -> Result<String, GitAiError> {
 }
 
 fn read_at(repo: &Repository, tip: &str, oid: &str) -> Result<Option<String>, GitAiError> {
-    // Name every legal two-hex fanout spelling in one lookup. A missing
-    // ref, unreadable tree or duplicate layout cannot establish deletion.
+    // Native notes accept either hex case. Unlike ls-tree, diff-tree supports
+    // icase pathspecs, so compare the pinned tree to the empty tree only at
+    // the possible fanout paths. Multiple matches cannot prove provenance.
+    const MAGIC: &str = ":(top,icase,literal)";
     let mut names = Vec::new();
     let mut prefix = String::new();
     for start in (0..oid.len()).step_by(2) {
-        names.push(format!("{prefix}{}", &oid[start..]));
+        names.push(format!("{MAGIC}{prefix}{}", &oid[start..]));
         prefix.push_str(&oid[start..start + 2]);
         prefix.push('/');
     }
     let mut args = vec![
-        "--literal-pathspecs",
-        "ls-tree",
-        "--full-tree",
+        "--no-literal-pathspecs",
+        "diff-tree",
+        "--no-renames",
+        "--no-abbrev",
+        "--no-relative",
+        "--raw",
+        "-r",
         "-z",
-        "--long",
+        empty_tree_for(oid),
         tip,
         "--",
     ];
@@ -99,16 +106,26 @@ fn read_at(repo: &Repository, tip: &str, oid: &str) -> Result<Option<String>, Gi
     let raw = std::str::from_utf8(&output).map_err(|_| bad())?;
     let (header, path) = raw
         .strip_suffix('\0')
-        .and_then(|r| r.split_once('\t'))
+        .and_then(|r| r.split_once('\0'))
         .ok_or_else(bad)?;
     let parts: Vec<_> = header.split_ascii_whitespace().collect();
-    let ["100644", "blob", blob, size] = parts.as_slice() else {
+    let [":000000", "100644", _, blob, "A"] = parts.as_slice() else {
         return Err(bad());
     };
-    if !names.iter().any(|candidate| candidate == path)
+    if !names
+        .iter()
+        .any(|candidate| candidate[MAGIC.len()..].eq_ignore_ascii_case(path))
         || !is_non_zero_oid(blob)
         || blob.len() != oid.len()
-        || !size.parse::<usize>().is_ok_and(|n| n <= MAX_NOTE_BYTES)
+    {
+        return Err(bad());
+    }
+    let size = git(repo, &["cat-file", "-s", blob])?;
+    if !std::str::from_utf8(&size)
+        .map_err(|_| bad())?
+        .trim()
+        .parse::<usize>()
+        .is_ok_and(|n| n <= MAX_NOTE_BYTES)
     {
         return Err(bad());
     }

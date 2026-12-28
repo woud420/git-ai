@@ -5,17 +5,6 @@ permissions:
 
 on:
   pull_request:
-    paths:
-      - 'src/**'
-      - 'tests/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'Makefile'
-      - 'flake.nix'
-      - 'flake.lock'
-      - '.github/actions/setup-gnu-make/**'
-      - '.github/actions/setup-rust/**'
-      - '.github/workflows/lint-format.yml'
   push:
     branches: [main]
     paths:
@@ -51,16 +40,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+
+      - name: Check pull request paths
+        id: changes
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: python3 scripts/ci/pr_paths.py lint
 
       - name: Set up GNU Make
+        if: steps.changes.outputs.skip != 'true'
         uses: ./.github/actions/setup-gnu-make
 
       - uses: ./.github/actions/setup-rust
+        if: steps.changes.outputs.skip != 'true'
         with:
           toolchain: msrv
           components: rustfmt
 
       - run: make format-check
+        if: steps.changes.outputs.skip != 'true'
 
   lint:
     name: Lint (${{ matrix.os }})
@@ -73,16 +72,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+
+      - name: Check pull request paths
+        id: changes
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: python3 scripts/ci/pr_paths.py lint
 
       - name: Set up GNU Make
+        if: steps.changes.outputs.skip != 'true'
         uses: ./.github/actions/setup-gnu-make
 
       - uses: ./.github/actions/setup-rust
+        if: steps.changes.outputs.skip != 'true'
         with:
           toolchain: msrv
           components: clippy
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.changes.outputs.skip != 'true'
         with:
           path: |
             ~/.cargo/registry
@@ -93,14 +102,17 @@ jobs:
             ${{ runner.os }}-cargo-lint-
 
       - name: Test Rust toolchain resolution
+        if: steps.changes.outputs.skip != 'true'
         shell: bash
         run: python3 -m unittest discover -s .github/actions/setup-rust -p 'test_*.py'
 
       - name: Test CI shard summary
+        if: steps.changes.outputs.skip != 'true'
         shell: bash
         run: python3 -m unittest discover -s scripts/ci -p 'test_*.py'
 
       - run: make lint
+        if: steps.changes.outputs.skip != 'true'
 
   doc:
     name: Doc
@@ -111,15 +123,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+
+      - name: Check pull request paths
+        id: changes
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: python3 scripts/ci/pr_paths.py lint
 
       - name: Set up GNU Make
+        if: steps.changes.outputs.skip != 'true'
         uses: ./.github/actions/setup-gnu-make
 
       - uses: ./.github/actions/setup-rust
+        if: steps.changes.outputs.skip != 'true'
         with:
           toolchain: msrv
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.changes.outputs.skip != 'true'
         with:
           path: |
             ~/.cargo/registry
@@ -130,3 +152,4 @@ jobs:
             ${{ runner.os }}-cargo-doc-
 
       - run: make doc
+        if: steps.changes.outputs.skip != 'true'

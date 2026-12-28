@@ -23,8 +23,12 @@ fn index_scope(cmd: &crate::model::domain::NormalizedCommand) -> Option<IndexSco
     while let Some(arg) = args.next() {
         let spec = match arg {
             "--" => break,
-            "--index-info" => return Some(IndexScope::UnknownPaths),
-            "--cacheinfo" => args.next()?,
+            // Git already accepted this invocation, including unambiguous
+            // abbreviations. Do not mistake a short spelling for ordinary staging.
+            arg if arg.starts_with("--") && "--index-info".starts_with(arg) => {
+                return Some(IndexScope::UnknownPaths);
+            }
+            arg if arg.starts_with("--") && "--cacheinfo".starts_with(arg) => args.next()?,
             _ => match arg.strip_prefix("--cacheinfo=") {
                 Some(spec) => spec,
                 None => continue,

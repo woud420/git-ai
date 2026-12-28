@@ -55,9 +55,15 @@ fn committed(repo: &TestRepo) -> String {
 
 #[test]
 fn cacheinfo_keeps_only_the_checkpointed_subset_of_the_committed_blob() {
+    for flag in ["--cacheinfo", "--cache"] {
+        publish_mixed_cache_entry(flag);
+    }
+}
+
+fn publish_mixed_cache_entry(flag: &str) {
     let repo = pending();
     let oid = blob(&repo, "base\nfirst AI\nexternal\n");
-    repo.git(&["update-index", "--cacheinfo", &format!("100644,{oid},f")])
+    repo.git(&["update-index", flag, &format!("100644,{oid},f")])
         .unwrap();
     fs::write(repo.path().join("f"), "base\nfirst AI\nsecond AI\nlater\n").unwrap();
     repo.git_ai(&["checkpoint", "mock_known_human", "f"])
@@ -77,11 +83,17 @@ fn cacheinfo_keeps_only_the_checkpointed_subset_of_the_committed_blob() {
 
 #[test]
 fn index_info_cannot_grant_unrelated_staged_content_the_live_checkpoint() {
+    for flag in ["--index-info", "--index-i"] {
+        publish_stdin_entry(flag);
+    }
+}
+
+fn publish_stdin_entry(flag: &str) {
     let repo = pending();
     let oid = blob(&repo, "base\nunrelated\n");
     let target = DaemonConfig::trace2_event_target_for_path(&repo.daemon_trace_socket_path());
     let before = repo.daemon_total_completion_count();
-    let result = RawGitCommand::with_git_c(repo.path(), &["update-index", "-z", "--index-info"])
+    let result = RawGitCommand::with_git_c(repo.path(), &["update-index", "-z", flag])
         .env("GIT_TRACE2_EVENT", target)
         .env("GIT_TRACE2_EVENT_NESTING", "0")
         .with_stdin(format!("100644 {oid}\tf\0").as_bytes())

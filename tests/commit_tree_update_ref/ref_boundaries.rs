@@ -45,7 +45,7 @@ fn untouched(repo: &TestRepo, before: &str, tip: &str) {
         let log = AuthorshipLog::deserialize_from_string(&note).unwrap();
         assert!(
             ai_attested_lines_for_file(&log, "pending").is_empty(),
-            "credited pending line on an existing commit"
+            "credited pending line without reliable publication evidence"
         );
     }
     assert!(
@@ -155,7 +155,7 @@ fn an_option_like_reflog_reason_does_not_enable_batch_mode() {
     publish_with_reason("--batch-updates");
 }
 
-fn publish_with_reason(reason: &str) {
+fn new_publication() -> (TestRepo, String, String) {
     let (repo, before, _) = staged();
     let tree = raw_untraced_git(&repo, &["write-tree"]);
     let tip = raw_untraced_git(
@@ -171,6 +171,28 @@ fn publish_with_reason(reason: &str) {
     )
     .trim()
     .to_owned();
+    (repo, before, tip)
+}
+
+#[test]
+fn abbreviated_batch_cannot_publish_an_unidentified_subset() {
+    let (repo, before, tip) = new_publication();
+    let args = ["update-ref", "--stdin", "--batch"];
+    if !supported(&repo, &args, "") {
+        return;
+    }
+    let output = run_stdin(
+        &repo,
+        &args,
+        &format!("update HEAD {tip} {before}\ncreate refs/heads/existing {before}\n"),
+    );
+    assert!(output.contains("rejected"), "{output}");
+    assert_eq!(head_sha(&repo), tip);
+    untouched(&repo, &before, &tip);
+}
+
+fn publish_with_reason(reason: &str) {
+    let (repo, before, tip) = new_publication();
     run_stdin(
         &repo,
         &["update-ref", "-z", "--stdin", "-m", reason],

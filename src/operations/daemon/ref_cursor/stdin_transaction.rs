@@ -7,10 +7,16 @@ pub(super) fn reason(args: &[String]) -> Option<&str> {
     let mut reason = "";
     while let Some(arg) = iter.next() {
         match arg {
-            "--batch-updates" => return None,
+            "update-ref" | "--stdin" | "-z" | "--create-reflog" | "--no-deref"
+            | "--no-batch-updates" => (),
             "-m" | "--message" => reason = iter.next()?,
-            _ if arg.starts_with("--message=") => reason = arg.strip_prefix("--message=")?,
-            _ => (),
+            // Git accepts abbreviations of --batch-updates. Decline any
+            // option whose effect on the transaction we cannot establish.
+            _ => {
+                reason = arg
+                    .strip_prefix("-m")
+                    .or_else(|| arg.strip_prefix("--message="))?
+            }
         }
     }
     Some(reason)

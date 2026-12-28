@@ -21,9 +21,97 @@ pub(super) fn reword_mappings(
     ref_moves: &[(String, String)],
 ) -> Result<Vec<(String, String)>, GitAiError> {
     let (old_tips, new_tips): (Vec<String>, Vec<String>) = ref_moves.iter().cloned().unzip();
-    let replaced = commits_only_in(repo, &old_tips, &new_tips)?;
-    let replacements = commits_only_in(repo, &new_tips, &old_tips)?;
+    let replaced = commits_only_in(repo, &old_tips, &new_tips, None)?;
+    let replacements = commits_only_in(repo, &new_tips, &old_tips, None)?;
     Ok(pair_same_shapes(&replaced, &replacements))
+}
+
+// Message filters can execute arbitrary shell code. Verify both sides of the
+// rewrite independently, including the complete parent topology. A state map
+// is corroborating evidence only, never authority for unrelated pairs.
+const FILTER_LIMIT: usize = 4096;
+
+pub(super) fn filter_mappings(
+    repo: &Repository,
+    rewrite: &crate::model::domain::FilterBranchRewrite,
+) -> Result<Vec<(String, String)>, GitAiError> {
+    let old = std::slice::from_ref(&rewrite.old);
+    let new = std::slice::from_ref(&rewrite.new);
+    let before = commits_only_in(repo, old, new, Some(FILTER_LIMIT))?;
+    if before.is_empty() || before.len() > FILTER_LIMIT {
+        return Ok(Vec::new());
+    }
+    let after = commits_only_in(repo, new, old, Some(FILTER_LIMIT))?;
+    let pairs = pair_same_shapes(&before, &after);
+    let unique = pairs
+        .iter()
+        .map(|(_, dst)| dst)
+        .collect::<std::collections::HashSet<_>>();
+    if before.len() != after.len()
+        || before.len() != pairs.len()
+        || unique.len() != pairs.len()
+        || !pairs
+            .iter()
+            .any(|(src, dst)| src == &rewrite.old && dst == &rewrite.new)
+    {
+        return Ok(Vec::new());
+    }
+    if let Some(state) = &rewrite.state {
+        let Some(map) = read_filter_map(repo, state) else {
+            return Ok(Vec::new());
+        };
+        if !map_agrees(&pairs, &map) {
+            return Ok(Vec::new());
+        }
+    }
+    Ok(pairs)
+}
+
+fn read_filter_map(repo: &Repository, state: &str) -> Option<String> {
+    // Read one immutable blob. Bound its size before buffering the payload.
+    let read = |kind: &str| {
+        let mut args = repo.global_args_for_exec();
+        args.extend([
+            "--no-replace-objects".into(),
+            "cat-file".into(),
+            kind.into(),
+            format!("{state}:filter.map"),
+        ]);
+        let output = crate::clients::git_cli::exec_git(&args).ok()?;
+        String::from_utf8(output.stdout).ok()
+    };
+    let size = read("-s")?.trim().parse::<usize>().ok()?;
+    if size > FILTER_LIMIT * 130 {
+        return None;
+    }
+    read("blob")
+}
+
+fn map_agrees(pairs: &[(String, String)], text: &str) -> bool {
+    use crate::model::git_oid::is_non_zero_oid;
+    use std::collections::HashSet;
+    let mut expected: HashMap<_, _> = pairs
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let mut sources = HashSet::new();
+    let mut destinations = HashSet::new();
+    for row in text.lines() {
+        let Some((old, new)) = row.split_once(':') else {
+            return false;
+        };
+        if !is_non_zero_oid(old)
+            || !is_non_zero_oid(new)
+            || old.len() != new.len()
+            || !sources.insert(old)
+            || !destinations.insert(new)
+            || sources.len() > FILTER_LIMIT
+            || (old != new && expected.remove(old) != Some(new))
+        {
+            return false;
+        }
+    }
+    expected.is_empty()
 }
 
 /// `replaced` must list parents before children.
@@ -67,18 +155,17 @@ fn commits_only_in(
     repo: &Repository,
     tips: &[String],
     excluded: &[String],
+    limit: Option<usize>,
 ) -> Result<Vec<CommitShape>, GitAiError> {
     let mut args = repo.global_args_for_exec();
-    args.extend(
-        [
-            "rev-list",
-            "--topo-order",
-            "--reverse",
-            "--format=%T %P",
-            "--stdin",
-        ]
-        .map(String::from),
-    );
+    if limit.is_some() {
+        args.push("--no-replace-objects".into());
+    }
+    args.push("rev-list".into());
+    if let Some(limit) = limit {
+        args.push(format!("--max-count={}", limit + 1));
+    }
+    args.extend(["--topo-order", "--reverse", "--format=%T %P", "--stdin"].map(String::from));
     let mut input = String::new();
     for tip in tips {
         input.push_str(&format!("{tip}\n"));
@@ -117,6 +204,24 @@ fn parse_rev_list_shapes(output: &str) -> Vec<CommitShape> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn state_map_must_confirm_the_complete_unique_projection() {
+        let [a, b, c, d, e] = ["a", "b", "c", "d", "e"].map(|s| s.repeat(40));
+        let pairs = [(a.clone(), b.clone()), (c.clone(), d.clone())];
+        let good = format!("{a}:{b}\n{c}:{d}\n{e}:{e}\n");
+        assert!(map_agrees(&pairs, &good));
+        for bad in [
+            format!("{a}:{b}"),
+            format!("{a}:{b}\n{c}:{b}"),
+            format!("{a}:{d}\n{c}:{b}"),
+            format!("{good}{a}:{b}"),
+            format!("{good}{b}:{a}"),
+            format!("{good}bad-row"),
+        ] {
+            assert!(!map_agrees(&pairs, &bad));
+        }
+    }
 
     fn shapes(output: &str) -> Vec<CommitShape> {
         parse_rev_list_shapes(output)

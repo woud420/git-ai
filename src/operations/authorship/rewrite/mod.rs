@@ -250,6 +250,14 @@ pub(crate) fn handle_reword_rewrite(
     shift_notes_for_mappings(repo, &mappings, RewriteMetricOperation::NonFastForward)
 }
 
+pub(crate) fn handle_filter_rewrite(
+    repo: &Repository,
+    rewrite: &crate::model::domain::FilterBranchRewrite,
+) -> Result<RewriteOutcome, GitAiError> {
+    let mappings = reword::filter_mappings(repo, rewrite)?;
+    shift_notes_for_mappings(repo, &mappings, RewriteMetricOperation::NonFastForward)
+}
+
 /// Migrate the notes of exact `(source, new)` commit pairs and report the
 /// rewritten commits for metrics.
 fn shift_notes_for_mappings(

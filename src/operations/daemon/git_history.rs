@@ -49,3 +49,46 @@ pub(super) fn apply(cmd: &NormalizedCommand) -> Result<(), GitAiError> {
 fn moved(change: &RefChange) -> bool {
     is_non_zero_oid(&change.old) && is_non_zero_oid(&change.new) && change.old != change.new
 }
+
+/// Only the immutable tips of a verified filter transaction enter the mapper.
+/// A delayed invocation may be several commits behind the current branch.
+pub(super) fn apply_filter_branch(
+    cmd: &NormalizedCommand,
+    rewrite: &crate::model::domain::FilterBranchRewrite,
+) -> Result<(), GitAiError> {
+    use crate::operations::git::repository::{
+        discover_repository_in_path_no_git_exec, discover_repository_policy_location_no_git_exec,
+        load_repository_policy_context_no_git_exec,
+    };
+    let Some(root) = cmd.worktree.as_deref() else {
+        return Ok(());
+    };
+    if !cmd.trace_derived
+        || cmd.exit_code != 0
+        || cmd.invoked_command.as_deref() != Some("filter-branch")
+    {
+        return Ok(());
+    }
+    let config = crate::config::Config::fresh();
+    let Ok(location) = discover_repository_policy_location_no_git_exec(root) else {
+        return Ok(());
+    };
+    if root.canonicalize().as_deref().ok() != Some(location.repository_root())
+        || !load_repository_policy_context_no_git_exec(&location)
+            .is_ok_and(|p| p.is_collection_allowed(&config))
+    {
+        return Ok(());
+    }
+    let repo = discover_repository_in_path_no_git_exec(root)?;
+    if cmd.family_key.as_ref()
+        != Some(&super::git_backend::family_key_for_common_dir(
+            repo.common_dir(),
+        ))
+        || !repo.is_collection_allowed(&config)
+    {
+        return Ok(());
+    }
+    let outcome = crate::operations::authorship::rewrite::handle_filter_rewrite(&repo, rewrite)?;
+    super::rewrite_metrics::spawn_rewrite_commit_metrics(&repo, outcome.metric_commits);
+    Ok(())
+}

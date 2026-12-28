@@ -1,6 +1,8 @@
 //! `git history` (experimental in Git) rewrites commits and moves
 //! branches in one ref transaction. These tests pin which forms keep their
 //! authorship notes. Each test skips when the installed Git has no `history`.
+mod filter_branch;
+
 use std::fs;
 
 use crate::repos::test_file::ExpectedLineExt;

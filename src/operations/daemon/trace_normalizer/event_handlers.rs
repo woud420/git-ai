@@ -59,6 +59,7 @@ impl<B: GitBackend> TraceNormalizer<B> {
         let pending = PendingTraceCommand {
             root_sid: root_sid.to_string(),
             bisect_checkout: super::bisect::BisectCheckoutCapture::default(),
+            filter_branch: None,
             raw_argv,
             root_cmd_name: None,
             observed_child_commands: Vec::new(),
@@ -224,6 +225,9 @@ impl<B: GitBackend> TraceNormalizer<B> {
                 && let Some(pending) = self.state.pending.get_mut(root_sid)
             {
                 pending.root_owns_repo = false;
+                if cmd == "_run_dashed_" {
+                    pending.filter_branch = super::filter_branch::Capture::new(&pending.raw_argv);
+                }
             }
             return Ok(None);
         }
@@ -485,7 +489,13 @@ impl<B: GitBackend> TraceNormalizer<B> {
         }
 
         let transport_targets = super::transport_targets::finish(&mut pending);
+        let filter_branch = pending.filter_branch.and_then(|capture| {
+            capture
+                .finish(pending.worktree.as_deref()?, exit_code)
+                .map(Box::new)
+        });
         let normalized = NormalizedCommand {
+            filter_branch,
             scope,
             family_key,
             worktree: pending.worktree,

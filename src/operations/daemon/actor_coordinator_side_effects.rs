@@ -102,6 +102,9 @@ impl ActorDaemonCoordinator {
         if primary == "history" {
             super::git_history::apply(cmd)?;
         }
+        if let Some(rewrite) = cmd.filter_branch.as_deref() {
+            super::git_history::apply_filter_branch(cmd, rewrite)?;
+        }
 
         self.trigger_transcript_sweeps_for_command(cmd, events);
 

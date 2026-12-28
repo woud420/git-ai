@@ -321,7 +321,10 @@ impl ActorDaemonCoordinator {
                     let checkpoint_path_role = request.path_role;
                     let checkpoint_has_agent = request.agent_id.is_some();
                     let checkpoint_kind_str = format!("{:?}", checkpoint_kind);
-                    let is_human_checkpoint = checkpoint_kind == CheckpointKind::Human;
+                    // An agent's pre-edit covers only the named paths. A worktree
+                    // watermark here would hide unrelated edits from later shell calls.
+                    let can_advance_worktree =
+                        checkpoint_kind == CheckpointKind::Human && !checkpoint_has_agent;
 
                     // Register pending AI edit state when an AI agent fires its
                     // pre-edit snapshot. This signals that an AI edit is in-flight.
@@ -463,7 +466,7 @@ impl ActorDaemonCoordinator {
                         };
                         // The worktree watermark covers every file, so it must not move
                         // past one that was skipped: later shell calls would miss it.
-                        let per_worktree = if is_human_checkpoint && !skipped_pending_files {
+                        let per_worktree = if can_advance_worktree && !skipped_pending_files {
                             let now_ns = crate::model::clock::now_nanos();
                             std::collections::HashMap::from([(
                                 worktree_state_key(Path::new(&repo_wd)),

@@ -18,6 +18,10 @@ pub(crate) struct RepositoryPolicyLocation {
 }
 
 impl RepositoryPolicyLocation {
+    pub(crate) fn git_dir(&self) -> &Path {
+        &self.git_dir
+    }
+
     pub(crate) fn repository_root(&self) -> &Path {
         &self.canonical_workdir
     }

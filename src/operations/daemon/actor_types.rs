@@ -241,6 +241,9 @@ pub struct ActorDaemonCoordinator {
     pub(crate) pending_cherry_pick_sources_by_worktree: Mutex<HashMap<String, Vec<String>>>,
     pub(crate) pending_cherry_pick_no_commit_by_worktree:
         Mutex<HashMap<String, PendingCherryPickNoCommit>>,
+    /// Successful direct index writes awaiting the next ordinary commit.
+    pub(crate) explicit_index_writes:
+        Mutex<HashMap<PathBuf, crate::operations::authorship::post_commit::IndexScope>>,
     pub(crate) pending_squash_merge_by_worktree: Mutex<HashMap<String, PendingSquashMerge>>,
     pub(crate) started_at: std::time::Instant,
     pub(crate) control_admission: super::control_admission::ControlAdmission,

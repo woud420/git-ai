@@ -1,12 +1,97 @@
 use super::*;
 use crate::error::GitAiError;
 use crate::model::domain::RewriteEvent;
+use crate::operations::authorship::post_commit::IndexScope;
 use crate::operations::daemon::actor_coordinator_side_effects::RebaseMode;
 use crate::operations::git::find_repository_in_path;
 use crate::operations::git::oid::is_non_zero_oid;
 use std::path::Path;
 
+// --cacheinfo paths are repository-relative, including when invoked from a
+// subdirectory. The stdin of --index-info and read-tree results have no such
+// list. In those cases restrict only files whose committed bytes differ.
+fn index_scope(cmd: &crate::model::domain::NormalizedCommand) -> Option<IndexScope> {
+    use unicode_normalization::UnicodeNormalization;
+    if cmd.exit_code != 0 {
+        return None;
+    }
+    if cmd.primary_command.as_deref() == Some("read-tree") {
+        return Some(IndexScope::UnknownPaths);
+    }
+    let mut args = cmd.invoked_args.iter().map(String::as_str);
+    let mut paths = std::collections::HashSet::new();
+    while let Some(arg) = args.next() {
+        let spec = match arg {
+            "--" => break,
+            // Git already accepted this invocation, including unambiguous
+            // abbreviations. Do not mistake a short spelling for ordinary staging.
+            arg if arg.starts_with("--") && "--index-info".starts_with(arg) => {
+                return Some(IndexScope::UnknownPaths);
+            }
+            arg if arg.starts_with("--") && "--cacheinfo".starts_with(arg) => args.next()?,
+            _ => match arg.strip_prefix("--cacheinfo=") {
+                Some(spec) => spec,
+                None => continue,
+            },
+        };
+        let path = if let Some(path) = spec.splitn(3, ',').nth(2) {
+            path
+        } else {
+            args.next()?;
+            args.next()?
+        };
+        paths.insert(
+            crate::operations::git::path_format::normalize_to_posix(path)
+                .nfc()
+                .collect(),
+        );
+    }
+    (!paths.is_empty()).then_some(IndexScope::Named(paths))
+}
+
 impl ActorDaemonCoordinator {
+    // A receipt can tighten projection, never confer authorship. Resolve the
+    // administrative directory off ingestion, without a Git process or HEAD.
+    pub(super) fn remember_index_write(&self, cmd: &crate::model::domain::NormalizedCommand) {
+        use crate::model::domain::IndexWriteEvidence;
+        use crate::operations::git::repository::{
+            discover_repository_policy_location_no_git_exec,
+            load_repository_policy_context_no_git_exec,
+        };
+        let Some(scope) = index_scope(cmd) else {
+            return;
+        };
+        let (Some(worktree), IndexWriteEvidence::Exact(lock)) = (&cmd.worktree, &cmd.index_write)
+        else {
+            return;
+        };
+        // This worker only needs the worktree's Git directory. Opening a
+        // repository would create storage before checking collection policy.
+        let Ok(location) = discover_repository_policy_location_no_git_exec(worktree) else {
+            return;
+        };
+        if lock == &location.git_dir().join("index.lock")
+            && load_repository_policy_context_no_git_exec(&location)
+                .is_ok_and(|policy| policy.is_collection_allowed(&crate::config::Config::fresh()))
+        {
+            let mut pending = self
+                .explicit_index_writes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let entry = pending
+                .entry(location.git_dir().to_owned())
+                .or_insert_with(|| IndexScope::Named(Default::default()));
+            match (entry, scope) {
+                (IndexScope::Named(previous), IndexScope::Named(paths))
+                    if previous.len() + paths.len() <= 4096 =>
+                {
+                    previous.extend(paths)
+                }
+                (entry, _) => *entry = IndexScope::UnknownPaths,
+            }
+        }
+    }
+
     /// Handle a `CommitCreated` semantic event.
     ///
     /// `handled_revert_commits` is loop-carried across multiple `CommitCreated` events
@@ -124,14 +209,23 @@ impl ActorDaemonCoordinator {
                     if let Some(base) = base_opt.as_deref() {
                         super::stranded_working_log::recover(&repo, base, Some(cmd))?;
                     }
-                    crate::operations::authorship::post_commit::post_commit_from_working_log_with_recovery_timestamps(
+                    let explicit_index = self
+                        .explicit_index_writes
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .remove(repo.path());
+                    crate::operations::authorship::post_commit::post_commit_from_working_log_with_context(
                         &repo,
                         base_opt.clone(),
                         new_head.to_string(),
                         author,
                         true,
-                        recovery_file_timestamps.as_ref(),
-                        Some(&recovery_preflight),
+                        crate::operations::authorship::post_commit::PostCommitContext {
+                            recovery_file_timestamps: recovery_file_timestamps.as_ref(),
+                            before_external_recovery: Some(&recovery_preflight),
+                            explicit_index:explicit_index.as_ref(),
+                            ..Default::default()
+                        },
                     )
                 })?;
             } else {

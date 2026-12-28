@@ -2,6 +2,7 @@ mod commit_metadata;
 mod output;
 mod snapshots;
 mod stale_checkpoint;
+pub(crate) use stale_checkpoint::IndexScope;
 
 use crate::config::Config;
 use crate::error::GitAiError;
@@ -78,14 +79,13 @@ fn checkpoint_entry_requires_post_processing(
             .any(|attr| attr.author_id != CheckpointKind::Human.to_str())
 }
 
-pub(crate) fn post_commit_from_working_log_with_recovery_timestamps(
+pub(crate) fn post_commit_from_working_log_with_context(
     repo: &Repository,
     base_commit: Option<String>,
     commit_sha: String,
     human_author: String,
     supress_output: bool,
-    recovery_file_timestamps: Option<&FileTimestampsByPath>,
-    before_external_recovery: Option<&dyn Fn(&UnknownLinesByFile)>,
+    context: PostCommitContext<'_>,
 ) -> Result<(String, AuthorshipLog), GitAiError> {
     post_commit_from_working_log_with_transform_context_detailed(
         repo,
@@ -98,11 +98,7 @@ pub(crate) fn post_commit_from_working_log_with_recovery_timestamps(
             recover_attribution: true,
             defer_note_write: false,
         },
-        PostCommitContext {
-            precomputed_parent_diff: None,
-            recovery_file_timestamps,
-            before_external_recovery,
-        },
+        context,
         Ok,
     )
     .map(|result| (result.commit_sha, result.authorship_log))
@@ -124,6 +120,7 @@ pub(crate) struct PostCommitDetailedResult {
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct PostCommitContext<'a> {
+    pub(crate) explicit_index: Option<&'a IndexScope>,
     /// Pre-computed parent→commit diff. A batched caller (the rebase
     /// conflict-resolution driver) computes every qualifying commit's diff in
     /// ONE `diff-tree` and threads each result here, so post-commit makes no
@@ -240,6 +237,7 @@ where
             .find_commit(commit_sha.clone())
             .is_ok_and(|commit| commit.parent_count().unwrap_or(0) > 1);
     stale_checkpoint::CheckpointEvidence {
+        explicit_index: context.explicit_index,
         working_log: &working_log,
         checkpoints: &loaded.checkpoints,
         initial: &loaded.initial,

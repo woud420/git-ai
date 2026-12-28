@@ -222,6 +222,7 @@ pub(crate) fn post_conflict_resolution_working_log(
                 precomputed_parent_diff,
                 recovery_file_timestamps: None,
                 before_external_recovery: None,
+                explicit_index: None,
             },
             move |resolution_log| {
                 Ok(

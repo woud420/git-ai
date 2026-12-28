@@ -12,7 +12,13 @@ use crate::operations::git::repository::{Repository, batch_read_paths_at_treeish
 use std::collections::{BTreeMap, HashMap, HashSet};
 use unicode_normalization::UnicodeNormalization;
 
+pub(crate) enum IndexScope {
+    UnknownPaths,
+    Named(HashSet<String>),
+}
+
 pub(super) struct CheckpointEvidence<'a> {
+    pub explicit_index: Option<&'a IndexScope>,
     pub working_log: &'a PersistedWorkingLog,
     pub checkpoints: &'a [Checkpoint],
     pub initial: &'a InitialAttributions,
@@ -99,7 +105,15 @@ impl CheckpointEvidence<'_> {
             });
             // A size-changing replacement shifts later projected attestations too.
             // Reconcile those committed lines against exact historical content.
-            let mut changed: Vec<_> = if shifts_replacement {
+            let mut changed: Vec<_> = if self.explicit_index.is_some_and(|scope| match scope {
+                IndexScope::UnknownPaths => true,
+                IndexScope::Named(paths) => paths.contains(&file.file_path),
+            }) {
+                // Index plumbing can publish bytes never seen in the worktree.
+                // Only exact surviving checkpoint lines support attribution.
+                // Suppress adjacent recovery for the unmatched additions too.
+                committed_lines.iter().copied().collect()
+            } else if shifts_replacement {
                 modified.intersection(&committed_lines).copied().collect()
             } else {
                 observed_diff

@@ -54,6 +54,9 @@ impl ActorDaemonCoordinator {
         super::side_effect_test_hooks::wait(primary).await;
 
         log_write_op_completion(primary, cmd);
+        if matches!(primary, "update-index" | "read-tree") {
+            self.remember_index_write(cmd);
+        }
 
         let PullFlags {
             saw_pull_event,

@@ -450,3 +450,50 @@ async fn test_worktree_watermark_prunes_stale_per_file_entries() {
 
     handle.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn reftable_discards_a_delayed_file_cursor_even_when_the_old_log_survives() {
+    let temp = tempfile::tempdir().unwrap();
+    let worktree = temp.path();
+    let git_dir = worktree.join(".git");
+    crate::operations::git::test_utils::seed_valid_git_dir(&git_dir);
+    let log = git_dir.join("logs/HEAD");
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    fs::write(&log, "").unwrap();
+    let family = FamilyKey::new(git_dir.to_string_lossy().to_string());
+    let actor = spawn_family_actor(family.clone());
+    let command = |id, subject: &str| NormalizedCommand {
+        worktree: Some(worktree.to_owned()),
+        trace_derived: true,
+        primary_command: Some("commit".into()),
+        invoked_args: vec!["commit".into(), "-m".into(), subject.into()],
+        reflog_start_offsets: capture_reflog_start_offsets_for_worktree(worktree),
+        ..sample_normalized_cmd(&family.0, id)
+    };
+    let before = "1".repeat(40);
+    let middle = "2".repeat(40);
+    let after = "3".repeat(40);
+    let first = command(1, "first");
+    let row = format!("{before} {middle} Fixture <test@example.invalid> 0 +0000\tcommit: first\n");
+    fs::write(&log, &row).unwrap();
+    let first = actor.apply(first).await.unwrap();
+    assert_eq!(first.command.ref_changes.len(), 1);
+
+    let delayed = command(2, "delayed");
+    fs::write(
+        &log,
+        format!("{row}{middle} {after} Fixture <test@example.invalid> 0 +0000\tcommit: delayed\n"),
+    )
+    .unwrap();
+    fs::create_dir_all(git_dir.join("reftable")).unwrap();
+    fs::write(git_dir.join("reftable/tables.list"), "fixture.ref\n").unwrap();
+    let result = actor.apply(delayed).await.unwrap();
+    assert!(
+        result.command.ref_changes.is_empty(),
+        "{:?}",
+        result.command.ref_changes
+    );
+    assert_eq!(result.seq, first.seq + 1);
+    assert_eq!(actor.apply_checkpoint().await.unwrap().seq, result.seq + 1);
+    actor.shutdown().await.unwrap();
+}

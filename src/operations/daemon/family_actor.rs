@@ -8,6 +8,7 @@ use crate::operations::daemon::reducer;
 use crate::operations::daemon::ref_cursor::RefCursor;
 use crate::operations::daemon::routed_children::is_routed_child;
 use crate::operations::git::cli_parser::is_commit_dry_run;
+use crate::operations::git::ref_storage::{RefStorage, ref_storage};
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
@@ -195,17 +196,31 @@ pub fn spawn_family_actor(family_key: FamilyKey) -> FamilyActorHandle {
                         .worktree
                         .as_deref()
                         .map(crate::operations::git::canonicalize::canonicalize_or_self);
-                    let result = enrich_command_with_retries(&mut ref_cursor, &mut cmd, &state)
-                        .await
-                        .and_then(|command_start_refs| {
-                            reducer::reduce_family_command_with_ref_snapshot(
-                                &mut state,
-                                cmd,
-                                &analyzers,
-                                &command_start_refs,
-                                canonical_worktree,
-                            )
-                        });
+                    // This runs in the ordered worker, after ingestion. Do not
+                    // seed file offsets from a prior storage generation or
+                    // infer a move from the current tip. Preserve sequence,
+                    // durable logs, pending checkpoints and watermarks.
+                    let evidence =
+                        if ref_storage(std::path::Path::new(&family_key.0)) == RefStorage::Files {
+                            enrich_command_with_retries(&mut ref_cursor, &mut cmd, &state).await
+                        } else {
+                            ref_cursor = RefCursor::new(family_key.clone());
+                            state.refs.clear();
+                            state.worktrees.clear();
+                            cmd.ref_changes.clear();
+                            cmd.reflog_start_offsets.clear();
+                            cmd.merge_fast_forward = false;
+                            Ok(HashMap::new())
+                        };
+                    let result = evidence.and_then(|command_start_refs| {
+                        reducer::reduce_family_command_with_ref_snapshot(
+                            &mut state,
+                            cmd,
+                            &analyzers,
+                            &command_start_refs,
+                            canonical_worktree,
+                        )
+                    });
                     let _ = respond_to.send(result);
                 }
                 FamilyMsg::ApplyCheckpoint(respond_to) => {

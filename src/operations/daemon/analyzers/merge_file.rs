@@ -1,7 +1,6 @@
-use super::literal_path::proven_literal_worktree_path;
+use super::literal_path::proven_output_path;
 use crate::model::domain::NormalizedCommand;
 use crate::operations::git::cli_parser::parse_git_cli_args;
-use unicode_normalization::UnicodeNormalization;
 
 /// In-place merge-file replaces its first argument, including on conflicts.
 /// A receipt may restrict later projection. It says nothing about the writer
@@ -41,20 +40,7 @@ pub(crate) fn written_path(
     }
     let [current, _, _] = args else { return None };
     let root = cmd.worktree.as_deref()?;
-    let literal = |dir| proven_literal_worktree_path(&parsed.global_args, dir, current);
-    let path = literal(root).or_else(|| {
-        // Git can report the canonical worktree while argv uses an alias
-        // for the same root. Never resolve a possibly replaced output file.
-        let [flag, directory] = parsed.global_args.as_slice() else {
-            return None;
-        };
-        let directory = std::path::Path::new(directory);
-        if flag != "-C" || !directory.is_absolute() || !same_root(directory) {
-            return None;
-        }
-        literal(directory)
-    })?;
-    Some(path.nfc().collect())
+    proven_output_path(&parsed.global_args, root, current, same_root)
 }
 
 #[cfg(test)]

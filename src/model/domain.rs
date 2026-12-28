@@ -101,6 +101,9 @@ pub struct NormalizedCommand {
     pub invoked_command: Option<String>,
     pub invoked_args: Vec<String>,
     pub observed_child_commands: Vec<String>,
+    /// The root launched a direct directory comparison tool. Does not prove an edit.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub directory_tool_started: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transport_targets: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "IndexWriteEvidence::is_missing")]

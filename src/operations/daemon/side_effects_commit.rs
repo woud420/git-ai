@@ -75,11 +75,14 @@ impl ActorDaemonCoordinator {
             }
             let paths = output.paths.iter().map(|p| p.nfc().collect()).collect();
             (IndexScope::Named(paths), Some(&output.lock))
-        } else if cmd.primary_command.as_deref() == Some("merge-file") {
-            let Some(path) = super::analyzers::merge_file::written_path(
-                cmd,
-                |directory| matches!((directory.canonicalize(), worktree.canonicalize()), (Ok(dir), Ok(root)) if dir == root),
-            ) else {
+        } else if let Some(primary @ ("merge-file" | "difftool")) = cmd.primary_command.as_deref() {
+            let same_root = |directory: &std::path::Path| matches!((directory.canonicalize(), worktree.canonicalize()), (Ok(dir), Ok(root)) if dir == root);
+            let path = if primary == "merge-file" {
+                super::analyzers::merge_file::written_path(cmd, same_root)
+            } else {
+                super::analyzers::difftool::exposed_path(cmd, same_root)
+            };
+            let Some(path) = path else {
                 return;
             };
             (IndexScope::Named([path].into()), None)

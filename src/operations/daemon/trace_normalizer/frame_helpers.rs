@@ -145,3 +145,54 @@ pub(super) fn select_primary_command(
 
     trace_argv_primary_command(argv)
 }
+
+pub(super) fn directory_tool_started(payload: &serde_json::Value, raw: &[String]) -> bool {
+    use std::path::Path;
+    if payload["use_shell"] != false || payload.get("cd").is_some() {
+        return false;
+    }
+    let Some([tool, left, right]) = payload["argv"].as_array().map(Vec::as_slice) else {
+        return false;
+    };
+    let (Some(tool), Some(left), Some(right)) = (tool.as_str(), left.as_str(), right.as_str())
+    else {
+        return false;
+    };
+    let left = Path::new(left);
+    let right = Path::new(right);
+    !tool.is_empty()
+        && left.is_absolute()
+        && right.is_absolute()
+        && left.ends_with("left")
+        && right.ends_with("right")
+        && left.parent() == right.parent()
+        && left
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|s| s.to_str())
+            .is_some_and(|name| name.starts_with("git-difftool."))
+        && raw
+            .iter()
+            .any(|arg| arg.strip_prefix("--extcmd=") == Some(tool))
+}
+
+#[cfg(test)]
+mod directory_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_the_selected_program_with_paired_temporary_directories_qualifies() {
+        let dir = std::env::temp_dir().join("git-difftool.test");
+        let args = ["git", "difftool", "--dir-diff", "--extcmd=compare"].map(String::from);
+        let mut frame =
+            json!({"use_shell":false,"argv":["compare",dir.join("left"),dir.join("right")]});
+        assert!(directory_tool_started(&frame, &args));
+        assert!(!directory_tool_started(&frame, &args[..3]));
+        frame["use_shell"] = json!(true);
+        assert!(!directory_tool_started(&frame, &args));
+        frame["use_shell"] = json!(false);
+        frame["argv"][2] = json!(dir.join("other/right"));
+        assert!(!directory_tool_started(&frame, &args));
+    }
+}

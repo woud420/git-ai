@@ -63,6 +63,7 @@ impl<B: GitBackend> TraceNormalizer<B> {
             raw_argv,
             root_cmd_name: None,
             observed_child_commands: Vec::new(),
+            directory_tool_started: false,
             transport_targets: Some(Vec::new()),
             fetch_one: None,
             push_alias: None,
@@ -517,6 +518,7 @@ impl<B: GitBackend> TraceNormalizer<B> {
             invoked_command,
             invoked_args,
             observed_child_commands: pending.observed_child_commands,
+            directory_tool_started: pending.directory_tool_started,
             index_write: pending
                 .merge_helper
                 .and_then(|capture| capture.finish(exit_code))

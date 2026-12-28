@@ -33,6 +33,7 @@ pub struct PendingTraceCommand {
     pub raw_argv: Vec<String>,
     pub root_cmd_name: Option<String>,
     pub observed_child_commands: Vec<String>,
+    directory_tool_started: bool,
     pub transport_targets: Option<Vec<String>>,
     fetch_one: Option<bool>,
     pub push_alias: Option<bool>,
@@ -248,6 +249,13 @@ impl<B: GitBackend> TraceNormalizer<B> {
                 self.handle_cmd_name(payload, sid, &root_sid)
             }
             "child_start" => {
+                if sid == root_sid
+                    && let Some(pending) = self.state.pending.get_mut(&root_sid)
+                    && pending.root_cmd_name.as_deref() == Some("difftool")
+                    && frame_helpers::directory_tool_started(payload, &pending.raw_argv)
+                {
+                    pending.directory_tool_started = true;
+                }
                 self.capture_transport_target(payload, sid, &root_sid);
                 Ok(None)
             }

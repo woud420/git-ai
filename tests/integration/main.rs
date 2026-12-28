@@ -165,6 +165,7 @@ mod sessions_cutover;
 mod show_prompt;
 mod simple_additions;
 mod simple_benchmark;
+mod sparse_projection;
 mod sqlite_connection_policy;
 mod sqlite_notes_backend;
 mod squash_merge;

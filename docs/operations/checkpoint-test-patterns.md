@@ -101,3 +101,21 @@ Another AI line
     ]);
 }
 ```
+
+## Sparse working trees
+
+An absent path can still exist in the index and in the checkpoint history.
+Use `tests/integration/sparse_projection.rs` to exercise these cases with
+native `sparse-checkout` commands.
+
+- For a clean path, verify the old note is unchanged and check line credit
+  again after `add` restores the path.
+- For an unstaged edit, check that Git kept the dirty file through cone and
+  non-cone pattern changes, then commit an unrelated path first.
+- For an already staged edit, check the index content and the missing
+  worktree path separately. A path-limited commit can happen while the file
+  is hidden. Verify AI and known-human lines after the final commit, both
+  before and after rematerializing the file.
+
+These cases cover projection alone. A later overwrite needs independent
+evidence. Treating `set` or `reapply` as a deletion would lose valid credit.

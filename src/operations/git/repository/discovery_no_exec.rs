@@ -247,13 +247,18 @@ pub(super) fn git_config_file_for_repo_paths(
     Ok(config)
 }
 
+pub(crate) fn git_config_file_for_path_no_git_exec(
+    path: &Path,
+) -> Result<gix_config::File<'static>, GitAiError> {
+    let paths = discover_repository_paths_no_git_exec(path)?;
+    git_config_file_for_repo_paths(&paths.git_dir, &paths.git_common_dir)
+}
+
 pub fn config_get_str_for_path_no_git_exec(
     path: &Path,
     key: &str,
 ) -> Result<Option<String>, GitAiError> {
-    let paths = discover_repository_paths_no_git_exec(path)?;
-    git_config_file_for_repo_paths(&paths.git_dir, &paths.git_common_dir)
-        .map(|cfg| cfg.string(key).map(|cow| cow.to_string()))
+    git_config_file_for_path_no_git_exec(path).map(|cfg| cfg.string(key).map(|cow| cow.to_string()))
 }
 
 pub fn from_bare_repository(git_dir: &Path) -> Result<Repository, GitAiError> {

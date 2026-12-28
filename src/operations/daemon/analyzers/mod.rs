@@ -13,6 +13,7 @@ mod orphan_checkout;
 mod removal;
 mod reset;
 pub(crate) mod restore_discard;
+pub(crate) mod scalar;
 pub(crate) mod switch_discard;
 pub mod transport;
 pub mod workspace;

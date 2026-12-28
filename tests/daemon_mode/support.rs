@@ -18,6 +18,9 @@ mod lifecycle;
 #[path = "startup_lock.rs"]
 mod startup_lock;
 
+#[path = "scalar.rs"]
+mod scalar;
+
 #[path = "trace_operations.rs"]
 mod trace_operations;
 

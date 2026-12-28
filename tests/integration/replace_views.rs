@@ -132,6 +132,34 @@ fn graft_protects_unchanged_lines_and_cannot_manufacture_new_credit() {
 }
 
 #[test]
+fn both_blame_views_honor_explicit_ignore_file_selection() {
+    let repo = TestRepo::new();
+    let mut file = repo.filename("data");
+    file.set_contents(crate::lines!["line"]);
+    repo.stage_all_and_commit("parent").unwrap();
+    file.set_contents(crate::lines!["changed line".ai()]);
+    repo.stage_all_and_commit("owned change").unwrap();
+    let head = repo.git(&["rev-parse", "HEAD"]).unwrap();
+    let other = repo
+        .git(&["commit-tree", "HEAD^{tree}", "-p", "HEAD^", "-m", "reword"])
+        .unwrap();
+    repo.git(&["replace", head.trim(), other.trim()]).unwrap();
+
+    fs::write(repo.path().join("ignored"), &head).unwrap();
+    fs::write(repo.path().join("empty"), "").unwrap();
+    repo.git(&["config", "blame.ignoreRevsFile", "ignored"])
+        .unwrap();
+    assert!(!repo.git_ai(&["blame", "data"]).unwrap().contains("mock_ai"));
+    for args in [
+        &["blame", "--no-ignore-revs-file", "data"][..],
+        &["blame", "--ignore-revs-file", "empty", "data"],
+    ] {
+        let output = repo.git_ai(args).unwrap();
+        assert!(output.contains("mock_ai"), "{args:?} {output}");
+    }
+}
+
+#[test]
 fn edited_replacement_checks_each_coordinate_without_per_line_git_calls() {
     let repo = TestRepo::new();
     repo.filename("data")

@@ -1,7 +1,6 @@
 //! Keep native replacement-view text and metadata. An authorship record
 //! addresses the original Git object, so overlay only coordinates that agree
 //! with a single canonical blame over the same requested ranges.
-use super::hunk_parser::parse_porcelain_blame_output;
 use super::{BlameHunk, GitAiBlameOptions};
 
 fn contents(stdout: &[u8]) -> impl Iterator<Item = &[u8]> {
@@ -13,15 +12,11 @@ fn contents(stdout: &[u8]) -> impl Iterator<Item = &[u8]> {
 pub(super) fn verify(
     hunks: Vec<BlameHunk>,
     visible: &[u8],
+    canonical_hunks: &[BlameHunk],
     canonical: &[u8],
-    file_path: &str,
     options: &GitAiBlameOptions,
 ) -> Vec<BlameHunk> {
-    if visible == canonical {
-        return hunks;
-    }
-    let raw = parse_porcelain_blame_output(&String::from_utf8_lossy(canonical), file_path);
-    let mut coordinates = raw
+    let mut coordinates = canonical_hunks
         .iter()
         .flat_map(|hunk| (hunk.range.0..=hunk.range.1).map(move |line| (hunk, line)))
         .zip(contents(canonical));

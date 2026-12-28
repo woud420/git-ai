@@ -73,7 +73,11 @@ impl Repository {
             args.push("-C".to_string());
         }
 
-        // Respect ignore options in use
+        // Clear Git's implicit and configured files before applying the requested
+        // options. Both visible and canonical blame must use the same selection.
+        if options.no_ignore_revs_file {
+            args.push("--ignore-revs-file=".to_string());
+        }
         for rev in &options.ignore_revs {
             args.push("--ignore-rev".to_string());
             args.push(rev.clone());
@@ -148,8 +152,17 @@ impl Repository {
             args.insert(0, "--no-replace-objects".into());
             // A missing canonical file or invalid range proves no coordinates.
             let raw = run(&args).map(|output| output.stdout).unwrap_or_default();
-            hunks =
-                super::replacement_view::verify(hunks, &output.stdout, &raw, file_path, options);
+            if raw != output.stdout {
+                let canonical =
+                    parse_porcelain_blame_output(&String::from_utf8_lossy(&raw), file_path);
+                hunks = super::replacement_view::verify(
+                    hunks,
+                    &output.stdout,
+                    &canonical,
+                    &raw,
+                    options,
+                );
+            }
         }
 
         self.populate_hunk_abbrev_shas(&mut hunks, options);
@@ -358,7 +371,7 @@ fn bare_mail(value: &str) -> String {
 }
 
 /// Parse git blame --line-porcelain output into a list of hunks.
-pub(super) fn parse_porcelain_blame_output(stdout: &str, file_path: &str) -> Vec<BlameHunk> {
+fn parse_porcelain_blame_output(stdout: &str, file_path: &str) -> Vec<BlameHunk> {
     let mut hunks: Vec<BlameHunk> = Vec::new();
     let mut open: Option<OpenHunk> = None;
     let mut meta = HunkMeta::default();

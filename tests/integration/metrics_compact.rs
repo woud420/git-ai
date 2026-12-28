@@ -187,3 +187,56 @@ fn daemon_persists_submissions_while_compaction_holds_the_writer() {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn compact_large_live_store_bounds_daemon_peak_memory() {
+    use git_ai::operations::daemon::{DaemonConfig, read_daemon_pid};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("metrics.db");
+    let repo =
+        TestRepo::new_with_daemon_env(&[("GIT_AI_TEST_METRICS_DB_PATH", path.to_str().unwrap())]);
+    let pid = read_daemon_pid(&DaemonConfig::from_home(&repo.daemon_home_path())).unwrap();
+    let peak_kib = || {
+        std::fs::read_to_string(format!("/proc/{pid}/status"))
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("VmHWM:"))
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+    };
+    // Populate from the test process. A mostly expired fixture would hide
+    // a copy of the entire retained store in the daemon's address space.
+    let db = open_with_memory_limits(&path).unwrap();
+    db.execute_batch(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<16384)
+         INSERT INTO metrics(event_json,event_ts,event_kind)
+         SELECT hex(zeroblob(1600)),unixepoch(),1 FROM n;
+         INSERT INTO token_usage_sources(source,tool,parser,cursor,observed_ms)
+         VALUES(zeroblob(32),'test','test',x'01',1);
+         PRAGMA wal_checkpoint(TRUNCATE);",
+    )
+    .unwrap();
+    let before = peak_kib();
+    repo.git_ai(&["metrics-db", "compact"]).unwrap();
+    let growth = peak_kib().saturating_sub(before);
+    assert!(growth < 32 * 1024, "daemon peak grew by {growth} KiB");
+    let count = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(
+        count("SELECT count(*) FROM metrics WHERE length(event_json)=3200"),
+        16384
+    );
+    assert_eq!(
+        count("SELECT count(*) FROM token_usage_sources WHERE tool='test'"),
+        1
+    );
+    assert_eq!(
+        count("SELECT count(*) FROM pragma_integrity_check WHERE integrity_check!='ok'"),
+        0
+    );
+}

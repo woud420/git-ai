@@ -52,25 +52,37 @@ fn index_scope(cmd: &crate::model::domain::NormalizedCommand) -> Option<IndexSco
 impl ActorDaemonCoordinator {
     // A receipt can tighten projection, never confer authorship. Resolve the
     // administrative directory off ingestion, without a Git process or HEAD.
-    pub(super) fn remember_index_write(&self, cmd: &crate::model::domain::NormalizedCommand) {
+    pub(super) fn remember_content_write(&self, cmd: &crate::model::domain::NormalizedCommand) {
         use crate::model::domain::IndexWriteEvidence;
         use crate::operations::git::repository::{
             discover_repository_policy_location_no_git_exec,
             load_repository_policy_context_no_git_exec,
         };
-        let Some(scope) = index_scope(cmd) else {
+        let Some(worktree) = &cmd.worktree else {
             return;
         };
-        let (Some(worktree), IndexWriteEvidence::Exact(lock)) = (&cmd.worktree, &cmd.index_write)
-        else {
-            return;
+        let (scope, lock) = if cmd.primary_command.as_deref() == Some("merge-file") {
+            let Some(path) = super::analyzers::merge_file::written_path(
+                cmd,
+                |directory| matches!((directory.canonicalize(), worktree.canonicalize()), (Ok(dir), Ok(root)) if dir == root),
+            ) else {
+                return;
+            };
+            (IndexScope::Named([path].into()), None)
+        } else {
+            let (Some(scope), IndexWriteEvidence::Exact(lock)) =
+                (index_scope(cmd), &cmd.index_write)
+            else {
+                return;
+            };
+            (scope, Some(lock))
         };
         // This worker only needs the worktree's Git directory. Opening a
         // repository would create storage before checking collection policy.
         let Ok(location) = discover_repository_policy_location_no_git_exec(worktree) else {
             return;
         };
-        if lock == &location.git_dir().join("index.lock")
+        if lock.is_none_or(|lock| lock == &location.git_dir().join("index.lock"))
             && load_repository_policy_context_no_git_exec(&location)
                 .is_ok_and(|policy| policy.is_collection_allowed(&crate::config::Config::fresh()))
         {

@@ -59,6 +59,7 @@ define_command_policy! {
     "ls-tree" => POLICY_BUILTIN | POLICY_READ_ONLY,
     "maintenance" => POLICY_REPO_ADMIN,
     "merge" => POLICY_BUILTIN | POLICY_MAY_MUTATE | POLICY_FAMILY_SEQUENCER,
+    "merge-file" => POLICY_BUILTIN,
     "merge-base" => POLICY_BUILTIN | POLICY_READ_ONLY,
     "mktree" => POLICY_BUILTIN,
     "mv" => POLICY_BUILTIN | POLICY_MAY_MUTATE | POLICY_FAMILY_SEQUENCER,

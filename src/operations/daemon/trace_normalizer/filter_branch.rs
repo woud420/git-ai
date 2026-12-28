@@ -248,6 +248,9 @@ mod tests {
             txn.observe("exit", &json!({"code":0}), name, "x");
         }
         assert!(txn.clone().finish(&root, 0).is_some());
+        let mut awaiting_state = txn.clone();
+        awaiting_state.state = Some("refs/heads/filter-state".into());
+        assert!(awaiting_state.finish(&root, 0).is_none());
         assert!(txn.clone().finish(&root, 1).is_none());
         assert!(txn.clone().finish(&root.join("other"), 0).is_none());
         txn.observe(

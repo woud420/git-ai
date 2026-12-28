@@ -1,6 +1,7 @@
 use super::*;
 use crate::repos::test_repo::RawGitCommand;
-use git_ai::operations::daemon::DaemonConfig;
+use git_ai::operations::daemon::{DaemonConfig, open_local_socket_stream_with_timeout};
+use std::io::Write;
 
 fn available(repo: &TestRepo) -> bool {
     let output = RawGitCommand::with_git_c(repo.path(), &["--exec-path"])
@@ -13,11 +14,23 @@ fn available(repo: &TestRepo) -> bool {
 }
 
 fn filter(repo: &TestRepo, options: &[&str]) -> std::process::Output {
+    run_filter(repo, options, None)
+}
+
+fn run_filter(
+    repo: &TestRepo,
+    options: &[&str],
+    ordered_trace: Option<&std::path::Path>,
+) -> std::process::Output {
     let branch = format!("refs/heads/{}", repo.current_branch());
     let mut args = vec!["filter-branch"];
     args.extend_from_slice(options);
     args.extend(["--", &branch]);
-    let target = DaemonConfig::trace2_event_target_for_path(&repo.daemon_trace_socket_path());
+    let socket = repo.daemon_trace_socket_path();
+    let target = match ordered_trace {
+        Some(file) => file.as_os_str().to_owned(),
+        None => DaemonConfig::trace2_event_target_for_path(&socket).into(),
+    };
     let before = repo.daemon_total_completion_count();
     let output = RawGitCommand::with_git_c(repo.path(), &args)
         .env("FILTER_BRANCH_SQUELCH_WARNING", "1")
@@ -25,6 +38,15 @@ fn filter(repo: &TestRepo, options: &[&str]) -> std::process::Output {
         .env("GIT_TRACE2_EVENT_NESTING", "1")
         .output()
         .unwrap();
+    if let Some(file) = ordered_trace {
+        // Isolate the process count from socket ordering. The daemon skips
+        // a rewrite if the root finishes before the last update-ref arrives.
+        let mut stream =
+            open_local_socket_stream_with_timeout(&socket, std::time::Duration::from_secs(5))
+                .unwrap();
+        stream.write_all(&fs::read(file).unwrap()).unwrap();
+        stream.flush().unwrap();
+    }
     repo.wait_for_daemon_total_completion_count(before, before + 1);
     repo.sync_daemon_force();
     output
@@ -120,7 +142,8 @@ fn verified_filter_does_not_spawn_per_rewritten_commit() {
         }
         repo.sync_daemon();
         fs::write(&log, "").unwrap();
-        let result = filter(
+        let trace = tmp.path().join(format!("filter-{n}.trace"));
+        let result = run_filter(
             &repo,
             &[
                 "--state-branch",
@@ -128,6 +151,7 @@ fn verified_filter_does_not_spawn_per_rewritten_commit() {
                 "--msg-filter",
                 "sed s/seed/new/",
             ],
+            Some(&trace),
         );
         assert!(
             result.status.success(),

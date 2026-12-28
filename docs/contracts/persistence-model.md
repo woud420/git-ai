@@ -102,6 +102,26 @@ changed content resets it. The cache predicate is not a universal priority rule
 for every writer. Backend migrations use `operations/commands/notes_migrate.rs`; independent CLI
 and daemon processes have no shared family-order guarantee.
 
+### Refreshing a native note in the SQLite cache
+
+After a native change to `refs/notes/ai`, run
+`git-ai notes reconcile <full-commit-oid>` in an authorized repository to
+refresh that single fallback entry. Native Git commands retain their ordinary
+output and status. A warm hit can remain stale until the explicit refresh.
+The command reads the committed notes tree at a pinned tip and checks it again
+before writing. It accepts a single regular blob up to 8 MiB with v3 metadata
+for the named commit and canonical attestation lines. The cache records a
+digest of the common Git directory so linked worktrees share provenance.
+A missing entry in a readable notes tree evicts only the matching fallback.
+A missing ref is inconclusive. Repeating the refresh makes no further change.
+
+Local-primary, unscoped legacy, remote, queued, leased and other-repository
+rows are protected. Concurrent content changes abort the refresh. There is
+no atomic transaction across a Git ref and SQLite, so a subsequent change
+requires another refresh. No backend migration, HTTP request or deletion
+tombstone is implied. The command refuses the HTTP and Git notes backends.
+Git notes users already read the ref directly.
+
 Notes and metrics retry queues allow up to six failed attempts before stopping
 automatic upload
 (`model/repository/notes_db.rs` (`dequeue_pending`), `model/repository/metrics_db/upload_queue.rs`); metadata

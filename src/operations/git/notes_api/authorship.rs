@@ -93,7 +93,7 @@ fn read_local_notes(
         })
         .collect();
     if backend == NotesBackendKind::Sqlite {
-        SqliteNoteStore::backfill_cache(&refs);
+        SqliteNoteStore::backfill_cache(repo, &refs);
     }
     Ok((cached, refs))
 }

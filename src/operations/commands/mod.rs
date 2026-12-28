@@ -29,6 +29,7 @@ pub mod logout;
 pub mod metrics_db;
 pub mod notes_bundle;
 pub mod notes_migrate;
+pub(crate) mod notes_reconcile;
 pub mod personal_dashboard;
 pub mod reingest;
 pub(crate) mod revision;

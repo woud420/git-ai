@@ -5,6 +5,8 @@
 //! notes-db path via env at spawn (the daemon owns note writes), and CLI read
 //! invocations pass the same env.
 
+mod reconcile;
+
 use crate::repos::test_repo::TestRepo;
 use git_ai::config::{ConfigPatch, NotesBackendConfig, NotesBackendKind};
 use git_ai::model::repository::notes_db::NotesDatabase;

@@ -109,7 +109,10 @@ impl SqliteNoteStore {
     /// Best-effort backfill of refs-fallback hits into the db cache.
     /// Silently drops db/lock errors — callers treat it as write-through, not
     /// a required step.
-    pub(in crate::operations::git) fn backfill_cache(notes: &HashMap<String, String>) {
+    pub(in crate::operations::git) fn backfill_cache(
+        repo: &Repository,
+        notes: &HashMap<String, String>,
+    ) {
         if notes.is_empty() {
             return;
         }
@@ -120,7 +123,7 @@ impl SqliteNoteStore {
         if let Ok(db) = NotesDatabase::global()
             && let Ok(mut db_lock) = db.lock()
         {
-            let _ = db_lock.cache_synced_notes(&entries);
+            let _ = db_lock.cache_ref_notes(repo.common_dir(), &entries);
         }
     }
 }

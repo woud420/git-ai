@@ -11,6 +11,7 @@ mod event_handlers;
 mod filter_branch;
 mod frame_helpers;
 mod index_write;
+mod merge_helpers;
 mod transport_targets;
 
 use frame_helpers::{payload_timestamp_ns, select_primary_command};
@@ -26,7 +27,7 @@ pub(super) mod tests_lifecycle;
 #[cfg(test)]
 mod tests_nested_repo;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct PendingTraceCommand {
     pub root_sid: String,
     pub raw_argv: Vec<String>,
@@ -39,6 +40,7 @@ pub struct PendingTraceCommand {
     pub push_alias_targets: Option<Vec<String>>,
     pub index_write: crate::model::domain::IndexWriteEvidence,
     pub index_versions: index_write::IndexVersions,
+    merge_helper: Option<Box<merge_helpers::Capture>>,
     bisect_checkout: bisect::BisectCheckoutCapture,
     filter_branch: Option<Box<filter_branch::Capture>>,
     pub invocation_worktree: Option<PathBuf>,
@@ -57,6 +59,7 @@ pub struct TraceNormalizerState {
     pub pending: HashMap<String, PendingTraceCommand>,
     pub deferred_exits: HashMap<String, DeferredRootExit>,
     pub completed_roots: HashSet<String>,
+    late_writers: merge_helpers::late::LateWriters,
     pub completed_root_order: VecDeque<String>,
     pub sid_to_worktree: HashMap<String, PathBuf>,
     pub sid_to_family: HashMap<String, FamilyKey>,
@@ -202,11 +205,26 @@ impl<B: GitBackend> TraceNormalizer<B> {
             })?;
         let root_sid = trace_root_sid(sid).to_string();
         if self.is_completed_root(&root_sid) {
-            return Ok(None);
+            let Some((writer, finished)) = self
+                .state
+                .late_writers
+                .observe(event, payload, sid, &root_sid)
+            else {
+                return Ok(None);
+            };
+            let writer_sid = writer.root_sid.clone();
+            if self.is_completed_root(&writer_sid) || self.state.pending.contains_key(&writer_sid) {
+                return Ok(None);
+            }
+            self.state.pending.insert(writer_sid.clone(), writer);
+            return self.finalize_root_exit(&writer_sid, 0, finished);
         }
         let ts = payload_timestamp_ns(payload);
 
         if let Some(pending) = self.state.pending.get_mut(&root_sid) {
+            if let Some(capture) = &mut pending.merge_helper {
+                capture.observe(event, payload, sid, &root_sid);
+            }
             pending.bisect_checkout.observe(payload, sid, &root_sid, ts);
             if let Some(capture) = &mut pending.filter_branch {
                 capture.observe(event, payload, sid, &root_sid);

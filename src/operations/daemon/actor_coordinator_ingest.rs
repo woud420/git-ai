@@ -196,8 +196,17 @@ impl ActorDaemonCoordinator {
             Ok(guard) => guard,
             Err(_) => return true,
         };
-        if sid != root && ingress.completed_roots.contains(&root) {
-            return false;
+        if sid != root
+            && let Some(kind) = ingress.completed_roots.get(&root)
+        {
+            // An already closed helper can still have a writer on another
+            // socket. Pass only its raw evidence to the worker. No repository
+            // discovery, connection registration or root reactivation.
+            return *kind == TraceRootKind::MergeHelper
+                && matches!(
+                    event,
+                    "start" | "cmd_name" | "def_repo" | "region_enter" | "exit" | "atexit"
+                );
         }
         let known_read_only_root = ingress.root_definitely_read_only.contains(&root);
         ingress
@@ -205,7 +214,11 @@ impl ActorDaemonCoordinator {
             .insert(root.clone(), now_unix_nanos() as u64);
 
         if root_start {
-            ingress.roots_seen_own_start.insert(root.clone());
+            let kind = match early_primary.as_deref() {
+                Some("merge-index" | "merge-one-file" | "mergetool") => TraceRootKind::MergeHelper,
+                _ => TraceRootKind::Ordinary,
+            };
+            ingress.roots_seen_own_start.insert(root.clone(), kind);
             let started_at_ns = started_at_ns.unwrap_or_else(now_unix_nanos);
             ingress
                 .root_started_at_ns

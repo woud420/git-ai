@@ -61,7 +61,21 @@ impl ActorDaemonCoordinator {
         let Some(worktree) = &cmd.worktree else {
             return;
         };
-        let (scope, lock) = if cmd.primary_command.as_deref() == Some("merge-file") {
+        let (scope, lock) = if let IndexWriteEvidence::Merge(output) = &cmd.index_write {
+            use unicode_normalization::UnicodeNormalization;
+            if !cmd.trace_derived
+                || !(matches!(
+                    cmd.invoked_command.as_deref(),
+                    Some("merge-index" | "merge-one-file" | "mergetool")
+                ) || (super::routed_children::is_routed_child(&cmd.root_sid)
+                    && matches!(cmd.invoked_command.as_deref(), Some("update-index" | "add"))))
+                || !matches!((output.worktree.canonicalize(), worktree.canonicalize()), (Ok(dir), Ok(root)) if dir == root)
+            {
+                return;
+            }
+            let paths = output.paths.iter().map(|p| p.nfc().collect()).collect();
+            (IndexScope::Named(paths), Some(&output.lock))
+        } else if cmd.primary_command.as_deref() == Some("merge-file") {
             let Some(path) = super::analyzers::merge_file::written_path(
                 cmd,
                 |directory| matches!((directory.canonicalize(), worktree.canonicalize()), (Ok(dir), Ok(root)) if dir == root),

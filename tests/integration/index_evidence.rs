@@ -1,4 +1,5 @@
 mod merge_file;
+mod merge_helpers;
 
 use crate::repos::test_file::{ExpectedLineExt, TestFile};
 use crate::repos::test_repo::{RawGitCommand, TestRepo, run_raw_git_plumbing};

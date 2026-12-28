@@ -70,6 +70,7 @@ impl<B: GitBackend> TraceNormalizer<B> {
             push_alias_targets: Some(Vec::new()),
             index_write: Default::default(),
             index_versions: Default::default(),
+            merge_helper: None,
             invocation_worktree: worktree.clone(),
             worktree,
             family_key,
@@ -218,6 +219,12 @@ impl<B: GitBackend> TraceNormalizer<B> {
             })?
             .to_string();
 
+        if sid == root_sid
+            && matches!(cmd.as_str(), "merge-index" | "_run_dashed_")
+            && let Some(pending) = self.state.pending.get_mut(root_sid)
+        {
+            pending.merge_helper = super::merge_helpers::Capture::new(&cmd, &pending.raw_argv);
+        }
         if is_internal_cmd_name(&cmd) {
             // An alias or dashed external root only launches the real command;
             // that child's def_repo names the repository it works in.
@@ -488,6 +495,9 @@ impl<B: GitBackend> TraceNormalizer<B> {
             }
         }
 
+        self.state
+            .late_writers
+            .defer(&mut pending, primary_command.as_deref());
         let transport_targets = super::transport_targets::finish(&mut pending);
         let filter_branch = pending.filter_branch.and_then(|capture| {
             capture
@@ -507,7 +517,10 @@ impl<B: GitBackend> TraceNormalizer<B> {
             invoked_command,
             invoked_args,
             observed_child_commands: pending.observed_child_commands,
-            index_write: pending.index_write,
+            index_write: pending
+                .merge_helper
+                .and_then(|capture| capture.finish(exit_code))
+                .unwrap_or(pending.index_write),
             index_v2: pending.index_versions.proven_v2(),
             bisect_checkout: pending.bisect_checkout.receipt(exit_code),
             exit_code,

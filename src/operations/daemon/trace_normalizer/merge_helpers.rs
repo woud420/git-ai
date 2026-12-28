@@ -205,12 +205,23 @@ impl Capture {
             return;
         };
         match event {
-            "cmd_name" => writer.named = payload["name"].as_str() == Some(target.command),
+            "cmd_name" => {
+                writer.named = payload["name"].as_str() == Some(target.command);
+                self.rejected |= !writer.named;
+            }
             "def_repo" if payload["repo"] == 1 => {
-                writer.root = payload["worktree"]
+                let Some(root) = payload["worktree"]
                     .as_str()
-                    .filter(|root| root.len() <= 4096)
-                    .map(PathBuf::from);
+                    .filter(|root| root.len() <= 4096 && Path::new(root).is_absolute())
+                else {
+                    self.rejected = true;
+                    return;
+                };
+                self.rejected |= writer
+                    .root
+                    .as_deref()
+                    .is_some_and(|prior| prior != Path::new(root));
+                writer.root = Some(root.into());
             }
             "region_enter"
                 if payload["repo"] == 1
@@ -390,6 +401,30 @@ mod tests {
         assert!(multiple.finish(0).is_none());
         capture.observe("child_exit", &json!({"child_id":3,"code":1}), "r", "r");
         assert!(capture.finish(0).is_none());
+    }
+
+    #[test]
+    fn contradictory_writer_identity_cannot_be_replaced_by_a_later_match() {
+        let root = std::env::temp_dir().join("merge-helper");
+        for (event, wrong, right) in [
+            (
+                "cmd_name",
+                json!({"name":"add"}),
+                json!({"name":"update-index"}),
+            ),
+            (
+                "def_repo",
+                json!({"repo":1,"worktree":root.join("other")}),
+                json!({"repo":1,"worktree":root}),
+            ),
+        ] {
+            let mut capture = started();
+            write(&mut capture, "r/w", "f");
+            capture.observe(event, &wrong, "r/w", "r");
+            capture.observe(event, &right, "r/w", "r");
+            capture.observe("exit", &json!({"code":0}), "r/w", "r");
+            assert!(capture.finish(0).is_none(), "{event}");
+        }
     }
 
     #[test]

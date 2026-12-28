@@ -9,7 +9,7 @@ Reader decision: [ENG-413 proof and replay contract](2026-09-07-jj-reader-proof.
 
 Journal contract: [ENG-415 local storage increment](2026-09-07-jj-observation-journal.md). Atomic evidence capture and observed progress are implemented. The experimental [daemon observer](2026-09-08-jj-daemon-observation.md) consumes the native admission journal; applied attribution remains empty until later replay work.
 
-Per-head original-cutoff lineage is now retained across proofs, collection and admission. The [incremental catch-up proposal](2026-09-08-jj-incremental-catchup.md) separates this prerequisite from planned linked packets and resumable replay; the current history limits remain unchanged.
+Per-head original-cutoff lineage is retained across proofs, collection and admission. The [incremental catch-up contract](2026-10-27-jj-incremental-observation.md) now composes linked segments while retaining per-segment limits and the original baseline. The [native event delivery prerequisite](2026-10-27-jj-event-replay.md) replays every saved admission for a future ordered consumer. Shared checkpoint ordering and attribution remain pending.
 
 ## Problem and recommendation
 
@@ -340,10 +340,15 @@ and stops on failure. The [daemon observation decision](2026-09-08-jj-daemon-obs
 adds explicit activation, one durable target per daemon home, verified restart,
 serial observation and explicit resume after a block. Its bounded linked replay now
 retains the original cutoff across generations; native attribution remains pending.
-Later phases remain tracked until their acceptance tests pass. These increments are
-published in the foundation [PR #247](https://github.com/woud420/git-ai/pull/247),
-merged on 2026-09-10. The 2026-10-27 continuation is local until separately
-published and reviewed; neither increment enables native attribution.
+The [native event delivery API](2026-10-27-jj-event-replay.md) now verifies and
+replays each admission for the future shared consumer. This is a partial P3
+milestone. Checkpoint joins, cross-source deduplication and applied attribution
+remain pending. Foundation increments were published in
+[PR #247](https://github.com/woud420/git-ai/pull/247), merged on 2026-09-10.
+The native lineage reader and observation journal landed in
+[PR #391](https://github.com/woud420/git-ai/pull/391) and
+[PR #392](https://github.com/woud420/git-ai/pull/392). Native attribution
+remains disabled.
 
 ## Validation and rollout
 

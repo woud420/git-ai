@@ -248,13 +248,37 @@ impl<'a> FastObjectReader<'a> {
     /// Whether Git could read other objects than the loose files hold: a
     /// replace ref, or refs this reader can't list.
     fn objects_may_be_replaced(&self) -> bool {
+        self.non_packed_replacements()
+            || fs::read_to_string(self.common_dir.join("packed-refs"))
+                .is_ok_and(|packed| packed.contains(" refs/replace/"))
+    }
+
+    fn non_packed_replacements(&self) -> bool {
         let dir = self.common_dir;
         std::env::var_os("GIT_REPLACE_REF_BASE").is_some()
             || dir.join("reftable").exists()
-            || fs::read_dir(dir.join("refs").join("replace"))
-                .is_ok_and(|mut entries| entries.next().is_some())
-            || fs::read_to_string(dir.join("packed-refs"))
-                .is_ok_and(|packed| packed.contains(" refs/replace/"))
+            || match fs::read_dir(dir.join("refs").join("replace")) {
+                Ok(mut entries) => entries.next().is_some(),
+                Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+            }
+    }
+
+    /// Blame may verify a whole view in one additional command. Cap the
+    /// packed-refs probe here without forcing per-object readers off their
+    /// normal fast path in repositories with many unrelated refs.
+    pub(crate) fn blame_needs_verification(&self) -> bool {
+        self.non_packed_replacements()
+            || match fs::File::open(self.common_dir.join("packed-refs")) {
+                Ok(file) => {
+                    // Large or unreadable files require the conservative path.
+                    const LIMIT: u64 = 128 * 1024;
+                    let mut packed = String::new();
+                    file.take(LIMIT + 1).read_to_string(&mut packed).is_err()
+                        || packed.len() as u64 > LIMIT
+                        || packed.contains(" refs/replace/")
+                }
+                Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+            }
     }
 
     /// A loose object's type and content.

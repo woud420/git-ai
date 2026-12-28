@@ -73,7 +73,11 @@ impl Repository {
             args.push("-C".to_string());
         }
 
-        // Respect ignore options in use
+        // Clear Git's implicit and configured files before applying the requested
+        // options. Both visible and canonical blame must use the same selection.
+        if options.no_ignore_revs_file {
+            args.push("--ignore-revs-file=".to_string());
+        }
         for rev in &options.ignore_revs {
             args.push("--ignore-rev".to_string());
             args.push(rev.clone());
@@ -129,15 +133,37 @@ impl Repository {
         args.push("--".to_string());
         args.push(file_path.to_string());
 
-        // Execute git blame, using stdin if we have contents data
-        let output = if let Some(ref data) = options.contents_data {
-            exec_git_stdin(&args, data)?
-        } else {
-            exec_git(&args)?
+        let run = |args: &[String]| match options.contents_data.as_deref() {
+            Some(data) => exec_git_stdin(args, data),
+            None => exec_git(args),
         };
-        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-
-        let mut hunks = parse_porcelain_blame_output(&stdout, file_path);
+        let check_view = std::env::var_os("GIT_NO_REPLACE_OBJECTS").is_none()
+            && crate::operations::git::fast_reader::FastObjectReader::new(self.common_dir())
+                .blame_needs_verification();
+        // Pin the ordinary single-call path too. A replacement created after
+        // the existence check must not affect this command.
+        if !check_view {
+            args.insert(0, "--no-replace-objects".into());
+        }
+        let output = run(&args)?;
+        let mut hunks =
+            parse_porcelain_blame_output(&String::from_utf8_lossy(&output.stdout), file_path);
+        if check_view {
+            args.insert(0, "--no-replace-objects".into());
+            // A missing canonical file or invalid range proves no coordinates.
+            let raw = run(&args).map(|output| output.stdout).unwrap_or_default();
+            if raw != output.stdout {
+                let canonical =
+                    parse_porcelain_blame_output(&String::from_utf8_lossy(&raw), file_path);
+                hunks = super::replacement_view::verify(
+                    hunks,
+                    &output.stdout,
+                    &canonical,
+                    &raw,
+                    options,
+                );
+            }
+        }
 
         self.populate_hunk_abbrev_shas(&mut hunks, options);
 
@@ -326,6 +352,7 @@ impl OpenHunk {
             is_boundary: meta.boundary,
             is_ignored: meta.ignored,
             is_unblamable: meta.unblamable,
+            unverified_replacement: false,
             orig_filename: (!meta.filename.is_empty() && filename != file_path).then_some(filename),
             summary: meta.summary,
             previous: meta.previous,

@@ -172,6 +172,7 @@ fn ls_tree_note_entries(
     pathspecs: &[String],
 ) -> Result<Option<Vec<LsTreeNoteEntry>>, GitAiError> {
     let mut args = repo.global_args_for_exec();
+    args.push("--no-replace-objects".to_string());
     args.push("ls-tree".to_string());
     args.push("-z".to_string());
     args.push("--full-tree".to_string());

@@ -15,6 +15,7 @@ pub(super) fn read_hunk_authorship(
 ) -> Result<HashMap<String, AuthorshipLog>, GitAiError> {
     let commits = hunks
         .iter()
+        .filter(|hunk| !hunk.unverified_replacement)
         .map(|hunk| hunk.commit_sha.clone())
         .collect::<Vec<_>>();
     read_authorship_v3_batch(repo, &commits)
@@ -39,6 +40,10 @@ impl Repository {
         let mut result_hunks: Vec<BlameHunk> = Vec::new();
 
         for hunk in hunks {
+            if hunk.unverified_replacement {
+                result_hunks.push(hunk);
+                continue;
+            }
             let authorship_log = commit_authorship_cache.get(&hunk.commit_sha);
 
             // If we have an authorship log, look up human_author for each line

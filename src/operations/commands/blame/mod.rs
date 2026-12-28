@@ -13,6 +13,7 @@ mod json_output;
 mod output;
 mod overlay;
 mod porcelain;
+mod replacement_view;
 mod self_check_validation;
 
 pub use args::parse_blame_args;
@@ -60,6 +61,9 @@ pub struct BlameHunk {
     pub is_ignored: bool,
     #[serde(skip)]
     pub is_unblamable: bool,
+    /// Visible content or coordinates differ from the canonical object.
+    #[serde(skip)]
+    pub(crate) unverified_replacement: bool,
     /// The filename at the blamed commit (may differ from current if file was renamed)
     #[serde(default)]
     pub orig_filename: Option<String>,

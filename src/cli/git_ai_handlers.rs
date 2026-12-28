@@ -739,12 +739,12 @@ fn handle_ai_blame(args: &[String]) {
         }
     };
 
-    // Auto-detect ignore-revs-file if not explicitly provided, not disabled via --no-ignore-revs-file,
-    // and git version supports --ignore-revs-file (git >= 2.23)
-    if options.ignore_revs_file.is_none()
-        && !options.no_ignore_revs_file
-        && repo.git_supports_ignore_revs_file()
-    {
+    // An explicit file replaces automatic selection. Older Git has no file list to reset.
+    if options.ignore_revs_file.is_some() {
+        options.no_ignore_revs_file = true;
+    } else if !repo.git_supports_ignore_revs_file() {
+        options.no_ignore_revs_file = false;
+    } else if !options.no_ignore_revs_file {
         // First, check git config for blame.ignoreRevsFile
         if let Ok(Some(config_path)) = repo.config_get_str("blame.ignoreRevsFile")
             && !config_path.is_empty()

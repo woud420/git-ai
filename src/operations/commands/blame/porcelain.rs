@@ -11,7 +11,7 @@ use super::{BlameHunk, GitAiBlameOptions};
 /// email belongs to a known agent show the tool name; all others show git's
 /// original author.
 fn display_author<'a>(hunk: &'a BlameHunk, commits_with_notes: &HashSet<String>) -> &'a str {
-    if commits_with_notes.contains(&hunk.commit_sha) {
+    if hunk.unverified_replacement || commits_with_notes.contains(&hunk.commit_sha) {
         return &hunk.original_author;
     }
     match_email_to_agent(&hunk.author_email).unwrap_or(&hunk.original_author)

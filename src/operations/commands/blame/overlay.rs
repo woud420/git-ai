@@ -45,7 +45,9 @@ pub(super) fn overlay_ai_authorship(
     // Cache for foreign prompts to avoid repeated grepping
     let mut foreign_prompts_cache: HashMap<String, Option<PromptRecord>> = HashMap::new();
     for hunk in blame_hunks {
-        let authorship_log = commit_authorship_cache.get(&hunk.commit_sha);
+        let authorship_log = commit_authorship_cache
+            .get(&hunk.commit_sha)
+            .filter(|_| !hunk.unverified_replacement);
 
         // If we have AI authorship data, look up the author for lines in this hunk
         if let Some(authorship_log) = authorship_log {
@@ -124,8 +126,10 @@ pub(super) fn overlay_ai_authorship(
                     );
                 }
             }
-        } else if let Some(tool) =
-            crate::operations::authorship::agent_detection::match_email_to_agent(&hunk.author_email)
+        } else if !hunk.unverified_replacement
+            && let Some(tool) = crate::operations::authorship::agent_detection::match_email_to_agent(
+                &hunk.author_email,
+            )
         {
             // No authorship log, but commit author email matches a known AI agent.
             // Simulate authorship data so this commit is attributed to the agent.

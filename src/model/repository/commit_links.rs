@@ -1,7 +1,7 @@
 //! Independent, durable outbox for opt-in note/session links. There is no
 //! in-memory fallback: a capture error must be visible to the caller.
 use super::sqlite;
-use rusqlite::{Connection, OptionalExtension, Result, params};
+use rusqlite::{Connection, OptionalExtension, Result, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::Duration;
@@ -97,7 +97,11 @@ impl Outbox {
         time: &str,
         links: &[Link],
     ) -> Result<()> {
-        let tx = self.0.transaction()?;
+        // Reserve the writer before reading. A deferred WAL snapshot cannot
+        // wait for a concurrent delivery to finish when upgraded to a write.
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         {
             // A 401 applies to the credential for the entire destination,
             // including notes captured after the original rejection.
@@ -263,5 +267,38 @@ impl std::fmt::Display for LinkStatus {
                 ""
             }
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_waits_for_delivery_before_reading_credential_state() -> Result<()> {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("links.db");
+        let mut capture = Outbox::open(&path)?;
+        let delivery = Outbox::open(&path)?;
+        let link = |sha: &str| Link {
+            sha: sha.to_owned(),
+            agent: "codex".to_owned(),
+            session: "session".to_owned(),
+            parent: None,
+        };
+        capture.capture("endpoint", "repo", "root", "1", &[link("first")])?;
+        delivery.0.execute_batch(
+            "BEGIN IMMEDIATE;
+             UPDATE links SET state='blocked', blocked_key='old';",
+        )?;
+        // Finish the competing write exactly when capture encounters the lock.
+        capture.0.busy_handler(Some(move |attempt| {
+            attempt == 0 && delivery.0.execute_batch("COMMIT").is_ok()
+        }))?;
+        capture.capture("endpoint", "repo", "root", "2", &[link("second")])?;
+        assert_eq!(capture.status("endpoint")?.credential_blocked, 2);
+        assert!(capture.next("endpoint", "old", 0)?.is_none());
+        assert_eq!(capture.next("endpoint", "new", 0)?.unwrap().rows.len(), 2);
+        Ok(())
     }
 }

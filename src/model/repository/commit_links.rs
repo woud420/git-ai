@@ -4,6 +4,7 @@ use super::sqlite;
 use rusqlite::{Connection, OptionalExtension, Result, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::Duration;
 
 pub(crate) struct Outbox(Connection);
@@ -57,7 +58,13 @@ impl Outbox {
     pub fn open(path: &Path) -> Result<Self> {
         let conn = sqlite::open_with_memory_limits(path)?;
         conn.busy_timeout(Duration::from_millis(500))?;
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
+        {
+            // Two connections switching the daemon's new outbox to WAL can
+            // deadlock on lock upgrades. SQLite then skips the busy timeout.
+            static SETUP: Mutex<()> = Mutex::new(());
+            let _setup = sqlite::poisoned_lock(&SETUP);
+            conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
+        }
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         match version {
             0 => conn.execute_batch(
@@ -274,18 +281,43 @@ impl std::fmt::Display for LinkStatus {
 mod tests {
     use super::*;
 
+    fn link(sha: &str) -> Link {
+        Link {
+            sha: sha.to_owned(),
+            agent: "codex".to_owned(),
+            session: "session".to_owned(),
+            parent: None,
+        }
+    }
+
+    #[test]
+    fn simultaneous_first_opens_keep_both_captures() -> Result<()> {
+        let tmp = tempfile::tempdir().unwrap();
+        for i in 0..8 {
+            let path = tmp.path().join(format!("links-{i}.db"));
+            // Delivery can see the new file before capture finishes setting up WAL.
+            std::fs::write(&path, []).unwrap();
+            let start = std::sync::Barrier::new(2);
+            let capture = |sha| {
+                start.wait();
+                Outbox::open(&path)?.capture("endpoint", "repo", "root", "1", &[link(sha)])
+            };
+            std::thread::scope(|scope| -> Result<()> {
+                let other = scope.spawn(|| capture("second"));
+                capture("first")?;
+                other.join().unwrap()
+            })?;
+            assert_eq!(Outbox::inspect(&path, "endpoint")?.remaining, 2);
+        }
+        Ok(())
+    }
+
     #[test]
     fn capture_waits_for_delivery_before_reading_credential_state() -> Result<()> {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("links.db");
         let mut capture = Outbox::open(&path)?;
         let delivery = Outbox::open(&path)?;
-        let link = |sha: &str| Link {
-            sha: sha.to_owned(),
-            agent: "codex".to_owned(),
-            session: "session".to_owned(),
-            parent: None,
-        };
         capture.capture("endpoint", "repo", "root", "1", &[link("first")])?;
         delivery.0.execute_batch(
             "BEGIN IMMEDIATE;

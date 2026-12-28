@@ -115,22 +115,24 @@ pub fn process_trace_connection_line(
     let event = parsed
         .get("event")
         .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
+        .unwrap_or_default();
     #[cfg(not(windows))]
     let mut bootstrap_complete = false;
     if let Some(sid) = parsed.get("sid").and_then(Value::as_str) {
         let was_unidentified = observed_roots.is_empty();
         let root_sid = trace_root_sid(sid).to_string();
-        // `start` carries argv but not the worktree. Keep bootstrapping on the
-        // listener thread until the root `def_repo` event has been processed;
-        // that is the first point where trace augmentation can capture reflog
-        // start offsets with a concrete worktree.
+        let by_root_frame = sid == root_sid;
+        // Normally def_repo gives the listener its first opportunity to
+        // capture reflog offsets. A dashed script instead waits for its
+        // child without that frame. Yield now so the listener can accept
+        // the writer's own connection before the parent exits.
         #[cfg(not(windows))]
-        if event == "def_repo" && sid == root_sid {
+        if by_root_frame
+            && (event == "def_repo"
+                || (event == "child_start" && parsed["child_class"] == "dashed"))
+        {
             bootstrap_complete = true;
         }
-        let by_root_frame = sid == root_sid;
         match observed_roots.entry(root_sid.clone()) {
             std::collections::btree_map::Entry::Vacant(slot) => {
                 slot.insert(coordinator.trace_connection_identified(&root_sid, by_root_frame)?);

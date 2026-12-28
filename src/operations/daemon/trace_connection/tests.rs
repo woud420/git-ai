@@ -80,3 +80,27 @@ async fn non_object_json_lines_are_ignored_without_stopping_the_daemon() {
     assert!(roots.is_empty());
     coordinator.request_shutdown();
 }
+
+#[cfg(not(windows))]
+#[tokio::test]
+async fn dashed_helper_yields_the_listener_before_its_wait_status() {
+    let coordinator = Arc::new(ActorDaemonCoordinator::new());
+    coordinator.start_trace_ingest_worker().unwrap();
+    coordinator.trace_unidentified_connection_opened().unwrap();
+    // Dashed scripts have no root def_repo. Their Git writers use separate
+    // connections that must be accepted while the helper is running.
+    let frames = br#"{"event":"start","sid":"r","argv":["git","mergetool","--","f"]}
+{"event":"cmd_name","sid":"r","name":"_run_dashed_"}
+{"event":"child_start","sid":"r","child_class":"dashed","argv":["git-mergetool","--","f"]}
+{"event":"child_exit","sid":"r","code":0}
+"#;
+    let mut reader = TraceReader::new(Cursor::new(frames));
+    let mut roots = BTreeMap::new();
+    let result =
+        bootstrap_trace_connection_actor_reader(&mut reader, coordinator.clone(), &mut roots)
+            .unwrap();
+    assert!(matches!(result, TraceConnectionBootstrap::Continue));
+    assert!(reader.read_line().unwrap().unwrap().contains("child_exit"));
+    finalize_trace_connection_roots(coordinator.clone(), roots).unwrap();
+    coordinator.request_shutdown();
+}

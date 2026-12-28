@@ -31,7 +31,7 @@ fn jj_event_replay_keeps_repeated_v1_operations_identical_and_preserves_parent_e
 
 #[test]
 fn jj_event_replay_rejects_short_budgets_missing_generations_and_external_changes() {
-    for kind in ["budget", "missing", "external", "cursor"] {
+    for kind in ["budget", "missing", "external", "cursor", "policy"] {
         run_case(
             &format!("history:admission:event_replay:{kind}"),
             false,
@@ -183,6 +183,39 @@ pub(super) fn run(case: &Case, config: &Config) {
             .iter()
             .all(|(source, _)| source == saved.source_id())
     );
+    if kind == "policy" {
+        let path = case.test_home.join(".git-ai/config.json");
+        let mut file: git_ai::config::FileConfig =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        file.exclude_repositories = Some(vec![case.root.to_str().unwrap().to_owned()]);
+        fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        let denied = Config::fresh();
+        assert!(denied.has_allowed_repositories());
+        assert!(
+            JjAdmissionReplay::new(
+                case.open(),
+                case.context(),
+                &denied,
+                deadline(),
+                &mut admission_budget()
+            )
+            .is_err(),
+            "the new policy must actually exclude this workspace"
+        );
+        assert!(
+            replay
+                .next(&denied, deadline(), &mut admission_budget())
+                .is_err(),
+            "a new exclusion must take effect before yielding another segment"
+        );
+        assert!(
+            replay
+                .next(config, deadline(), &mut admission_budget())
+                .is_err(),
+            "changing policy requires a new replay"
+        );
+        return;
+    }
     if kind == "external" {
         let external = case.sql();
         external

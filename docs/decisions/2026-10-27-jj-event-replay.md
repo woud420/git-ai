@@ -25,11 +25,13 @@ has closed at the pinned final receipt/cursor.
 
 Pure dependency jobs perform zero Git/jj subprocesses or Git object lookups.
 Physical source/workspace/policy checks occur at opening, between the passes and
-at completed delivery. Each job checks explicit opt-in and its cooperative
-deadline. A single owned SQLite connection and its snapshot epoch bind the two
-passes. External commits, moved databases, missing generations, malformed native
-evidence, changed targets/cursors and short read budgets require an explicit new
-replay. The reader never skips a failed record or adopts concurrent progress.
+at completed delivery. Each job checks its cooperative deadline and requires
+the same repository allowlist and exclusions as at opening. A policy change
+requires a fresh replay. A single owned SQLite connection and its snapshot
+epoch bind both passes. External commits, moved databases, missing generations,
+malformed native evidence, changed targets or cursors and short read budgets
+require a new replay. The reader never skips a failed record or adopts
+concurrent progress.
 This uses the same ordinary SQLite continuity assumptions and limitations as the
 [incremental observation contract](2026-10-27-jj-incremental-observation.md).
 

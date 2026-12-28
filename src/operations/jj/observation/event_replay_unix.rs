@@ -10,6 +10,8 @@ type E = JjNativeAdmissionError;
 
 pub(super) struct Replay {
     session: Session,
+    allowed: Vec<glob::Pattern>,
+    excluded: Vec<glob::Pattern>,
     prefix: Option<Prefix>,
     epoch: Option<u64>,
     delivering: bool,
@@ -26,6 +28,8 @@ impl Replay {
     ) -> Result<Self, E> {
         Ok(Self {
             session: Session::new(journal, context, config, deadline, reads)?,
+            allowed: config.allowed_repositories.clone(),
+            excluded: config.exclude_repositories.clone(),
             prefix: None,
             epoch: None,
             delivering: false,
@@ -58,6 +62,13 @@ impl Replay {
     ) -> Result<JjAdmissionReplayStep, E> {
         policy::require_opt_in(config)?;
         policy::check_deadline(deadline)?;
+        // The live checks bind this replay to the policy used at opening.
+        // A nonempty allowlist alone cannot authorize another delivery.
+        if self.allowed != config.allowed_repositories
+            || self.excluded != config.exclude_repositories
+        {
+            return Err(E::Input("native event replay repository policy changed"));
+        }
         let delivered = self.prefix.as_ref().map_or(0, |p| p.cursor.generation());
         let finished = delivered == self.session.expected.generation();
         let selection = if finished {

@@ -606,6 +606,29 @@ fn test_person_edit_after_failed_ai_edit_is_not_credited_to_shell_call() {
     assert_only_ai_lines(&repo, "other.txt", &["shell"]);
 }
 
+#[test]
+fn scoped_agent_pre_edit_keeps_prior_lines_uncredited_after_shell_move() {
+    let repo = TestRepo::new();
+    let old = repo.path().join("before.txt");
+    let new = repo.path().join("after.txt");
+    let body = "one\ntwo\nthree\nfour\nfive\nsix\n";
+    fs::write(&old, body).unwrap();
+    fs::write(repo.path().join("other.txt"), "other\n").unwrap();
+    repo.stage_all_and_commit("Initial commit").unwrap();
+
+    let dirty = format!("person\n{body}");
+    fs::write(&old, &dirty).unwrap();
+    fire_pre_edit_checkpoint(&repo, &["other.txt"]);
+    repo.sync_daemon();
+    codex_bash_call(&repo, || {
+        fs::rename(&old, &new).unwrap();
+        fs::write(&new, format!("{dirty}shell\n")).unwrap();
+    });
+
+    repo.stage_all_and_commit("Move and append").unwrap();
+    assert_only_ai_lines(&repo, "after.txt", &["shell"]);
+}
+
 /// A file skipped by one pre-shell checkpoint must still look changed to the
 /// next one, even though the first recorded another file.
 #[test]

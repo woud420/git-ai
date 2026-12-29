@@ -4,6 +4,7 @@ use crate::error::GitAiError;
 use crate::model::authorship_log_serialization::generate_session_id;
 use crate::model::checkpoint_request::{CheckpointRequest, PreparedPathRole, StreamFormat};
 use crate::model::clock::now_secs;
+use crate::model::codex_skills;
 use crate::model::repository::metrics_db::MetricsDatabase;
 use crate::model::repository::metrics_db::checkpoint_turns::{
     AppliedEdit, CompletedItem, ItemBatch, Scope, TurnContext,
@@ -80,6 +81,12 @@ fn call_id(id: &str) -> bool {
     native_id(id) && !id.eq_ignore_ascii_case("bash")
 }
 
+pub(crate) fn valid_trace(trace: &str) -> bool {
+    trace
+        .strip_prefix("t_")
+        .is_some_and(|s| s.len() == 14 && native_id(s) && s.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// A post-acknowledgment message with only the identifiers already bound by
 /// checkpoint_stream_authority. Never put a worktree or delivery ID on the wire.
 pub(crate) struct PendingEdit {
@@ -113,9 +120,7 @@ impl PendingEdit {
             || !native_id(&delivery)
             || !call_id(&call)
             || !matches!(kind.as_str(), "file_edit" | "bash")
-            || !trace.strip_prefix("t_").is_some_and(|s| {
-                s.len() == 14 && native_id(s) && s.bytes().all(|b| b.is_ascii_hexdigit())
-            })
+            || !valid_trace(&trace)
             || source.session_id != generate_session_id(&conversation, "codex")
             || (agent.id != conversation
                 && source.external_parent_session_id.as_deref() != Some(&agent.id))
@@ -189,11 +194,30 @@ pub(crate) fn item_batch(stream: &StreamRecord, cwd: Option<&Path>) -> Option<It
         conversation: conversation.clone(),
         items: vec![],
         contexts: vec![],
+        catalog: vec![],
     })
+}
+
+fn path_hash(path: &str) -> String {
+    use sha2::{Digest, Sha256};
+    crate::hex::encode(&Sha256::digest(path.as_bytes()))
 }
 
 pub(crate) fn observe(batch: &mut ItemBatch, index: usize, raw: &Value) {
     let p = &raw["payload"];
+    if raw["type"] == "response_item" {
+        codex_skills::catalog(p, |path, name| {
+            if name.len() <= 160
+                && name
+                    .bytes()
+                    .all(|ch| ch.is_ascii_alphanumeric() || b"._-:".contains(&ch))
+                && !crate::operations::authorship::secrets::text_contains_secrets(&name)
+            {
+                batch.catalog.push((index, path_hash(&path), name));
+            }
+        });
+        return;
+    }
     if raw["type"] == "turn_context" {
         if let Some(turn) = p["turn_id"].as_str().filter(|id| native_id(id)) {
             let same_worktree = p["cwd"].as_str().map(Path::new).is_some_and(|cwd| {
@@ -221,17 +245,19 @@ pub(crate) fn observe(batch: &mut ItemBatch, index: usize, raw: &Value) {
     let Some(call) = item["id"].as_str().filter(|id| call_id(id)) else {
         return;
     };
+    let mut read_paths = Vec::new();
     let kind = match (item["type"].as_str(), item["status"].as_str()) {
+        (Some("UserMessage"), _) => Some("prompt"),
         (Some("FileChange"), Some("completed")) => Some("file_edit"),
         (Some("CommandExecution"), Some("completed")) if item["exit_code"].as_i64() == Some(0) => {
+            codex_skills::command(p, |path| read_paths.push(path_hash(&path)));
+            read_paths.sort_unstable();
+            read_paths.dedup();
             Some("bash")
         }
         _ => None,
     };
-    let interval = p["started_at_ms"]
-        .as_i64()
-        .zip(p["completed_at_ms"].as_i64())
-        .filter(|(start, end)| *start > 0 && start <= end);
+    let interval = codex_skills::bounds(p["started_at_ms"].as_i64(), p["completed_at_ms"].as_i64());
     batch.items.push(CompletedItem {
         index,
         call: call.to_owned(),
@@ -241,5 +267,6 @@ pub(crate) fn observe(batch: &mut ItemBatch, index: usize, raw: &Value) {
             .map(str::to_owned),
         kind,
         interval,
+        read_paths,
     });
 }

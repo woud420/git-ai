@@ -328,6 +328,7 @@ fn print_help() {
     eprintln!("                        Use --raw or --notes to include raw authorship note data");
     eprintln!("  blame <file>       Git blame with AI authorship overlay");
     eprintln!("    --json                 Output blame data as JSON");
+    eprintln!("    --show-skills [rev] -- <file>   Show local Codex turn and skill context");
     eprintln!("  diff <commit|range>  Show diff with AI authorship annotations");
     eprintln!("    <commit>              Diff from commit's parent to commit");
     eprintln!("    <commit1>..<commit2>  Diff between two commits");

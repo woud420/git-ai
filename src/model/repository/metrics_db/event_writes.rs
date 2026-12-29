@@ -36,7 +36,8 @@ impl MetricsDatabase {
         }
 
         let items = items.filter(|batch| {
-            !(batch.items.is_empty() && batch.contexts.is_empty()) && !self.is_fallback()
+            !(batch.items.is_empty() && batch.contexts.is_empty() && batch.catalog.is_empty())
+                && !self.is_fallback()
         });
         let tx = self.conn.transaction()?;
         let ids = Self::insert_rows(&tx, events, delivered_ts)?;
@@ -174,6 +175,10 @@ impl MetricsDatabase {
         tx.execute(
             "INSERT OR REPLACE INTO schema_metadata (key, value) VALUES ('metrics_last_prune_ts', ?1)",
             params![now.to_string()],
+        )?;
+        tx.execute(
+            "DELETE FROM codex_tool_exports WHERE observed_at_ms < ?1 * 1000",
+            [cutoff as i64],
         )?;
         let mut deleted = tx.execute(
             "DELETE FROM metrics WHERE event_ts >= 0 AND event_ts < ?1",

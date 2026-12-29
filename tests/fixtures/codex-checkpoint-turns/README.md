@@ -126,4 +126,10 @@ The [integration test](../../integration/codex_checkpoint_turns.rs) replays both
 completed transcripts, applies the file states between hooks and checks the
 persisted events, committed ranges and [local checkpoint links](../../../docs/operations/README.md#local-codex-checkpoint-links)
 using fresh trace IDs. The SQLite tests also replay opposite arrival orders
-across restarts and invalidate conflicting matches. Blame output is separate work.
+across restarts and invalidate conflicting matches.
+
+The [blame tests](../../integration/codex_checkpoint_turns/blame.rs) restore
+synthetic catalog, command and exporter envelopes around the captured IDs
+and relative times. They check [line context](../../../docs/operations/README.md#show-codex-skills-for-a-line)
+across partial staging, amend, rename and revert. The production reader never
+treats the fixture annotations as evidence.

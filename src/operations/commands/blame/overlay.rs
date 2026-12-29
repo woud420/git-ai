@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use super::codex_context::CodexLines;
 use super::human_authors::read_hunk_authorship;
 use crate::error::GitAiError;
 use crate::model::authorship_log::{HumanRecord, PromptRecord, SessionRecord};
@@ -25,6 +26,7 @@ pub(super) fn overlay_ai_authorship(
         Vec<AuthorshipLog>,
         HashMap<String, Vec<String>>, // prompt_hash -> commit_shas
         HashSet<String>,              // commit SHAs with real authorship notes
+        CodexLines,
     ),
     GitAiError,
 > {
@@ -36,6 +38,7 @@ pub(super) fn overlay_ai_authorship(
     let mut prompt_commits: HashMap<String, HashSet<String>> = HashMap::new();
     // Track commit SHAs that have real (non-simulated) authorship notes
     let mut commits_with_notes: HashSet<String> = HashSet::new();
+    let mut codex_lines = CodexLines::default();
 
     let commit_authorship_cache = read_hunk_authorship(repo, blame_hunks)?;
     // Simulated authorship logs for agent commits without notes. We keep these separate
@@ -86,6 +89,13 @@ pub(super) fn overlay_ai_authorship(
                     // If this line is AI-assisted, display the tool name; otherwise the human username
                     if let Some(prompt_record) = prompt {
                         let prompt_hash = prompt_hash.unwrap();
+                        if options.show_skills && !options.no_output {
+                            codex_lines.record(
+                                &prompt_hash,
+                                &prompt_record.agent_id,
+                                current_line_num,
+                            );
+                        }
                         // Track that this prompt hash appears in this commit
                         prompt_commits
                             .entry(prompt_hash.clone())
@@ -227,6 +237,7 @@ pub(super) fn overlay_ai_authorship(
         authorship_logs,
         prompt_commits_vec,
         commits_with_notes,
+        codex_lines,
     ))
 }
 

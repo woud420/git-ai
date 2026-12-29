@@ -18,6 +18,7 @@ pub mod checkpoint_capnp;
 pub mod checkpoint_delivery;
 pub mod checkpoint_request;
 pub mod clock;
+pub(crate) mod codex_skills;
 pub mod daemon_control;
 pub mod diff_json;
 pub mod domain;

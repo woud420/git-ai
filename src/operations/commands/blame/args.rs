@@ -30,7 +30,7 @@ pub fn parse_blame_args(args: &[String]) -> Result<(String, GitAiBlameOptions), 
         })
         .collect();
     let mut options = GitAiBlameOptions::default();
-    let mut file_path = None;
+    let mut file_path: Option<String> = None;
     let mut i = 0;
 
     while i < args.len() {
@@ -291,17 +291,28 @@ pub fn parse_blame_args(args: &[String]) -> Result<(String, GitAiBlameOptions), 
                 i += 1;
             }
 
-            // Everything after `--` is the path.
+            "--show-skills" => {
+                options.show_skills = true;
+                i += 1;
+            }
+
+            // An optional revision must be separated from the file by --.
             "--" => {
                 let [path] = &args[i + 1..] else {
                     return Err(GitAiError::Generic(
                         "Expected exactly one file path after --".to_string(),
                     ));
                 };
-                if file_path.is_some() {
-                    return Err(GitAiError::Generic(
-                        "Multiple file paths specified".to_string(),
-                    ));
+                if let Some(rev) = file_path.take() {
+                    if !options.show_skills {
+                        return Err(GitAiError::Generic("Multiple file paths specified".into()));
+                    }
+                    if rev.is_empty() || options.contents_data.is_some() {
+                        return Err(GitAiError::Generic(
+                            "Expected one file and an optional revision with --show-skills".into(),
+                        ));
+                    }
+                    options.newest_commit = Some(super::super::revision::normalize_head_rev(&rev));
                 }
                 file_path = Some(path.clone());
                 break;
@@ -326,6 +337,18 @@ pub fn parse_blame_args(args: &[String]) -> Result<(String, GitAiBlameOptions), 
         }
     }
 
+    if options.show_skills && (options.porcelain || options.incremental) {
+        return Err(GitAiError::Generic(
+            "--show-skills requires terminal or JSON output".into(),
+        ));
+    }
+    if options.show_skills
+        && (options.reverse.is_some() || options.json && options.contents_data.is_some())
+    {
+        return Err(GitAiError::Generic(
+            "--show-skills does not support --reverse or --json with --contents".into(),
+        ));
+    }
     let file_path =
         file_path.ok_or_else(|| GitAiError::Generic("No file path specified".to_string()))?;
 

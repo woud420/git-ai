@@ -1,8 +1,17 @@
-use super::read_skill_turns;
 use crate::model::repository::metrics_db::MetricsDatabase;
+use crate::model::repository::metrics_db::skill_turns::SkillTurn;
 use crate::model::repository::sqlite::open_with_memory_limits;
+use crate::model::stream_types::StreamError;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+
+fn read_skill_turns(
+    rollout: &Path,
+    export: &Path,
+    eligible: impl FnMut(&Path) -> Option<(String, String)>,
+) -> Result<Vec<SkillTurn>, StreamError> {
+    super::read_skill_turns(rollout, export, true, eligible).map(|export| export.skills)
+}
 
 fn fixtures() -> Value {
     serde_json::from_str(include_str!(
@@ -68,6 +77,33 @@ fn write_capture(dir: &Path, cases: &[Value]) -> (PathBuf, PathBuf) {
 }
 
 #[test]
+fn codex_skills_untimed_repeat_prevents_claiming_an_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut case = fixtures()["explicit"].clone();
+    let mut db = MetricsDatabase::open_at_path(&dir.path().join("metrics.db")).unwrap();
+    let session = case["session"].as_str().unwrap().to_owned();
+    let turn = case["turn"].as_str().unwrap().to_owned();
+    let mut untimed = case["skill_events"][0].clone();
+    untimed.as_object_mut().unwrap().remove("event.timestamp");
+    for (i, uncertain) in [false, true, true].into_iter().enumerate() {
+        if i == 1 {
+            case["skill_events"]
+                .as_array_mut()
+                .unwrap()
+                .push(untimed.clone());
+        } else if i == 2 {
+            case["skill_events"].as_array_mut().unwrap().pop();
+        }
+        let (rollout, export) = write_capture(dir.path(), std::slice::from_ref(&case));
+        let rows = read_skill_turns(&rollout, &export, |_| Some(("w".into(), "p".into()))).unwrap();
+        db.persist_skill_turns(&rows, &[]).unwrap();
+        let skills = db.codex_turn_skills(&session, &turn).unwrap();
+        assert_eq!(skills.len(), 1);
+        assert_eq!(skills[0].last_observed_at_ms.is_none(), uncertain);
+    }
+}
+
+#[test]
 fn codex_skills_capture_replay_after_reopen_counts_six_distinct_pairs() {
     let cases = fixtures();
     let dir = tempfile::tempdir().unwrap();
@@ -80,7 +116,7 @@ fn codex_skills_capture_replay_after_reopen_counts_six_distinct_pairs() {
                 Some(("workspace".into(), "project".into()))
             })
             .unwrap();
-            db.persist_skill_turns(&rows).unwrap();
+            db.persist_skill_turns(&rows, &[]).unwrap();
         }
         let counts = open_with_memory_limits(&path)
             .unwrap()
@@ -137,7 +173,7 @@ fn codex_skills_same_session_versions_and_ambiguous_prompt() {
         Some(("workspace".into(), "project".into()))
     })
     .unwrap();
-    db.persist_skill_turns(&rows).unwrap();
+    db.persist_skill_turns(&rows, &[]).unwrap();
     let session = original["session"].as_str().unwrap();
     let skills: Vec<_> = cases
         .iter()
@@ -188,7 +224,7 @@ fn skill_usage_reports_match_capture_across_worktrees_and_replay() {
                 Some((workspace.into(), project.into()))
             })
             .unwrap();
-            db.persist_skill_turns(&rows).unwrap();
+            db.persist_skill_turns(&rows, &[]).unwrap();
 
             let detail = db
                 .codex_turn_skills(

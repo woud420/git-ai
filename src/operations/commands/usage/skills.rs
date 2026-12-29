@@ -220,7 +220,11 @@ impl TurnReport<'_> {
                 display_field(&s.name)
             )
             .unwrap();
-            writeln!(out, "  Observed   {}", timestamp(s.observed_at_ms)).unwrap();
+            let observed = s
+                .observed_at_ms
+                .map(timestamp)
+                .unwrap_or_else(|| "unknown".into());
+            writeln!(out, "  Observed   {observed}").unwrap();
             for (label, value) in [
                 ("Workspace", Some(s.workspace.as_str())),
                 ("Project", Some(s.project.as_str())),

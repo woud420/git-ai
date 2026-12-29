@@ -14,6 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+mod blame;
+
 fn fixture(name: &str) -> Value {
     let file = format!("codex-checkpoint-turns/{name}.json");
     serde_json::from_str(&load_fixture(&file)).unwrap()
@@ -31,8 +33,11 @@ fn replay_edits(repo: &TestRepo, capture: &Value) {
         let event = json!({"type": "event_msg", "payload": payload});
         transcript.push_str(&format!("{event}\n"));
     }
-    fs::write(&rollout, transcript).unwrap();
+    replay_transcript(repo, capture, &rollout, &transcript);
+}
 
+fn replay_transcript(repo: &TestRepo, capture: &Value, rollout: &Path, transcript: &str) {
+    fs::write(rollout, transcript).unwrap();
     let edits = fixture("edits");
     let hooks = capture["hooks"].as_array().unwrap();
     assert_eq!(hooks.len(), edits.as_array().unwrap().len());

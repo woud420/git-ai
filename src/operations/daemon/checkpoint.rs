@@ -560,11 +560,8 @@ fn get_checkpoint_entry_for_file(
             // Byte-identical — truly no change.
             return Ok(None);
         }
-        // Content differs only in line endings (CRLF ↔ LF). Update the stored blob
-        // to the current content so future diffs compare LF-vs-LF. Without this,
-        // the stale CRLF blob causes capture_diff_slices to see every line as changed,
-        // and AI checkpoints (force_split=true) would re-attribute all lines to AI.
-        // Remap attributions through line-number space to adjust byte offsets.
+        // Only line endings changed. Keep the stored blob and byte offsets in
+        // sync with the working file without recording a new edit.
         let line_attributions =
             crate::model::attribution_tracker::attributions_to_line_attributions_for_checkpoint(
                 &prev_attributions,

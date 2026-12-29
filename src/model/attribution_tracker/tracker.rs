@@ -6,10 +6,12 @@
 //! `update_attributions*` orchestrators, and `merge_attributions`.
 
 use crate::error::GitAiError;
+use std::borrow::Cow;
 use std::cmp::Ordering;
 
 use super::coverage::{covered_char_ranges, uncovered_ranges};
 use crate::model::attribution::Attribution;
+use crate::model::imara_diff_utils::normalize_line_endings;
 
 /// Configuration for the attribution tracker
 pub struct AttributionConfig {
@@ -98,14 +100,31 @@ impl AttributionTracker {
         ts: u128,
         is_ai_checkpoint: bool,
     ) -> Result<Vec<Attribution>, GitAiError> {
+        // AI checkpoints claim entire changed lines. Compare in LF coordinates
+        // so a CRLF checkout of an LF blob doesn't look like a full rewrite.
+        let (diff_old, diff_new) = if is_ai_checkpoint {
+            (
+                normalize_line_endings(old_content),
+                normalize_line_endings(new_content),
+            )
+        } else {
+            (Cow::Borrowed(old_content), Cow::Borrowed(new_content))
+        };
+        let mut prior = Cow::Borrowed(old_attributions);
+        if diff_old.len() != old_content.len() {
+            let removed: Vec<_> = old_content.match_indices("\r\n").map(|(i, _)| i).collect();
+            remap_offsets(prior.to_mut(), |pos| {
+                pos - removed.partition_point(|&i| i < pos)
+            });
+        }
+
         // Cursor-based scans in transform_attributions assume sorted ranges.
-        // Normalize once at the boundary so callers can pass ranges in any order.
-        let sorted_old_storage = (!is_attribution_list_sorted(old_attributions))
-            .then(|| sort_attributions_for_transform(old_attributions));
-        let old_attributions = sorted_old_storage.as_deref().unwrap_or(old_attributions);
+        if !is_attribution_list_sorted(&prior) {
+            prior.to_mut().sort_by(compare_attribution_order);
+        }
 
         // Phase 1: Compute diff
-        let diff_result = self.compute_diffs(old_content, new_content, is_ai_checkpoint)?;
+        let diff_result = self.compute_diffs(&diff_old, &diff_new, is_ai_checkpoint)?;
 
         // Phase 2: Build deletion and insertion catalogs
         let (deletions, insertions) = self.build_diff_catalog(&diff_result.diffs);
@@ -125,7 +144,7 @@ impl AttributionTracker {
         // Phase 4: Transform attributions through the diff
         let new_attributions = self.transform_attributions(
             &diff_result.diffs,
-            old_attributions,
+            &prior,
             current_author,
             &insertions,
             &move_mappings,
@@ -135,7 +154,19 @@ impl AttributionTracker {
         );
 
         // Phase 5: Merge and clean up
-        Ok(self.merge_attributions(new_attributions))
+        let mut updated = self.merge_attributions(new_attributions);
+        if diff_new.len() != new_content.len() {
+            // Each preceding CR shifts the next newline one byte left in the diff.
+            let newlines: Vec<_> = new_content
+                .match_indices("\r\n")
+                .enumerate()
+                .map(|(count, (i, _))| i - count)
+                .collect();
+            remap_offsets(&mut updated, |pos| {
+                pos + newlines.partition_point(|&i| i < pos)
+            });
+        }
+        Ok(updated)
     }
 
     /// Merge and clean up attributions
@@ -200,8 +231,9 @@ pub(super) fn is_attribution_list_sorted(attributions: &[Attribution]) -> bool {
         .all(|pair| compare_attribution_order(&pair[0], &pair[1]) != Ordering::Greater)
 }
 
-fn sort_attributions_for_transform(attributions: &[Attribution]) -> Vec<Attribution> {
-    let mut sorted = attributions.to_vec();
-    sorted.sort_by(compare_attribution_order);
-    sorted
+fn remap_offsets(attributions: &mut [Attribution], map: impl Fn(usize) -> usize) {
+    for attr in attributions {
+        attr.start = map(attr.start);
+        attr.end = map(attr.end);
+    }
 }

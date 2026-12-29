@@ -1301,15 +1301,8 @@ fn test_checkpoint_crlf_blob_vs_lf_working_tree_no_changes_skipped() {
 
 #[test]
 fn test_checkpoint_stale_crlf_blob_causes_ai_reattribution() {
-    // Regression coverage: when a CRLF-only change is
-    // skipped (preserving a stale CRLF blob), the NEXT AI checkpoint compares
-    // the stale CRLF blob against the LF working tree. Because
-    // capture_diff_slices sees "line\r\n" ≠ "line\n", ALL lines appear changed.
-    // With force_split=true in AI checkpoints, every "changed" line gets
-    // re-attributed to AI — even human-written lines.
-    //
-    // The fix: when content differs only in line endings, update the blob
-    // to LF (preserving attributions) so future diffs are LF-vs-LF.
+    // An intervening line-ending-only checkpoint must preserve existing
+    // credit when the next AI checkpoint adds a line.
     let repo = TestRepo::new();
     let crlf_initial = "human_line1\r\nhuman_line2\r\nhuman_line3\r\n";
     std::fs::write(repo.path().join("test.txt"), crlf_initial).unwrap();
@@ -1349,43 +1342,28 @@ fn test_checkpoint_stale_crlf_blob_causes_ai_reattribution() {
         .unwrap();
     let checkpoints = working_log.read_all_checkpoints().unwrap();
 
-    // Find the AI checkpoint entry for test.txt
-    let ai_checkpoint = checkpoints
-        .iter()
-        .rev()
-        .find(|cp| cp.kind.is_ai() && cp.entries.iter().any(|e| e.file == "test.txt"))
-        .expect("Should have an AI checkpoint with test.txt");
-    let test_entry = ai_checkpoint
-        .entries
-        .iter()
-        .find(|e| e.file == "test.txt")
-        .unwrap();
+    let last_entry = |kind| {
+        checkpoints
+            .iter()
+            .rev()
+            .filter(|cp| cp.kind == kind)
+            .flat_map(|cp| &cp.entries)
+            .find(|entry| entry.file == "test.txt")
+            .unwrap()
+    };
+    let converted = last_entry(CheckpointKind::KnownHuman);
+    assert_eq!(
+        working_log.get_file_version(&converted.blob_sha).unwrap(),
+        lf_with_edit
+    );
 
-    // The key assertion: the AI checkpoint should NOT attribute all lines to AI.
-    // Only the actually-added line should be AI-attributed.
-    let ai_line_attrs: Vec<_> = test_entry
+    let ai_lines: Vec<_> = last_entry(CheckpointKind::AiAgent)
         .line_attributions
         .iter()
-        .filter(|la| is_ai_author_id(&la.author_id))
+        .filter(|attr| is_ai_author_id(&attr.author_id))
+        .flat_map(|attr| attr.start_line..=attr.end_line)
         .collect();
-
-    // Count total lines covered by AI attributions
-    let ai_line_count: u32 = ai_line_attrs
-        .iter()
-        .map(|la| la.end_line - la.start_line + 1)
-        .sum();
-
-    // AI should only attribute 1 line (the new ai_new_line), not all 5 lines.
-    // If the stale CRLF blob caused full re-attribution, ai_line_count would be 5.
-    assert!(
-        ai_line_count <= 2,
-        "AI should attribute at most 1-2 lines (the actual addition), \
-         but attributed {} lines — stale CRLF blob caused full re-attribution. \
-         AI attributions: {:?}, all attributions: {:?}",
-        ai_line_count,
-        ai_line_attrs,
-        test_entry.line_attributions
-    );
+    assert_eq!(ai_lines, vec![5]);
 }
 
 /// Regression test: INITIAL attributions without stored file_blobs are invalid.

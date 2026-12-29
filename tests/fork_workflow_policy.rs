@@ -482,15 +482,41 @@ fn nix_options_match_runtime_configuration() {
         "both Nix modules must document deny-all allowlist semantics"
     );
 
-    for (option, key) in [
-        ("authKeyring", "auth_keyring"),
-        ("transcriptStreaming", "transcript_streaming"),
-        ("transcriptSweep", "transcript_sweep"),
-        ("checkpointDebugLog", "checkpoint_debug_log"),
-        ("bashCheckpointsV2", "bash_checkpoints_v2"),
-        ("daemonLogUpload", "daemon_log_upload"),
-        ("rewriteMetricsEvents", "rewrite_metrics_events"),
+    let mut runtime = serde_json::to_value(git_ai::feature_flags::FeatureFlags::default()).unwrap();
+    let remaining = runtime.as_object_mut().unwrap();
+    let on_off = |enabled| if enabled { "on" } else { "off" };
+    for (option, key, debug, release) in [
+        ("authKeyring", "auth_keyring", false, false),
+        ("sendPackNotesSync", "send_pack_notes_sync", false, false),
+        ("transcriptStreaming", "transcript_streaming", true, true),
+        ("transcriptSweep", "transcript_sweep", true, true),
+        ("checkpointDebugLog", "checkpoint_debug_log", false, false),
+        ("checkpointCapnp", "checkpoint_capnp", false, false),
+        ("bashCheckpointsV2", "bash_checkpoints_v2", false, false),
+        (
+            "whitelistAgentSandboxes",
+            "whitelist_agent_sandboxes",
+            false,
+            false,
+        ),
+        ("daemonLogUpload", "daemon_log_upload", true, true),
+        (
+            "rewriteMetricsEvents",
+            "rewrite_metrics_events",
+            true,
+            false,
+        ),
     ] {
+        let default = if cfg!(debug_assertions) {
+            debug
+        } else {
+            release
+        };
+        assert_eq!(
+            remaining.remove(key),
+            Some(serde_json::Value::Bool(default)),
+            "runtime default for `{key}`"
+        );
         assert_eq!(
             flake.matches(&format!("{option} = mkOption")).count(),
             2,
@@ -503,11 +529,16 @@ fn nix_options_match_runtime_configuration() {
             2,
             "both Nix modules must serialize current option `{option}`"
         );
+        let defaults = format!("{} / {}", on_off(debug), on_off(release));
         assert!(
-            readme.contains(&format!("`featureFlags.{option}`")),
-            "Nix README must list current option `featureFlags.{option}`"
+            readme.contains(&format!("`featureFlags.{option}` | {defaults} |")),
+            "Nix README must list `featureFlags.{option}` with defaults {defaults}"
         );
     }
+    assert!(
+        remaining.is_empty(),
+        "Missing Nix feature flags: {remaining:?}"
+    );
 
     assert!(
         readme.contains("settings.allowRepositories"),

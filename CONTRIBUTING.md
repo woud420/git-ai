@@ -104,6 +104,21 @@ Get-Process git-ai -ErrorAction SilentlyContinue
 
 6. Wait for review from the maintainers
 
+### Required checks on `main`
+
+The [merge rules](https://github.com/woud420/git-ai/rules/30830177) require a
+pull request and four GitHub Actions checks to pass before merge.
+
+- `Format`
+- `Lint (ubuntu-latest)`
+- `Doc`
+- `Test on ubuntu-latest` (the summary of the Ubuntu test jobs)
+
+These checks also run on documentation-only pull requests. When the changed
+paths do not need a build, the workflows skip the expensive steps and still
+report results. If you rename a required job, keep the old check reporting
+until a maintainer updates the ruleset.
+
 ## Code Style
 
 The project uses standard Rust formatting. Please run `make fmt` and `make lint` before committing your changes.

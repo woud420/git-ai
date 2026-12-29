@@ -50,6 +50,11 @@ fn fuzz_rewrite_heavy_seed_99() {
 }
 
 #[test]
+fn fuzz_standard_seed_1798411553736604900() {
+    run_fuzzer(FuzzerConfig::standard(1_798_411_553_736_604_900, 20));
+}
+
+#[test]
 fn fuzz_random() {
     let seed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

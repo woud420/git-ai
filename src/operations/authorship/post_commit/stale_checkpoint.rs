@@ -87,6 +87,12 @@ impl CheckpointEvidence<'_> {
                 continue;
             };
             if content_eq_ignoring_line_endings(observed_content, committed) {
+                // A soft reset can restore a mixed note as INITIAL. Recommitting
+                // that snapshot supplies no new evidence for its untracked lines.
+                if self.initial.files.contains_key(*path) && !history.contains_key(&file.file_path)
+                {
+                    ranges.clear();
+                }
                 continue;
             }
             let parent_content = contents

@@ -891,6 +891,33 @@ fn test_amend_keeps_known_human_credit_of_original_commit() {
     }
 }
 
+/// A soft reset restores the amended commit as pending work. Recommitting
+/// identical bytes must not expand AI credit into the older, untracked line.
+#[test]
+fn soft_reset_recommit_preserves_untracked_line_next_to_amendment() {
+    let repo = TestRepo::new();
+    repo.git(&["commit", "--allow-empty", "-m", "parent"])
+        .unwrap();
+    let path = repo.path().join("test.txt");
+    fs::write(&path, "original\n").unwrap();
+    repo.stage_all_and_commit("original").unwrap();
+
+    fs::write(&path, "agent\noriginal\n").unwrap();
+    repo.git_ai(&["checkpoint", "mock_ai", "test.txt"]).unwrap();
+    repo.git(&["add", "test.txt"]).unwrap();
+    repo.git(&["commit", "--amend", "--no-edit"]).unwrap();
+    let check = || {
+        repo.filename("test.txt")
+            .assert_committed_lines(crate::lines!["agent".ai(), "original".unattributed_human(),]);
+        assert_eq!(attested_lines(&repo, ""), vec![1]);
+    };
+    check();
+
+    repo.git(&["reset", "--soft", "HEAD~1"]).unwrap();
+    repo.git(&["commit", "-m", "recommit"]).unwrap();
+    check();
+}
+
 /// A line the amend itself adds next to an AI edit is recovered exactly as in
 /// an ordinary commit.
 #[test]

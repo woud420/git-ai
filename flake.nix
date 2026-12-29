@@ -382,10 +382,13 @@ GITOGEOF
               let
                 knownFlags = filterAttrs (n: v: v != null) {
                   auth_keyring = cfg.settings.featureFlags.authKeyring;
+                  send_pack_notes_sync = cfg.settings.featureFlags.sendPackNotesSync;
                   transcript_streaming = cfg.settings.featureFlags.transcriptStreaming;
                   transcript_sweep = cfg.settings.featureFlags.transcriptSweep;
                   checkpoint_debug_log = cfg.settings.featureFlags.checkpointDebugLog;
+                  checkpoint_capnp = cfg.settings.featureFlags.checkpointCapnp;
                   bash_checkpoints_v2 = cfg.settings.featureFlags.bashCheckpointsV2;
+                  whitelist_agent_sandboxes = cfg.settings.featureFlags.whitelistAgentSandboxes;
                   daemon_log_upload = cfg.settings.featureFlags.daemonLogUpload;
                   rewrite_metrics_events = cfg.settings.featureFlags.rewriteMetricsEvents;
                 };
@@ -592,6 +595,16 @@ GITOGEOF
                   '';
                 };
 
+                sendPackNotesSync = mkOption {
+                  type = types.nullOr types.bool;
+                  default = null;
+                  description = ''
+                    Send authorship notes after eligible git send-pack operations
+                    when the Git notes backend is active.
+                    Disabled by default in debug and release builds.
+                  '';
+                };
+
                 transcriptStreaming = mkOption {
                   type = types.nullOr types.bool;
                   default = null;
@@ -620,12 +633,32 @@ GITOGEOF
                   '';
                 };
 
+                checkpointCapnp = mkOption {
+                  type = types.nullOr types.bool;
+                  default = null;
+                  description = ''
+                    Use Cap'n Proto for checkpoint delivery. The client falls
+                    back to JSON if the daemon reports an unknown method.
+                    Disabled by default in debug and release builds.
+                  '';
+                };
+
                 bashCheckpointsV2 = mkOption {
                   type = types.nullOr types.bool;
                   default = null;
                   description = ''
                     Route supported Bash checkpoint events through the daemon.
                     Runtime default: disabled in debug and release builds.
+                  '';
+                };
+
+                whitelistAgentSandboxes = mkOption {
+                  type = types.nullOr types.bool;
+                  default = null;
+                  description = ''
+                    Allow the active Trace2 socket in supported agent
+                    sandboxes when running git-ai install-hooks.
+                    Disabled by default in debug and release builds.
                   '';
                 };
 
@@ -742,10 +775,13 @@ GITOGEOF
               let
                 knownFlags = filterAttrs (n: v: v != null) {
                   auth_keyring = cfg.settings.featureFlags.authKeyring;
+                  send_pack_notes_sync = cfg.settings.featureFlags.sendPackNotesSync;
                   transcript_streaming = cfg.settings.featureFlags.transcriptStreaming;
                   transcript_sweep = cfg.settings.featureFlags.transcriptSweep;
                   checkpoint_debug_log = cfg.settings.featureFlags.checkpointDebugLog;
+                  checkpoint_capnp = cfg.settings.featureFlags.checkpointCapnp;
                   bash_checkpoints_v2 = cfg.settings.featureFlags.bashCheckpointsV2;
+                  whitelist_agent_sandboxes = cfg.settings.featureFlags.whitelistAgentSandboxes;
                   daemon_log_upload = cfg.settings.featureFlags.daemonLogUpload;
                   rewrite_metrics_events = cfg.settings.featureFlags.rewriteMetricsEvents;
                 };
@@ -949,6 +985,16 @@ GITOGEOF
                   '';
                 };
 
+                sendPackNotesSync = mkOption {
+                  type = types.nullOr types.bool;
+                  default = null;
+                  description = ''
+                    Send authorship notes after eligible git send-pack operations
+                    when the Git notes backend is active.
+                    Disabled by default in debug and release builds.
+                  '';
+                };
+
                 transcriptStreaming = mkOption {
                   type = types.nullOr types.bool;
                   default = null;
@@ -977,12 +1023,32 @@ GITOGEOF
                   '';
                 };
 
+                checkpointCapnp = mkOption {
+                  type = types.nullOr types.bool;
+                  default = null;
+                  description = ''
+                    Use Cap'n Proto for checkpoint delivery. The client falls
+                    back to JSON if the daemon reports an unknown method.
+                    Disabled by default in debug and release builds.
+                  '';
+                };
+
                 bashCheckpointsV2 = mkOption {
                   type = types.nullOr types.bool;
                   default = null;
                   description = ''
                     Route supported Bash checkpoint events through the daemon.
                     Runtime default: disabled in debug and release builds.
+                  '';
+                };
+
+                whitelistAgentSandboxes = mkOption {
+                  type = types.nullOr types.bool;
+                  default = null;
+                  description = ''
+                    Allow the active Trace2 socket in supported agent
+                    sandboxes when running git-ai install-hooks.
+                    Disabled by default in debug and release builds.
                   '';
                 };
 

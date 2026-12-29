@@ -371,16 +371,21 @@ omitted from the generated JSON, so the runtime default applies.
 
 ### Feature flags
 
-Typed feature flags live under `programs.git-ai.settings.featureFlags`. Their
-Nix default is `null`, which preserves the runtime's build-specific default.
+Typed feature flags live under `programs.git-ai.settings.featureFlags`. Each
+defaults to `null`, so Nix leaves the runtime default in effect unless you set
+the corresponding snake_case key in `extraFlags`. An explicit typed value
+(`true` or `false`) takes precedence over that key.
 
 | Option | Runtime default (debug / release) | Purpose |
 |--------|-----------------------------------|---------|
 | `featureFlags.authKeyring` | off / off | System keyring authentication |
+| `featureFlags.sendPackNotesSync` | off / off | Send authorship notes after eligible `git send-pack` operations with the Git notes backend |
 | `featureFlags.transcriptStreaming` | on / on | Event-driven transcript streaming |
 | `featureFlags.transcriptSweep` | on / on | Periodic discovery of missed transcript data |
 | `featureFlags.checkpointDebugLog` | off / off | Detailed checkpoint debug logging |
+| `featureFlags.checkpointCapnp` | off / off | Use Cap'n Proto for checkpoint delivery to the daemon |
 | `featureFlags.bashCheckpointsV2` | off / off | Daemon-based Bash checkpoint flow |
+| `featureFlags.whitelistAgentSandboxes` | off / off | Allow the active Trace2 socket in supported agent sandboxes during `install-hooks` |
 | `featureFlags.daemonLogUpload` | on / on | Daemon log upload eligibility |
 | `featureFlags.rewriteMetricsEvents` | on / off | Rewrite metrics event emission |
 | `featureFlags.extraFlags` | `{}` | Forward-compatible snake_case boolean flags |

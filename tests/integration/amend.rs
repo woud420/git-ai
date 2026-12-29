@@ -891,6 +891,51 @@ fn test_amend_keeps_known_human_credit_of_original_commit() {
     }
 }
 
+fn assert_autocrlf_amend(known_human: bool) {
+    let repo = TestRepo::new();
+    repo.git(&["config", "core.autocrlf", "true"]).unwrap();
+    repo.git(&["commit", "--allow-empty", "-m", "parent"])
+        .unwrap();
+    let path = repo.path().join("test.txt");
+    fs::write(&path, "existing\r\n").unwrap();
+    if known_human {
+        repo.git_ai(&["checkpoint", "mock_known_human", "test.txt"])
+            .unwrap();
+    }
+    repo.stage_all_and_commit("original").unwrap();
+
+    repo.git_ai(&["checkpoint", "human", "test.txt"]).unwrap();
+    fs::write(&path, "agent-added\r\nexisting\r\n").unwrap();
+    repo.git_ai(&["checkpoint", "mock_ai", "test.txt"]).unwrap();
+    repo.git(&["add", "test.txt"]).unwrap();
+    repo.git(&["commit", "--amend", "--no-edit"]).unwrap();
+
+    let eol = repo.git(&["ls-files", "--eol", "test.txt"]).unwrap();
+    assert!(eol.contains("i/lf") && eol.contains("w/crlf"), "{eol}");
+    let original = if known_human {
+        "existing".human()
+    } else {
+        "existing".unattributed_human()
+    };
+    repo.filename("test.txt")
+        .assert_committed_lines(crate::lines!["agent-added".ai(), original]);
+    if known_human {
+        assert_eq!(attested_lines(&repo, "h_"), vec![2]);
+    } else {
+        assert_eq!(attested_lines(&repo, ""), vec![1]);
+    }
+}
+
+#[test]
+fn amend_with_autocrlf_keeps_unchanged_lines_untracked() {
+    assert_autocrlf_amend(false);
+}
+
+#[test]
+fn amend_with_autocrlf_preserves_known_human_credit() {
+    assert_autocrlf_amend(true);
+}
+
 /// A soft reset restores the amended commit as pending work. Recommitting
 /// identical bytes must not expand AI credit into the older, untracked line.
 #[test]

@@ -436,6 +436,26 @@ mod tests {
     // ====================================================================
 
     #[test]
+    fn ai_checkpoint_preserves_byte_ranges_across_crlf_conversion() {
+        for (old, new) in [
+            ("a\nβ\n", "a\r\nnew\r\nβ\r\n"),
+            ("a\r\nβ\r\n", "a\nnew\nβ\n"),
+            ("a\nβ\r\n", "a\r\nnew\nβ\n"),
+        ] {
+            let beta = old.find('β').unwrap();
+            let prior = [Attribution::new(beta, old.len(), "human".into(), 1)];
+            let updated = AttributionTracker::new()
+                .update_attributions_for_checkpoint(old, new, &prior, "ai", 2, true)
+                .unwrap();
+            let start = new.find("new").unwrap();
+            let end = new.find('β').unwrap();
+            let inserted = Attribution::new(start, end, "ai".into(), 2);
+            let preserved = Attribution::new(end, new.len(), "human".into(), 1);
+            assert_eq!(updated, [inserted, preserved]);
+        }
+    }
+
+    #[test]
     fn crlf_to_lf_same_content_preserves_attributions() {
         // When content only changes line endings (CRLF→LF), attributions should
         // be preserved for the original author, NOT re-attributed.

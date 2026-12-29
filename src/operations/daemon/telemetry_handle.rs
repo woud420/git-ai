@@ -206,14 +206,18 @@ pub fn send_via_daemon(request: &ControlRequest) -> Result<ControlResponse, Stri
 
 /// Submit telemetry envelopes to the daemon over the control socket.
 ///
-/// Fire-and-forget: sends the request but doesn't propagate errors
-/// (silently drops on failure since telemetry is best-effort).
+/// Best effort for the caller. Report explicit refusal and ambiguous
+/// transport errors without resending a possibly committed batch.
 pub fn submit_telemetry(envelopes: Vec<TelemetryEnvelope>) {
     if envelopes.is_empty() {
         return;
     }
     let request = ControlRequest::SubmitTelemetry { envelopes };
-    let _ = send_via_daemon(&request);
+    match send_via_daemon(&request) {
+        Ok(reply) if reply.ok => {}
+        Ok(reply) => tracing::warn!(error = ?reply.error, "daemon refused telemetry"),
+        Err(error) => tracing::debug!(%error, "telemetry delivery unconfirmed"),
+    }
 }
 
 /// Signal the daemon that new notes are pending in `notes-db` and should be

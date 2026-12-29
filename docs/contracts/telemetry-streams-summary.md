@@ -101,6 +101,15 @@ See [telemetry-examples.md](telemetry-examples.md) for anonymized payloads and
   file is unreadable, malformed or the effective period is invalid, cleanup
   skips deletion and retries on a later write. New databases use SQLite FULL
   auto-vacuum. Opening an existing store preserves its current mode.
+- For metric batches, a successful daemon response means the rows committed
+  locally or entered the adjacent `metrics-db.pending` SQLite inbox. The
+  inbox holds the same local event data during writer contention. A full
+  inbox or write failure returns an error. Keep the inbox with its database.
+  The daemon retries pending batches at startup and after contention.
+  A receipt in the same transaction as the metrics prevents a second insert
+  if the daemon exits before deleting the queued copy. Shutdown stops
+  admission and waits for maintenance and replay before releasing ownership.
+  Upload remains independent. An interrupted client may lack confirmation.
 - Run `git-ai metrics-db compact` to apply the running daemon's policy now.
   This deletes expired events even if they were never uploaded, then rebuilds
   the database with FULL auto-vacuum and truncates the write-ahead log. The

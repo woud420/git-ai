@@ -11,6 +11,9 @@ impl DaemonTelemetryWorkerHandle {
         let permit = COMPACT
             .try_acquire()
             .map_err(|_| "metrics compaction is already running")?;
+        if self.admission.as_ref().is_some_and(|a| a.is_closing()) {
+            return Err("metrics writer is shutting down".into());
+        }
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let mut db = writer.lock().map_err(|_| "metrics writer unavailable")?;
@@ -18,5 +21,16 @@ impl DaemonTelemetryWorkerHandle {
         })
         .await
         .map_err(|_| "metrics compaction was interrupted".to_owned())?
+    }
+
+    pub(crate) async fn shutdown_metrics(&self) {
+        let Some(admission) = &self.admission else {
+            return;
+        };
+        // Keep the daemon ownership lock until the old maintenance task and
+        // accepted writers have finished. A failed replay stays durable.
+        let _interrupt = crate::model::repository::metrics_db::EvidenceWrite::begin();
+        admission.stop().await;
+        let _idle = COMPACT.acquire().await;
     }
 }

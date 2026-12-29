@@ -504,6 +504,7 @@ pub(crate) async fn run_daemon(config: DaemonConfig) -> Result<DaemonExitAction,
     });
 
     coordinator.wait_for_shutdown().await;
+    telemetry_handle.shutdown_metrics().await;
 
     // Best-effort wake listeners to allow clean process exit.
     // Connect to each socket to unblock `accept()`.  If the socket files

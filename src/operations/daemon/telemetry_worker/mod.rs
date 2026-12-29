@@ -98,6 +98,7 @@ pub struct DaemonTelemetryWorkerHandle {
     metrics_reingest_tx: tokio::sync::mpsc::UnboundedSender<MetricsReingestRequest>,
     // None only for new_noop() in tests; production always sets Some.
     stores: Option<TelemetryStores>,
+    admission: Option<Arc<admission::Admission>>,
 }
 
 impl DaemonTelemetryWorkerHandle {
@@ -110,6 +111,7 @@ impl DaemonTelemetryWorkerHandle {
             flush_tx,
             metrics_reingest_tx,
             stores: None,
+            admission: None,
         }
     }
 
@@ -117,7 +119,7 @@ impl DaemonTelemetryWorkerHandle {
     pub async fn submit_telemetry(&self, envelopes: Vec<TelemetryEnvelope>) -> Result<(), String> {
         let (buffered_envelopes, metric_events) = split_metric_envelopes(envelopes);
         // A failed metric admission makes the entire request retryable.
-        admission::enqueue(self.stores, metric_events)?;
+        admission::enqueue(self.admission.clone(), metric_events).await?;
         if !buffered_envelopes.is_empty() {
             self.buffer
                 .lock()
@@ -143,6 +145,9 @@ impl DaemonTelemetryWorkerHandle {
 
     /// Request an immediate telemetry flush and wait for the worker to complete.
     pub async fn flush_and_wait(&self) -> Result<FlushStatus, GitAiError> {
+        if let Some(admission) = &self.admission {
+            admission.fence().await.map_err(GitAiError::Generic)?;
+        }
         let (completion_tx, completion_rx) = tokio::sync::oneshot::channel();
         self.flush_tx
             .send(FlushRequest::Await(completion_tx))
@@ -315,6 +320,7 @@ pub fn spawn_telemetry_worker(stores: TelemetryStores) -> DaemonTelemetryWorkerH
         flush_tx,
         metrics_reingest_tx,
         stores: Some(stores),
+        admission: Some(admission::Admission::start(stores.metrics)),
     };
     let daemon_id = daemon_run_id().to_string();
 

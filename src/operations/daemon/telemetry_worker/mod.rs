@@ -3,6 +3,7 @@
 //! Runs inside the daemon process using tokio. Accumulates telemetry envelopes
 //! and CAS payloads, then flushes them to their destinations every 3 seconds.
 
+mod admission;
 mod buffer;
 mod cas_flush;
 mod compaction;
@@ -113,8 +114,10 @@ impl DaemonTelemetryWorkerHandle {
     }
 
     /// Submit telemetry envelopes for batched processing.
-    pub async fn submit_telemetry(&self, envelopes: Vec<TelemetryEnvelope>) {
+    pub async fn submit_telemetry(&self, envelopes: Vec<TelemetryEnvelope>) -> Result<(), String> {
         let (buffered_envelopes, metric_events) = split_metric_envelopes(envelopes);
+        // A failed metric admission makes the entire request retryable.
+        admission::enqueue(self.stores, metric_events)?;
         if !buffered_envelopes.is_empty() {
             self.buffer
                 .lock()
@@ -122,14 +125,7 @@ impl DaemonTelemetryWorkerHandle {
                 .ingest_envelopes(buffered_envelopes);
         }
 
-        if !metric_events.is_empty() {
-            let stores = self.stores;
-            std::mem::drop(tokio::task::spawn_blocking(move || {
-                if let Err(e) = store_metrics_in_db_with(metrics_store(stores), &metric_events) {
-                    tracing::warn!(%e, "telemetry: failed to persist metrics locally");
-                }
-            }));
-        }
+        Ok(())
     }
 
     /// Submit CAS records for batched upload.
@@ -263,7 +259,9 @@ fn submit_daemon_internal_telemetry_with_handle(
 ) {
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
         runtime.spawn(async move {
-            handle.submit_telemetry(envelopes).await;
+            if let Err(error) = handle.submit_telemetry(envelopes).await {
+                tracing::warn!(%error, "daemon telemetry admission failed");
+            }
         });
     } else {
         handle.submit_telemetry_sync(envelopes);

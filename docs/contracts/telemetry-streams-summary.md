@@ -112,6 +112,9 @@ See [telemetry-examples.md](telemetry-examples.md) for anonymized payloads and
   at least twice the file size in free space. Deletion commits first. If
   rebuilding runs out of space or another reader blocks WAL truncation,
   the database remains usable. Free space or close the reader and retry.
+  A transcript write or an incoming session with external evidence can
+  interrupt VACUUM so attribution can use the new evidence. The prune has
+  already committed. Retry the command when transcript activity subsides.
   Compaction affects only metrics events, leaving the other stores alone.
 
 Do not delete either database as routine troubleshooting. Removing the streams

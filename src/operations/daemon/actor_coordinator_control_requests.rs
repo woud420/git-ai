@@ -74,12 +74,13 @@ impl ActorDaemonCoordinator {
                     .map(|v| ControlResponse::ok(None, Some(v)))
                     .map_err(GitAiError::from)
                 }),
-            ControlRequest::SubmitTelemetry { envelopes } => {
-                if let Some(worker) = &self.telemetry_worker {
-                    worker.submit_telemetry(envelopes).await;
-                }
-                Ok(ControlResponse::ok(None, None))
-            }
+            ControlRequest::SubmitTelemetry { envelopes } => match &self.telemetry_worker {
+                Some(worker) => match worker.submit_telemetry(envelopes).await {
+                    Ok(()) => Ok(ControlResponse::ok(None, None)),
+                    Err(error) => Ok(ControlResponse::err(error)),
+                },
+                None => Ok(ControlResponse::err("telemetry worker is not available")),
+            },
             ControlRequest::SubmitCas { records } => {
                 if let Some(worker) = &self.telemetry_worker {
                     worker.submit_cas(records).await;

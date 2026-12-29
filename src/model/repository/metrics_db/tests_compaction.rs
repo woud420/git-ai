@@ -97,3 +97,25 @@ fn refuse_to_compact_a_fallback_database() {
     assert!(db.open_recovery_reader(&other).is_err());
     assert!(!other.exists());
 }
+
+#[test]
+fn busy_checkpoint_restores_writer_timeout() {
+    let (mut db, dir) = create_test_db();
+    let reader = db
+        .open_recovery_reader(&dir.path().join("test-metrics.db"))
+        .unwrap();
+    db.conn.busy_timeout(Duration::from_millis(125)).unwrap();
+    reader
+        .conn
+        .execute_batch("BEGIN; SELECT count(*) FROM metrics;")
+        .unwrap();
+    let error = db
+        .compact_with(30, |conn| conn.execute_batch("VACUUM"))
+        .unwrap_err();
+    assert!(error.contains("WAL is busy"), "{error}");
+    let timeout: i64 = db
+        .conn
+        .pragma_query_value(None, "busy_timeout", |r| r.get(0))
+        .unwrap();
+    assert_eq!(timeout, 125);
+}

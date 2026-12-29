@@ -238,8 +238,14 @@ pub(crate) fn post_conflict_resolution_working_log(
 }
 
 pub fn apply_checkpoint_side_effect(mut request: CheckpointRequest) -> Result<(), GitAiError> {
+    apply_checkpoint_request(&mut request).map(drop)
+}
+
+pub(super) fn apply_checkpoint_request(
+    request: &mut CheckpointRequest,
+) -> Result<Option<u64>, GitAiError> {
     if request.files.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
 
     let repo_work_dir = &request.files[0].repo_work_dir;
@@ -260,13 +266,13 @@ pub fn apply_checkpoint_side_effect(mut request: CheckpointRequest) -> Result<()
     let repo = repo?;
     let author = repo.effective_author_identity().formatted_or_unknown();
 
-    let resolved = resolve_checkpoint_request(&repo, &mut request)?;
+    let resolved = resolve_checkpoint_request(&repo, request)?;
     let Some(resolved) = resolved else {
-        return Ok(());
+        return Ok(None);
     };
 
     super::stranded_working_log::recover(&repo, &resolved.base_commit, None)?;
-    crate::operations::daemon::checkpoint::execute_resolved_checkpoint_from_daemon(
+    super::checkpoint::apply_resolved_checkpoint(
         &repo,
         &author,
         request.checkpoint_kind,

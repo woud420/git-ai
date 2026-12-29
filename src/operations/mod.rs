@@ -2,6 +2,7 @@
 
 pub mod authorship;
 pub mod ci;
+pub mod codex_turns;
 pub mod commands;
 pub(crate) mod commit_links;
 pub mod daemon;

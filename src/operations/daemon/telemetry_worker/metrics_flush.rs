@@ -1,6 +1,6 @@
 //! Metrics persistence and upload flush logic.
 
-use super::{DaemonTelemetryWorkerHandle, MetricsDbHandle, TelemetryStores};
+use super::{DaemonTelemetryWorkerHandle, LocalMetricBatch, MetricsDbHandle, TelemetryStores};
 use crate::clients::api::metrics::{MetricsUploadResponse, metrics_upload_allowed};
 use crate::clients::api::{ApiClient, ApiContext};
 use crate::config::Config;
@@ -81,7 +81,13 @@ pub(super) fn store_metrics_in_db_with(
         .iter()
         .map(serde_json::to_string)
         .collect::<Result<_, _>>()?;
-    store_metric_jsons_in_db_with(db, &event_jsons)
+    store_metric_jsons_in_db_with(
+        db,
+        LocalMetricBatch {
+            events: event_jsons,
+            codex_items: None,
+        },
+    )
 }
 
 impl DaemonTelemetryWorkerHandle {
@@ -100,7 +106,7 @@ impl DaemonTelemetryWorkerHandle {
 
     pub(crate) fn persist_metric_jsons_blocking(
         &self,
-        event_jsons: &[String],
+        event_jsons: LocalMetricBatch,
     ) -> Result<Vec<i64>, GitAiError> {
         let _priority = crate::model::repository::metrics_db::EvidenceWrite::begin();
         store_metric_jsons_in_db_with(metrics_store(self.stores), event_jsons)
@@ -109,15 +115,15 @@ impl DaemonTelemetryWorkerHandle {
 
 fn store_metric_jsons_in_db_with(
     db: Result<MetricsDbHandle, GitAiError>,
-    event_jsons: &[String],
+    batch: LocalMetricBatch,
 ) -> Result<Vec<i64>, GitAiError> {
-    if event_jsons.is_empty() {
+    if batch.events.is_empty() {
         return Ok(Vec::new());
     }
     let mut db_lock = db?
         .lock()
         .map_err(|_| PersistenceError::LockPoisoned { what: "metrics DB" })?;
-    db_lock.insert_events(event_jsons)
+    db_lock.insert_with_items(&batch.events, None, batch.codex_items.as_ref())
 }
 
 pub(super) fn flush_pending_metrics(stores: TelemetryStores) {

@@ -26,6 +26,10 @@ impl RepositoryPolicyLocation {
         &self.canonical_workdir
     }
 
+    pub(crate) fn common_dir(&self) -> &Path {
+        &self.git_common_dir
+    }
+
     pub(crate) fn working_logs_dir(&self) -> PathBuf {
         super::worktree_storage_ai_dir(&self.git_dir, &self.git_common_dir).join("working_logs")
     }

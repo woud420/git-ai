@@ -9,6 +9,7 @@ use rusqlite::Connection;
 use std::sync::{Mutex, OnceLock};
 
 mod backfill;
+pub(crate) mod checkpoint_turns;
 mod compaction;
 mod dequeue;
 mod event_writes;

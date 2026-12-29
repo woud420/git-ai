@@ -6,6 +6,7 @@
 mod admission;
 mod buffer;
 mod cas_flush;
+mod checkpoint_turns;
 mod compaction;
 mod daemon_log_upload;
 mod metrics_flush;
@@ -90,9 +91,17 @@ pub struct TelemetryStores {
     pub internal: InternalDbHandle,
 }
 
+/// The optional local evidence indexes these exact rows. Keep them together
+/// until the writer assigns their SQLite IDs in a single transaction.
+pub(crate) struct LocalMetricBatch {
+    pub events: Vec<String>,
+    pub codex_items: Option<crate::model::repository::metrics_db::checkpoint_turns::ItemBatch>,
+}
+
 /// Handle for submitting telemetry directly within the daemon process.
 #[derive(Clone)]
 pub struct DaemonTelemetryWorkerHandle {
+    checkpoint_tx: Option<tokio::sync::mpsc::Sender<checkpoint_turns::Message>>,
     buffer: Arc<Mutex<TelemetryBuffer>>,
     flush_tx: tokio::sync::mpsc::UnboundedSender<FlushRequest>,
     metrics_reingest_tx: tokio::sync::mpsc::UnboundedSender<MetricsReingestRequest>,
@@ -110,6 +119,7 @@ impl DaemonTelemetryWorkerHandle {
             buffer: Arc::new(Mutex::new(TelemetryBuffer::new())),
             flush_tx,
             metrics_reingest_tx,
+            checkpoint_tx: None,
             stores: None,
             admission: None,
         }
@@ -148,6 +158,7 @@ impl DaemonTelemetryWorkerHandle {
         if let Some(admission) = &self.admission {
             admission.fence().await.map_err(GitAiError::Generic)?;
         }
+        self.drain_checkpoint_turns().await;
         let (completion_tx, completion_rx) = tokio::sync::oneshot::channel();
         self.flush_tx
             .send(FlushRequest::Await(completion_tx))
@@ -316,6 +327,7 @@ pub fn spawn_telemetry_worker(stores: TelemetryStores) -> DaemonTelemetryWorkerH
     let (flush_tx, flush_rx) = tokio::sync::mpsc::unbounded_channel();
     let (metrics_reingest_tx, metrics_reingest_rx) = tokio::sync::mpsc::unbounded_channel();
     let handle = DaemonTelemetryWorkerHandle {
+        checkpoint_tx: Some(checkpoint_turns::spawn(stores.metrics)),
         buffer: buffer.clone(),
         flush_tx,
         metrics_reingest_tx,

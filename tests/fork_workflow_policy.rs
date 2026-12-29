@@ -490,6 +490,12 @@ fn nix_options_match_runtime_configuration() {
         ("sendPackNotesSync", "send_pack_notes_sync", false, false),
         ("transcriptStreaming", "transcript_streaming", true, true),
         ("transcriptSweep", "transcript_sweep", true, true),
+        (
+            "codexCheckpointTurns",
+            "codex_checkpoint_turns",
+            false,
+            false,
+        ),
         ("checkpointDebugLog", "checkpoint_debug_log", false, false),
         ("checkpointCapnp", "checkpoint_capnp", false, false),
         ("bashCheckpointsV2", "bash_checkpoints_v2", false, false),

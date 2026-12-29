@@ -19,8 +19,8 @@ pub(crate) struct SkillSummary {
     pub skills: Vec<SkillFrequency>,
 }
 
-#[derive(Serialize)]
-pub(crate) struct TurnSkill {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TurnSkill {
     pub scope: String,
     pub name: String,
     pub workspace: String,
@@ -34,6 +34,24 @@ pub(crate) struct TurnSkill {
     pub declared_version: Option<String>,
 }
 
+impl TurnSkill {
+    pub(super) fn from_row(r: &rusqlite::Row<'_>, start: usize) -> rusqlite::Result<Self> {
+        Ok(Self {
+            scope: r.get(start)?,
+            name: r.get(start + 1)?,
+            workspace: r.get(start + 2)?,
+            project: r.get(start + 3)?,
+            prompt_id: r.get(start + 4)?,
+            observed_at_ms: r.get(start + 5)?,
+            explicit: r.get(start + 6)?,
+            implicit: r.get(start + 7)?,
+            location: r.get(start + 8)?,
+            content_sha256: r.get(start + 9)?,
+            declared_version: r.get(start + 10)?,
+        })
+    }
+}
+
 impl MetricsDatabase {
     pub(crate) fn codex_skill_summary(
         &self,
@@ -44,11 +62,20 @@ impl MetricsDatabase {
     ) -> rusqlite::Result<SkillSummary> {
         const FILTER: &str = "FROM skill_turns WHERE agent = 'codex'
                 AND observed_at_ms BETWEEN ?1 AND ?2
-                AND (?3 IS NULL OR workspace = ?3) AND (?4 IS NULL OR project = ?4)";
+                AND (?3 IS NULL OR workspace = ?3) AND (?4 IS NULL OR project IN (?4, ?5))";
         // The collector may commit new turns between queries. Count prompt links
         // and skill uses against the same snapshot.
         let tx = self.conn.unchecked_transaction()?;
-        let filter = params![since_ms, until_ms, workspace, project];
+        // Keep the project spelling used by older imports alongside the
+        // canonical path used by new captures. IN counts each row just once.
+        let canonical = project.and_then(|p| std::path::Path::new(p).canonicalize().ok());
+        let filter = params![
+            since_ms,
+            until_ms,
+            workspace,
+            project,
+            canonical.as_deref().and_then(std::path::Path::to_str)
+        ];
         let skills = tx
             .prepare(&format!(
                 "SELECT skill_scope, skill_name, count(*), max(observed_at_ms) {FILTER}
@@ -88,21 +115,7 @@ impl MetricsDatabase {
              FROM skill_turns WHERE agent = 'codex' AND conversation_id = ?1 AND turn_id = ?2
              ORDER BY skill_scope, skill_name",
             )?
-            .query_map(params![conversation, turn], |r| {
-                Ok(TurnSkill {
-                    scope: r.get(0)?,
-                    name: r.get(1)?,
-                    workspace: r.get(2)?,
-                    project: r.get(3)?,
-                    prompt_id: r.get(4)?,
-                    observed_at_ms: r.get(5)?,
-                    explicit: r.get(6)?,
-                    implicit: r.get(7)?,
-                    location: r.get(8)?,
-                    content_sha256: r.get(9)?,
-                    declared_version: r.get(10)?,
-                })
-            })?
+            .query_map(params![conversation, turn], |r| TurnSkill::from_row(r, 0))?
             .collect()
     }
 }

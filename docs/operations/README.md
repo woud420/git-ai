@@ -95,6 +95,43 @@ recorded history and returns location, full SHA-256 and declared version when
 available. JSON timestamps are Unix milliseconds. Empty results have zero
 counts or an empty skill list.
 
+## Local Codex checkpoint links
+
+Turn links are off by default. To collect new links for repositories in
+`allowed_repositories`, enable the feature before editing with Codex.
+Keep transcript streaming enabled and let the hooks register the local rollout.
+
+```sh
+git-ai config set feature_flags.codex_checkpoint_turns true
+git-ai await
+```
+
+The local metrics database keeps the applied checkpoint and the completed
+rollout item separately. The `codex_checkpoint_turns` view matches the
+worktree, project, conversation and tool-use ID. A successful edit of the
+expected kind supplies the turn and, when consistent, its interval in Unix
+milliseconds. The [capture fixtures](../../tests/fixtures/codex-checkpoint-turns/README.md)
+show two turns committed together, including one patch spanning two files.
+
+Readers use `operations::codex_turns::lookup` with a worktree and the Git AI
+session and trace pairs from the note. A verified link includes any native
+skill observations for that conversation and turn in the same worktree.
+Missing skill coverage is unknown. This evidence cannot show that a specific
+skill wrote a line. Blame output and the notes themselves are unchanged.
+
+When the post-tool hook also supplies a turn ID, it must agree with the
+completion. The projection adds no upload events or note fields.
+Old metrics lack the required scope and delivery evidence,
+so enabling collection does not backfill them. A missed checkpoint notification,
+missing rollout or conflicting evidence leaves the turn unresolved. Authorship
+does not depend on these links.
+
+Use `git-ai config set feature_flags.codex_checkpoint_turns false` to disable
+collection and lookup. Removing a repository from the allowlist also denies
+access. Neither action erases existing rows. Links expire with the earlier
+source under `metrics_retention_days` (365 by default). Reads apply the cutoff
+even before the next cleanup.
+
 ## Local MCP usage
 
 `git-ai usage --mcp --period 7d` reports observed Codex and Claude Code tool

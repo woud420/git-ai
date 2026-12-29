@@ -124,6 +124,23 @@ impl AgentPreset for CodexPreset {
         if let Some(ref tp) = transcript_path {
             metadata.insert("transcript_path".to_string(), tp.clone());
         }
+        // Evidence only. An older hook can omit this field. A supplied ID
+        // must agree with the completed item before blame shows a turn.
+        if hook_event == Some("PostToolUse")
+            && let Some(turn) = data.get("turn_id")
+            && crate::config::Config::get()
+                .feature_flags()
+                .codex_checkpoint_turns
+        {
+            let turn = turn
+                .as_str()
+                .filter(|s| crate::operations::commit_links::native_id(s))
+                .unwrap_or_default();
+            metadata.insert(
+                crate::operations::codex_turns::HOOK_TURN.into(),
+                turn.into(),
+            );
+        }
 
         let model = parse::optional_str(&data, "model")
             .unwrap_or("unknown")

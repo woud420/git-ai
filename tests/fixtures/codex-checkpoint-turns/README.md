@@ -124,5 +124,6 @@ gmake test CARGO_TEST_ARGS='--test integration' TEST_FILTER=codex_checkpoint_tur
 
 The [integration test](../../integration/codex_checkpoint_turns.rs) replays both
 completed transcripts, applies the file states between hooks and checks the
-persisted events and committed ranges using fresh trace IDs. These are fixture
-checks. Persistent turn lookup and blame output remain separate work.
+persisted events, committed ranges and [local checkpoint links](../../../docs/operations/README.md#local-codex-checkpoint-links)
+using fresh trace IDs. The SQLite tests also replay opposite arrival orders
+across restarts and invalidate conflicting matches. Blame output is separate work.

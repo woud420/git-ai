@@ -54,7 +54,9 @@ impl MetricsDatabase {
                     prompt_id = excluded.prompt_id,
                     location = excluded.location,
                     content_sha256 = excluded.content_sha256,
-                    declared_version = excluded.declared_version",
+                    declared_version = excluded.declared_version
+                  WHERE skill_turns.project = excluded.project
+                    AND skill_turns.workspace = excluded.workspace",
             )?;
             for row in rows {
                 let definition = row.definition.as_ref();

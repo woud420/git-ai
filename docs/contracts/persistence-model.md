@@ -35,7 +35,7 @@ configuration. Exact resolution belongs to each owner's constructor.
 | Store | Default path / schema | Access and writers |
 |---|---|---|
 | Notes | `~/.git-ai/internal/notes-db`, v2 | `NotesDatabase::global()` mutex; notes-store local/queue writes, cache imports and notes flush. |
-| Metrics | `~/.git-ai/internal/metrics-db`, v7 | `MetricsDatabase::global()` mutex; event writers, telemetry/recovery and reingestion. |
+| Metrics | `~/.git-ai/internal/metrics-db`, v9 | `MetricsDatabase::global()` mutex; event writers, telemetry/recovery and reingestion. |
 | Pending metrics | `~/.git-ai/internal/metrics-db.pending`, created on contention | The daemon stages accepted batches with FULL synchronous writes. One replay worker transfers the oldest batch and its receipt together into the metrics DB before retiring that batch. |
 | Internal | `~/.git-ai/internal/db`, v3 | `InternalDatabase::global()` mutex; compatibility prompt/CAS paths. |
 | [Session links](../operations/commit-links.md) | `~/.git-ai/internal/commit-links.db`, v1 | Per-operation WAL connections with full synchronous writes. Capture follows note success. An independent worker persists prepared events and delivery outcomes. |
@@ -84,6 +84,15 @@ Reasoning is already in output. An unknown price is NULL. Replay of an
 unchanged entry preserves its initial estimate. No raw records, provider IDs
 or source paths are required. This storage layer starts no worker and leaves
 `git-ai usage` on the existing calculation.
+
+## Local Codex turn context
+
+Metrics schema 8 pairs applied `codex_checkpoints` with `codex_completed_items`
+in the `codex_checkpoint_turns` view. The worktree, common Git directory,
+session and trace select the checkpoint. Conversation and tool-use ID select
+the completion. `codex_turn_scopes` invalidates inconsistent worktree evidence.
+Schema 9 also checks a supplied post-hook turn ID. A missing side never
+triggers a session-wide or time-based guess.
 
 ## Notes write/fallback contract
 

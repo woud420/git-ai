@@ -405,20 +405,20 @@ impl ActorDaemonCoordinator {
                     let should_log_completion = true; // Always log for test sync
                     tracing::info!(kind = %checkpoint_kind_str, repo = %repo_wd, "checkpoint start");
                     let checkpoint_start = std::time::Instant::now();
+                    let mut applied_at = None;
                     let checkpoint_request = {
                         let future = async {
-                            if !repo_wd.is_empty() {
-                                let ack =
-                                    self.coordinator.apply_checkpoint(Path::new(&repo_wd)).await;
-                                match ack {
-                                    Ok(ack) => {
-                                        apply_checkpoint_side_effect(*request).map(|_| ack.seq)
-                                    }
-                                    Err(error) => Err(error),
-                                }
+                            let seq = if repo_wd.is_empty() {
+                                0
                             } else {
-                                apply_checkpoint_side_effect(*request).map(|_| 0)
-                            }
+                                self.coordinator
+                                    .apply_checkpoint(Path::new(&repo_wd))
+                                    .await?
+                                    .seq
+                            };
+                            applied_at =
+                                side_effect_helpers::apply_checkpoint_request(&mut request)?;
+                            Ok(seq)
                         };
                         let caught = std::panic::AssertUnwindSafe(future);
                         futures::FutureExt::catch_unwind(caught).await
@@ -530,6 +530,11 @@ impl ActorDaemonCoordinator {
                     }
                     if let Some(respond_to) = respond_to {
                         let _ = respond_to.send(result);
+                    }
+                    // Only an applied edit can supply a link. The optional worker
+                    // gets no file contents and cannot delay the response.
+                    if let (Some(ts), Some(worker)) = (applied_at, &self.telemetry_worker) {
+                        worker.queue_codex_checkpoint(family, *request, ts);
                     }
                 }
                 FamilySequencerEntry::Canceled => {}

@@ -64,7 +64,7 @@ jobs:
         if: steps.changes.outputs.skip != 'true'
 
   lint:
-    name: Rust compatibility (${{ matrix.os }})
+    name: Lint (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -113,9 +113,8 @@ jobs:
         shell: bash
         run: python3 -m unittest discover -s scripts/ci -p 'test_*.py'
 
-      # Linux runs Clippy in the standalone Lint job.
       - run: make lint
-        if: matrix.os != 'ubuntu-latest' && steps.changes.outputs.skip != 'true'
+        if: steps.changes.outputs.skip != 'true'
 
   doc:
     name: Doc

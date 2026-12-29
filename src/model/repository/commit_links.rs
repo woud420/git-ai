@@ -56,15 +56,14 @@ pub(crate) enum Delivery<'a> {
 
 impl Outbox {
     pub fn open(path: &Path) -> Result<Self> {
+        // Even the cache pragma can read the schema. Serialize setup from
+        // that first read through COMMIT to avoid competing WAL upgrades
+        // and concurrent attempts to create the schema.
+        static SETUP: Mutex<()> = Mutex::new(());
+        let _setup = sqlite::poisoned_lock(&SETUP);
         let conn = sqlite::open_with_memory_limits(path)?;
         conn.busy_timeout(Duration::from_millis(500))?;
-        {
-            // Two connections switching the daemon's new outbox to WAL can
-            // deadlock on lock upgrades. SQLite then skips the busy timeout.
-            static SETUP: Mutex<()> = Mutex::new(());
-            let _setup = sqlite::poisoned_lock(&SETUP);
-            conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
-        }
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         match version {
             0 => conn.execute_batch(
@@ -104,6 +103,10 @@ impl Outbox {
         time: &str,
         links: &[Link],
     ) -> Result<()> {
+        // The daemon has one outbox. Queue local captures here so a slow
+        // commit cannot exhaust the next capture's SQLite busy timeout.
+        static CAPTURE: Mutex<()> = Mutex::new(());
+        let _capture = sqlite::poisoned_lock(&CAPTURE);
         // Reserve the writer before reading. A deferred WAL snapshot cannot
         // wait for a concurrent delivery to finish when upgraded to a write.
         let tx = self
@@ -300,7 +303,8 @@ mod tests {
             let start = std::sync::Barrier::new(2);
             let capture = |sha| {
                 start.wait();
-                Outbox::open(&path)?.capture("endpoint", "repo", "root", "1", &[link(sha)])
+                let mut db = Outbox::open(&path).expect("open the outbox");
+                db.capture("endpoint", "repo", "root", "1", &[link(sha)])
             };
             std::thread::scope(|scope| -> Result<()> {
                 let other = scope.spawn(|| capture("second"));
@@ -309,6 +313,54 @@ mod tests {
             })?;
             assert_eq!(Outbox::inspect(&path, "endpoint")?.remaining, 2);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn simultaneous_captures_do_not_depend_on_sqlite_waiting() -> Result<()> {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("links.db");
+        let mut first = Outbox::open(&path)?;
+        let mut second = Outbox::open(&path)?;
+        // Model a slow writer exhausting the other connection's busy timeout
+        // without making the test depend on wall-clock delays.
+        first.0.busy_timeout(Duration::ZERO)?;
+        second.0.busy_timeout(Duration::ZERO)?;
+        let start = std::sync::Barrier::new(2);
+        let capture = |db: &mut Outbox, sha| {
+            start.wait();
+            db.capture("endpoint", "repo", "root", "1", &[link(sha)])
+        };
+        std::thread::scope(|scope| -> Result<()> {
+            let other = scope.spawn(|| capture(&mut second, "second"));
+            capture(&mut first, "first")?;
+            other.join().unwrap()
+        })?;
+        drop((first, second));
+
+        let batch = Outbox::open(&path)?.next("endpoint", "key", 0)?.unwrap();
+        let mut shas: Vec<_> = batch.rows.iter().map(|row| row.link.sha.as_str()).collect();
+        shas.sort_unstable();
+        assert_eq!(shas, ["first", "second"]);
+        Ok(())
+    }
+
+    #[test]
+    fn capture_reports_persistent_writer_contention() -> Result<()> {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("links.db");
+        let mut capture = Outbox::open(&path)?;
+        let writer = Outbox::open(&path)?;
+        writer.0.execute_batch("BEGIN IMMEDIATE")?;
+        let error = capture
+            .capture("endpoint", "repo", "root", "1", &[link("first")])
+            .unwrap_err();
+        assert_eq!(
+            error.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DatabaseBusy)
+        );
+        writer.0.execute_batch("ROLLBACK")?;
+        assert_eq!(capture.status("endpoint")?.remaining, 0);
         Ok(())
     }
 

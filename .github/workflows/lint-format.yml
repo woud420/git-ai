@@ -10,6 +10,8 @@ on:
     paths:
       - 'src/**'
       - 'tests/**'
+      - 'tools/checkpoint-schema/**'
+      - 'tools/module-graph/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'Makefile'

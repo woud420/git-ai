@@ -31,7 +31,8 @@ def can_skip(suite: str, paths: list[str] | None) -> bool:
     if paths is None or suite not in {"lint", "test"}:
         return False
     workflow = "lint-format" if suite == "lint" else "test"
-    roots = COMMON + (("scripts/ci/",) if suite == "lint" else ("scripts/",))
+    lint_roots = ("scripts/ci/", "tools/checkpoint-schema/", "tools/module-graph/")
+    roots = COMMON + (lint_roots if suite == "lint" else ("scripts/",))
     return not any(
         path.startswith(roots)
         or path in FILES

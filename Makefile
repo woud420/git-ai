@@ -83,7 +83,9 @@ test-fuzz-marathon:
 	cargo test $(CARGO_TEST_ARGS) fuzz_marathon_ -- --test-threads $(TEST_THREADS) $(TEST_BINARY_ARGS) --ignored
 
 lint:
-	cargo clippy --all-targets -- -D warnings
+	cargo clippy --locked --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path tools/checkpoint-schema/Cargo.toml --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path tools/module-graph/Cargo.toml --all-targets -- -D warnings
 
 check-windows:
 	cargo check --all-targets --target x86_64-pc-windows-gnu
@@ -120,3 +122,15 @@ check:
 	$(MAKE) lint
 	$(MAKE) format-check
 	$(MAKE) test
+
+.PHONY: lint-tools static-checks lint-all
+lint-all static-checks: export PATH := $(CURDIR)/ci/lint/.tools/bin:$(CURDIR)/ci/lint/.tools/capnproto/bin:$(PATH)
+
+lint-tools:
+	bash ci/lint/setup.sh
+
+static-checks:
+	bash ci/lint/checks.sh
+
+lint-all: static-checks lint schema-check
+	bash ci/lint/policies.sh

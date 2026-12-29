@@ -39,6 +39,8 @@ class PullRequestChecks(unittest.TestCase):
             (".github/actions/setup-gnu-make/action.yml", False, False),
             (".github/workflows/lint-format.yml", False, True),
             (".github/workflows/test.yml", True, False),
+            ("tools/checkpoint-schema/Cargo.lock", False, True),
+            ("tools/module-graph/src/main.rs", False, True),
             ("scripts/release.sh", True, False),
             ("scripts/ci/pr_paths.py", False, False),
         ]

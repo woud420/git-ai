@@ -114,9 +114,9 @@ const GNU_MAKE_SETUP_ACTION: &str = ".github/actions/setup-gnu-make/action.yml";
 const REPOSITORY_RUST_MINIMUM: &str = "1.100.0";
 const GNU_MAKE_SETUP_USE: &str = "uses: ./.github/actions/setup-gnu-make";
 const GNU_MAKE_WORKFLOWS: &[(&str, usize)] = &[
-    (".github/workflows/checkpoint-schema.yml", 1),
     (".github/workflows/e2e-tests.yml", 1),
     (".github/workflows/lint-format.yml", 3),
+    (".github/workflows/lint.yml", 1),
     (".github/workflows/test.yml", 1),
 ];
 const GRAPHITE_SCAN_EXCEPTIONS: &[&str] = &[

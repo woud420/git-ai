@@ -22,6 +22,8 @@ mod token_usage;
 pub use token_usage::TokenBatch;
 mod types;
 mod upload_queue;
+mod vacuum;
+pub(crate) use vacuum::EvidenceWrite;
 
 pub(crate) use event_writes::METADATA_BACKFILL_BATCH_SIZE;
 pub(crate) use reingestion::MetricsReingestScope;

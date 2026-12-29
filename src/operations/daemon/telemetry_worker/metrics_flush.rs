@@ -102,6 +102,7 @@ impl DaemonTelemetryWorkerHandle {
         &self,
         event_jsons: &[String],
     ) -> Result<Vec<i64>, GitAiError> {
+        let _priority = crate::model::repository::metrics_db::EvidenceWrite::begin();
         store_metric_jsons_in_db_with(metrics_store(self.stores), event_jsons)
     }
 }

@@ -53,13 +53,13 @@ impl MetricsDatabase {
         if RECOVERY.get().is_none() {
             return Err("metrics recovery reader unavailable. Check the metrics database and restart the daemon.".into());
         }
-        self.compact_with(days, |conn| conn.execute_batch("VACUUM"))
+        self.compact_with(days, super::vacuum::rebuild)
     }
 
     pub(super) fn compact_with(
         &mut self,
         days: u32,
-        vacuum: impl FnOnce(&Connection) -> rusqlite::Result<()>,
+        vacuum: impl FnOnce(&mut Connection) -> rusqlite::Result<()>,
     ) -> Result<MetricsCompaction, String> {
         if days == 0 {
             return Err("metrics_retention_days must be positive".into());
@@ -85,14 +85,10 @@ impl MetricsDatabase {
         self.conn
             .pragma_update(None, "temp_store", "FILE")
             .map_err(sql_error)?;
-        let rebuilt = vacuum(&self.conn);
+        let rebuilt = vacuum(&mut self.conn);
         let restored = self.conn.pragma_update(None, "temp_store", previous);
         rebuilt.and(restored).map_err(sql_error)?;
-        let busy: i64 = self
-            .conn
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
-            .map_err(sql_error)?;
-        if busy != 0 {
+        if !super::vacuum::checkpoint(&self.conn).map_err(sql_error)? {
             return Err(format!(
                 "deleted {deleted} event(s), but the WAL is busy. Close other readers and retry compaction."
             ));
@@ -102,7 +98,11 @@ impl MetricsDatabase {
 }
 
 fn storage_error(error: rusqlite::Error, deleted: usize) -> String {
-    if error.sqlite_error_code() == Some(ErrorCode::DiskFull) {
+    if error.sqlite_error_code() == Some(ErrorCode::OperationInterrupted) {
+        format!(
+            "deleted {deleted} event(s), but compaction yielded to recovery evidence. Retry `git-ai metrics-db compact` when idle."
+        )
+    } else if error.sqlite_error_code() == Some(ErrorCode::DiskFull) {
         format!(
             "disk full after deleting {deleted} event(s). Free at least twice the database size and retry `git-ai metrics-db compact`."
         )

@@ -469,3 +469,5 @@ fn test_session_event_recovery_rejects_time_only_sessions() {
 
 // Preserve existing test names and exact filters while separating recovery responsibilities.
 include!("session_event_attribution/commit_metadata.rs");
+
+mod vacuum;

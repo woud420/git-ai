@@ -76,6 +76,25 @@ fn await_flush_collects_notes_and_metrics_status() {
 }
 
 #[tokio::test]
+async fn rejected_mixed_submission_does_not_enqueue_messages() {
+    let handle = DaemonTelemetryWorkerHandle::new_noop();
+    let event = serde_json::from_value(serde_json::json!({
+        "t": 1, "e": 5, "a": {}, "v": {}
+    }))
+    .unwrap();
+    let result = handle
+        .submit_telemetry(vec![
+            test_message_envelope("must not be queued twice on retry"),
+            TelemetryEnvelope::Metrics {
+                events: vec![event],
+            },
+        ])
+        .await;
+    assert!(result.is_err());
+    assert!(handle.buffer.lock().await.messages.is_empty());
+}
+
+#[tokio::test]
 async fn submit_daemon_internal_telemetry_spawns_when_runtime_exists() {
     let handle = DaemonTelemetryWorkerHandle::new_noop();
     let guard = handle.buffer.lock().await;

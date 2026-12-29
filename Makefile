@@ -122,3 +122,15 @@ check:
 	$(MAKE) lint
 	$(MAKE) format-check
 	$(MAKE) test
+
+.PHONY: lint-tools static-checks lint-all
+lint-all static-checks: export PATH := $(CURDIR)/ci/lint/.tools/bin:$(CURDIR)/ci/lint/.tools/capnproto/bin:$(PATH)
+
+lint-tools:
+	bash ci/lint/setup.sh
+
+static-checks:
+	bash ci/lint/checks.sh
+
+lint-all: static-checks lint schema-check
+	bash ci/lint/policies.sh

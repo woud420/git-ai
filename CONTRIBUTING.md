@@ -124,6 +124,13 @@ until a maintainer updates the ruleset.
 The project uses standard Rust formatting. Please run `make fmt` and `make lint` before committing your changes.
 
 
+## Local lint checks
+
+Run `make lint-tools` once per checkout and after tool updates, then `make lint-all` for
+the same checks as the Lint job. Use GNU Make 4.4.1+, the repository MSRV with Clippy,
+Python 3 and Node 26. Setup builds Cap'n Proto 1.5.0 if missing. The job includes the
+schema, OpenCode type check and focused Rust policy tests.
+
 ## Getting Help
 
 For questions about this fork, open a

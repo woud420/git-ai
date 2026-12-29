@@ -11,11 +11,11 @@
     ]
   },
   "include": [
-    "../agent-support/**/*.ts"
+    "../../agent-support/**/*.ts"
   ],
   "exclude": [
-    "../**/node_modules",
-    "../**/out",
-    "../**/dist"
+    "../../**/node_modules",
+    "../../**/out",
+    "../../**/dist"
   ]
 }

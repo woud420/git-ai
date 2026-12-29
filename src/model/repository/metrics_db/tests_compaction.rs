@@ -51,14 +51,19 @@ fn disk_full_during_vacuum_keeps_the_store_usable() {
             [],
         )
         .unwrap();
+    db.conn.pragma_update(None, "temp_store", "MEMORY").unwrap();
+    let temp_store =
+        |conn: &Connection| conn.pragma_query_value(None, "temp_store", |row| row.get::<_, i64>(0));
     let error = db
-        .compact_with(30, |_| {
+        .compact_with(30, |conn| {
+            assert_eq!(temp_store(conn)?, 1);
             Err(rusqlite::Error::SqliteFailure(
                 rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL),
                 None,
             ))
         })
         .unwrap_err();
+    assert_eq!(temp_store(&db.conn).unwrap(), 2);
     assert!(
         error.contains("twice") && error.contains("1 event"),
         "{error}"
@@ -82,6 +87,7 @@ fn disk_full_during_vacuum_keeps_the_store_usable() {
             .deleted,
         0
     );
+    assert_eq!(temp_store(&db.conn).unwrap(), 2);
 }
 
 #[test]

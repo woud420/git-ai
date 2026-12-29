@@ -75,7 +75,19 @@ impl MetricsDatabase {
         self.conn
             .pragma_update(None, "auto_vacuum", "FULL")
             .map_err(sql_error)?;
-        vacuum(&self.conn).map_err(sql_error)?;
+        // The page cache limit does not bound a MEMORY-backed VACUUM copy.
+        // No TEMP objects live on this writer. Restore its normal policy even
+        // when the rebuild fails, while retaining the original SQLite error.
+        let previous: i64 = self
+            .conn
+            .pragma_query_value(None, "temp_store", |row| row.get(0))
+            .map_err(sql_error)?;
+        self.conn
+            .pragma_update(None, "temp_store", "FILE")
+            .map_err(sql_error)?;
+        let rebuilt = vacuum(&self.conn);
+        let restored = self.conn.pragma_update(None, "temp_store", previous);
+        rebuilt.and(restored).map_err(sql_error)?;
         let busy: i64 = self
             .conn
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))

@@ -25,8 +25,18 @@ impl MetricsDatabase {
         if events.is_empty() {
             return Ok(Vec::new());
         }
-
         let tx = self.conn.transaction()?;
+        let ids = Self::insert_rows(&tx, events, delivered_ts)?;
+        tx.commit()?;
+        self.prune_old_metrics_if_due()?;
+        Ok(ids)
+    }
+
+    pub(super) fn insert_rows(
+        tx: &rusqlite::Transaction<'_>,
+        events: &[String],
+        delivered_ts: Option<u64>,
+    ) -> Result<Vec<i64>, GitAiError> {
         let mut ids = Vec::with_capacity(events.len());
 
         {
@@ -87,9 +97,6 @@ impl MetricsDatabase {
                 ids.push(tx.last_insert_rowid());
             }
         }
-
-        tx.commit()?;
-        self.prune_old_metrics_if_due()?;
         Ok(ids)
     }
 

@@ -36,12 +36,21 @@ configuration. Exact resolution belongs to each owner's constructor.
 |---|---|---|
 | Notes | `~/.git-ai/internal/notes-db`, v2 | `NotesDatabase::global()` mutex; notes-store local/queue writes, cache imports and notes flush. |
 | Metrics | `~/.git-ai/internal/metrics-db`, v7 | `MetricsDatabase::global()` mutex; event writers, telemetry/recovery and reingestion. |
+| Pending metrics | `~/.git-ai/internal/metrics-db.pending`, created on contention | The daemon stages accepted batches with FULL synchronous writes. One replay worker transfers the oldest batch and its receipt together into the metrics DB before retiring that batch. |
 | Internal | `~/.git-ai/internal/db`, v3 | `InternalDatabase::global()` mutex; compatibility prompt/CAS paths. |
 | [Session links](../operations/commit-links.md) | `~/.git-ai/internal/commit-links.db`, v1 | Per-operation WAL connections with full synchronous writes. Capture follows note success. An independent worker persists prepared events and delivery outcomes. |
 | Bash history | `~/.git-ai/internal/bash-history-db`, v2 | `BashHistoryDatabase::global()` mutex; Bash control recording. |
 | Streams | `~/.git-ai/internal/transcripts-db`, v4 | Injected `StreamsDatabase`, `Arc<Mutex<Connection>>`; stream worker. |
 | jj observation journal | Caller-selected path, v4 | Explicit `JjObservationJournal` connection; schema/registration/admission transactions. |
 | jj observer intent | Observer-selected daemon path, v1 | Per-operation connections; exact-schema verification and revision-checked transactions in `model/repository/jj_observer_intent/mod.rs` (`{load,replace}`). |
+
+The metrics inbox follows the canonical metrics file path. Keep both files
+together during backup and recovery. A failed inbox write is a refusal.
+Shutdown closes admission and waits for in-flight writes. It leaves queued
+batches for startup replay so a blocked retirement cannot stall exit.
+The daemon retries an interrupted transfer on startup. The destination's
+single last-batch receipt relies on FIFO retirement under an immediate
+inbox transaction. Never skip a failed head or drain batches in parallel.
 
 ## Local token accounting
 

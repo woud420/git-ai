@@ -12,6 +12,8 @@ mod backfill;
 mod compaction;
 mod dequeue;
 mod event_writes;
+mod inbox;
+pub(crate) use inbox::MetricInbox;
 mod recovery_queries;
 mod reingestion;
 mod schema;

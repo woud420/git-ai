@@ -92,8 +92,12 @@ fn start(repo: &TestRepo, path: &Path) -> (Gate, thread::JoinHandle<Result<(), S
 }
 
 fn submit(repo: &TestRepo, count: usize) {
+    submit_range(repo, 0..count);
+}
+
+fn submit_range(repo: &TestRepo, ids: std::ops::Range<usize>) {
     let socket = repo.daemon_control_socket_path();
-    for i in 0..count {
+    for i in ids {
         let event = serde_json::from_value(serde_json::json!({
             "t": chrono::Utc::now().timestamp(), "e": 5,
             "a": {"20": "codex", "24": format!("vacuum-{i}")}, "v": {}
@@ -330,4 +334,254 @@ fn recover_fresh(pin_checkpoint: bool) {
     let commit = repo.stage_all_and_commit("recover fresh session").unwrap();
     assert_session_attests_lines(&commit.authorship_log, "fresh.txt", &id, &[1]);
     assert_eq!(submitted(), 1);
+}
+
+fn restart(repo: &mut TestRepo, path: &Path) {
+    repo.restart_dedicated_daemon_with_env_for_test(&[
+        ("GIT_AI_TEST_METRICS_DB_PATH", path.to_str().unwrap()),
+        ("GIT_AI_METRICS_RETENTION_DAYS", "30"),
+    ]);
+}
+
+#[test]
+fn await_during_vacuum_does_not_block_later_submissions() {
+    let dir = tempfile::tempdir().unwrap();
+    let (repo, path) = fixture(dir.path());
+    let (gate, task) = start(&repo, &path);
+    submit(&repo, 1);
+    let socket = repo.daemon_control_socket_path();
+    let flush = thread::spawn(move || {
+        send_control_request(&socket, &ControlRequest::Await { timeout_secs: 10 }).unwrap()
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !dir.path().join("awaiting").exists() {
+        assert!(Instant::now() < deadline && !flush.is_finished());
+        thread::sleep(Duration::from_millis(5));
+    }
+    submit_range(&repo, 1..2);
+    assert!(!flush.is_finished() && !task.is_finished());
+    drop(gate);
+    task.join().unwrap().unwrap();
+    let reply = flush.join().unwrap();
+    assert!(reply.ok, "{:?}", reply.error);
+    assert_eq!(reply.data.unwrap()["timed_out"], false);
+    check_reopened(&path, 2);
+}
+
+fn graceful_stop(repo: &TestRepo) {
+    use git_ai::model::repository::lock_file::LockFile;
+    use git_ai::operations::daemon::{DaemonConfig, read_daemon_pid};
+
+    // TestRepo's normal cleanup can forcibly stop a stuck daemon. Prove
+    // ownership and PID metadata are released before allowing any cleanup.
+    let config = DaemonConfig::from_home(&repo.daemon_home_path());
+    assert!(LockFile::try_acquire(&config.lock_path).is_none());
+    assert!(read_daemon_pid(&config).is_ok());
+    let reply = send_control_request(
+        &repo.daemon_control_socket_path(),
+        &ControlRequest::Shutdown,
+    )
+    .unwrap();
+    assert!(reply.ok, "{:?}", reply.error);
+    let _lock = LockFile::acquire_with_timeout(&config.lock_path, Duration::from_secs(5))
+        .expect("graceful shutdown failed to release daemon ownership");
+    assert!(read_daemon_pid(&config).is_err());
+}
+
+#[test]
+fn shutdown_does_not_wait_for_blocked_inbox_retirement() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut repo, path) = fixture(dir.path());
+    let (gate, task) = start(&repo, &path);
+    submit(&repo, 2);
+    // A reader permits the transfer but prevents DELETE from committing.
+    let inbox = open_with_memory_limits(dir.path().join("metrics.db.pending")).unwrap();
+    inbox
+        .execute_batch("BEGIN; SELECT count(*) FROM pending;")
+        .unwrap();
+    drop(gate);
+    task.join().unwrap().unwrap();
+    check_reopened(&path, 1);
+    graceful_stop(&repo);
+    drop(inbox);
+    restart(&mut repo, &path);
+    check_reopened(&path, 2);
+}
+
+#[test]
+fn accepted_batches_survive_restart_inside_vacuum() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut repo, path) = fixture(dir.path());
+    let (gate, task) = start(&repo, &path);
+    submit(&repo, 8);
+    assert!(!task.is_finished());
+    graceful_stop(&repo);
+    drop(gate);
+    assert!(task.join().unwrap().is_err());
+    restart(&mut repo, &path);
+    check_reopened(&path, 8);
+    repo.git_ai(&["metrics-db", "compact"]).unwrap();
+    check_reopened(&path, 8);
+}
+
+#[test]
+fn vacuum_replay_survives_failure_after_metrics_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut repo, path) = fixture(dir.path());
+    let (gate, task) = start(&repo, &path);
+    submit(&repo, 2);
+    let inbox = open_with_memory_limits(dir.path().join("metrics.db.pending")).unwrap();
+    // Simulate failure between destination commit and retiring the FIFO head.
+    inbox
+        .execute_batch(
+            "CREATE TRIGGER fail_retire BEFORE DELETE ON pending
+             BEGIN SELECT RAISE(ABORT, 'cannot retire'); END;",
+        )
+        .unwrap();
+    drop(gate);
+    task.join().unwrap().unwrap();
+    let db = open_with_memory_limits(&path).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let count: i64 = db
+            .query_row(
+                "SELECT count(*) FROM metrics WHERE session_id='vacuum-0'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        if count == 1 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "first batch did not commit");
+        thread::sleep(Duration::from_millis(10));
+    }
+    restart(&mut repo, &path);
+    inbox.execute_batch("DROP TRIGGER fail_retire").unwrap();
+    check_reopened(&path, 2);
+    restart(&mut repo, &path);
+    check_reopened(&path, 2);
+}
+
+#[test]
+fn vacuum_rejects_submission_when_spill_cannot_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let (repo, path) = fixture(dir.path());
+    let (gate, task) = start(&repo, &path);
+    submit(&repo, 1);
+    let inbox = open_with_memory_limits(dir.path().join("metrics.db.pending")).unwrap();
+    inbox
+        .execute_batch(
+            "CREATE TRIGGER fail_insert BEFORE INSERT ON pending
+             BEGIN SELECT RAISE(ABORT, 'cannot stage'); END;",
+        )
+        .unwrap();
+    let event = serde_json::from_value(serde_json::json!({
+        "t": chrono::Utc::now().timestamp(), "e":5, "a":{"24":"vacuum-failed"}, "v":{}
+    }))
+    .unwrap();
+    let reply = send_control_request(
+        &repo.daemon_control_socket_path(),
+        &ControlRequest::SubmitTelemetry {
+            envelopes: vec![TelemetryEnvelope::Metrics {
+                events: vec![event],
+            }],
+        },
+    )
+    .unwrap();
+    assert!(!reply.ok && reply.error.unwrap().contains("cannot stage"));
+    drop(gate);
+    task.join().unwrap().unwrap();
+    check_reopened(&path, 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn acknowledged_batch_survives_hard_stop_inside_vacuum() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut repo, path) = fixture(dir.path());
+    let (gate, task) = start(&repo, &path);
+    submit(&repo, 3);
+    assert!(!task.is_finished());
+    // TestRepo supplies this fixture's private home and daemon sockets.
+    repo.git_ai_without_pre_sync_for_test(&["bg", "shutdown", "--hard"])
+        .unwrap();
+    drop(gate);
+    assert!(task.join().unwrap().is_err());
+    restart(&mut repo, &path);
+    check_reopened(&path, 3);
+}
+
+#[test]
+fn vacuum_inbox_full_refuses_acknowledgement_and_accepts_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let (repo, path) = fixture(dir.path());
+    let (gate, task) = start(&repo, &path);
+    // Reach the inbox's real 16,384-page ceiling on an isolated 512-byte
+    // page database. No filesystem limits or host disk exhaustion required.
+    let inbox = open_with_memory_limits(dir.path().join("metrics.db.pending")).unwrap();
+    inbox
+        .execute_batch(
+            "PRAGMA page_size=512;
+             CREATE TABLE pressure(payload BLOB);
+             INSERT INTO pressure VALUES(zeroblob(8388608));",
+        )
+        .unwrap();
+    let event = serde_json::from_value(serde_json::json!({
+        "t": chrono::Utc::now().timestamp(), "e":5, "a":{"24":"vacuum-0"}, "v":{}
+    }))
+    .unwrap();
+    let request = ControlRequest::SubmitTelemetry {
+        envelopes: vec![TelemetryEnvelope::Metrics {
+            events: vec![event],
+        }],
+    };
+    let socket = repo.daemon_control_socket_path();
+    let refused = send_control_request(&socket, &request).unwrap();
+    assert!(!refused.ok);
+    let error = refused.error.unwrap();
+    assert!(error.contains("full"), "{error}");
+    inbox.execute_batch("DROP TABLE pressure;").unwrap();
+    assert!(send_control_request(&socket, &request).unwrap().ok);
+    drop(gate);
+    task.join().unwrap().unwrap();
+    check_reopened(&path, 1);
+}
+
+#[test]
+fn refused_metric_batch_rolls_back_before_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let (repo, path) = fixture(dir.path());
+    let db = open_with_memory_limits(&path).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER refuse_second BEFORE INSERT ON metrics
+         WHEN NEW.session_id='vacuum-1'
+         BEGIN SELECT RAISE(ABORT, 'refused second row'); END;",
+    )
+    .unwrap();
+
+    // External session evidence goes to the live writer even under contention.
+    let events = (0..2)
+        .map(|i| {
+            serde_json::from_value(serde_json::json!({
+                "t": chrono::Utc::now().timestamp(), "e": 5,
+                "a": {"20":"codex", "23":"incoming", "24":format!("vacuum-{i}")}, "v": {}
+            }))
+            .unwrap()
+        })
+        .collect();
+    let request = ControlRequest::SubmitTelemetry {
+        envelopes: vec![TelemetryEnvelope::Metrics { events }],
+    };
+    let socket = repo.daemon_control_socket_path();
+    let refused = send_control_request(&socket, &request).unwrap();
+    assert!(!refused.ok, "acknowledged a rejected batch");
+    let error = refused.error.unwrap();
+    assert!(error.contains("refused second row"), "{error}");
+    check_reopened(&path, 0);
+
+    db.execute_batch("DROP TRIGGER refuse_second").unwrap();
+    let retry = send_control_request(&socket, &request).unwrap();
+    assert!(retry.ok, "{:?}", retry.error);
+    check_reopened(&path, 2);
 }

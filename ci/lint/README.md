@@ -17,7 +17,7 @@ Use `LINT_BASE=HEAD^ make lint-all` to replay a single commit. Fetch the base fi
 - complexipy fails new or more complex Python functions above 15.
 - ESLint checks `@typescript-eslint/no-unsafe-assignment`, `@typescript-eslint/no-unsafe-call`, `@typescript-eslint/no-unsafe-member-access`, `@typescript-eslint/no-unsafe-return`, `@typescript-eslint/no-unsafe-type-assertion`, `complexity`.
 - mypy checks `explicit-any`.
-- Ruff checks `B904`, `B905`, `C901`, `DTZ005`, `PGH003`, `PLW1514`, `S110`.
+- Ruff checks `B904`, `B905`, `C901`, `DTZ005`, `PGH003`, `PLW1510`, `BLE001`, `ANN401`, `PLW1514`, `S110`.
 - ShellCheck checks `SC2086`.
 
 ## Trace ingestion

@@ -8,6 +8,10 @@ Use `LINT_BASE=HEAD^ make lint-all` to replay a single commit. Fetch the base fi
 
 ## New code
 
+Base and working-tree Clippy runs use separate build directories. Sharing a
+target directory can replay diagnostics for a different revision. The first
+comparison on a Rust change can take longer to compile.
+
 - jscpd compares production clones with the merge base at five lines and 50 tokens.
   Test trees, fixture directories, dependencies and build output are excluded.
 - `cycles.allow` lists existing module groups by name. Remove resolved entries. Review any proposed addition separately.

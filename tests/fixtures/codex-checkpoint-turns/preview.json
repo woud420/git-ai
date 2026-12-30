@@ -1,0 +1,40 @@
+{
+  "cli": "0.180.0-alpha.5.1",
+  "thread_id": "01a2c00a-a5a4-71c0-be6b-8afe424cb50e",
+  "session_id": "s_f2ef354efd947f",
+  "turns": [
+    {"thread_id": "01a2c00a-a5a4-71c0-be6b-8afe424cb50e", "turn_id": "01a2c00a-a5c7-7b81-a04a-39156186f4fd", "user_item_id": "01a2c00a-a5dd-7a40-a691-4a1878492f61", "skill_telemetry": "enabled"},
+    {"thread_id": "01a2c00a-a5a4-71c0-be6b-8afe424cb50e", "turn_id": "01a2c00a-abbd-7d21-8d83-603967ee0c8b", "user_item_id": "01a2c00a-abc6-7ee1-a9b5-ce5b6106da9b", "skill_telemetry": "unavailable"}
+  ],
+  "hooks": [
+    {"session_id": "01a2c00a-a5a4-71c0-be6b-8afe424cb50e", "turn_id": "01a2c00a-a5c7-7b81-a04a-39156186f4fd", "tool_name": "apply_patch", "tool_use_id": "call_first"},
+    {"session_id": "01a2c00a-a5a4-71c0-be6b-8afe424cb50e", "turn_id": "01a2c00a-a5c7-7b81-a04a-39156186f4fd", "tool_name": "Bash", "tool_use_id": "call_shell"},
+    {"session_id": "01a2c00a-a5a4-71c0-be6b-8afe424cb50e", "turn_id": "01a2c00a-abbd-7d21-8d83-603967ee0c8b", "tool_name": "apply_patch", "tool_use_id": "call_last"}
+  ],
+  "checkpoints": [
+    {"session_id": "s_f2ef354efd947f", "trace_id": "t_6333101f66321d", "external_session_id": "01a2c00a-a5a4-71c0-be6b-8afe424cb50e", "external_tool_use_id": "call_first", "edit_kind": "file_edit", "file": "story.txt"},
+    {"session_id": "s_f2ef354efd947f", "trace_id": "t_6333101f66321d", "external_session_id": "01a2c00a-a5a4-71c0-be6b-8afe424cb50e", "external_tool_use_id": "call_first", "edit_kind": "file_edit", "file": "pair.txt"},
+    {"session_id": "s_f2ef354efd947f", "trace_id": "t_9f2ddc3540b62d", "external_session_id": "01a2c00a-a5a4-71c0-be6b-8afe424cb50e", "external_tool_use_id": "call_shell", "edit_kind": "bash", "file": "story.txt"},
+    {"session_id": "s_f2ef354efd947f", "trace_id": "t_a0442e5b448580", "external_session_id": "01a2c00a-a5a4-71c0-be6b-8afe424cb50e", "external_tool_use_id": "call_last", "edit_kind": "file_edit", "file": "story.txt"}
+  ],
+  "items": [
+    {"type": "item_completed", "thread_id": "01a2c00a-a5a4-71c0-be6b-8afe424cb50e", "turn_id": "01a2c00a-a5c7-7b81-a04a-39156186f4fd", "item": {"type": "CommandExecution", "id": "call_alpha", "status": "completed", "exit_code": 0, "read_skill": "alpha"}, "started_at_ms": 1109, "completed_at_ms": 1109},
+    {"type": "item_completed", "thread_id": "01a2c00a-a5a4-71c0-be6b-8afe424cb50e", "turn_id": "01a2c00a-a5c7-7b81-a04a-39156186f4fd", "item": {"type": "FileChange", "id": "call_first", "status": "completed"}, "started_at_ms": 1295, "completed_at_ms": 1332},
+    {"type": "item_completed", "thread_id": "01a2c00a-a5a4-71c0-be6b-8afe424cb50e", "turn_id": "01a2c00a-a5c7-7b81-a04a-39156186f4fd", "item": {"type": "CommandExecution", "id": "call_beta", "status": "completed", "exit_code": 0, "read_skill": "beta"}, "started_at_ms": 1550, "completed_at_ms": 1550},
+    {"type": "item_completed", "thread_id": "01a2c00a-a5a4-71c0-be6b-8afe424cb50e", "turn_id": "01a2c00a-a5c7-7b81-a04a-39156186f4fd", "item": {"type": "CommandExecution", "id": "call_shell", "status": "completed", "exit_code": 0}, "started_at_ms": 1740, "completed_at_ms": 1740},
+    {"type": "item_completed", "thread_id": "01a2c00a-a5a4-71c0-be6b-8afe424cb50e", "turn_id": "01a2c00a-a5c7-7b81-a04a-39156186f4fd", "item": {"type": "CommandExecution", "id": "call_gamma", "status": "completed", "exit_code": 0, "read_skill": "gamma"}, "started_at_ms": 1946, "completed_at_ms": 1946},
+    {"type": "item_completed", "thread_id": "01a2c00a-a5a4-71c0-be6b-8afe424cb50e", "turn_id": "01a2c00a-abbd-7d21-8d83-603967ee0c8b", "item": {"type": "FileChange", "id": "call_last", "status": "completed"}, "started_at_ms": 2597, "completed_at_ms": 2615}
+  ],
+  "invocations": [
+    {"conversation_id": "01a2c00a-a5a4-71c0-be6b-8afe424cb50e", "turn_id": "01a2c00a-a5c7-7b81-a04a-39156186f4fd", "name": "alpha", "invocation_type": "explicit", "at_ms": 1000},
+    {"conversation_id": "01a2c00a-a5a4-71c0-be6b-8afe424cb50e", "turn_id": "01a2c00a-a5c7-7b81-a04a-39156186f4fd", "name": "alpha", "invocation_type": "implicit", "at_ms": 1086},
+    {"conversation_id": "01a2c00a-a5a4-71c0-be6b-8afe424cb50e", "turn_id": "01a2c00a-a5c7-7b81-a04a-39156186f4fd", "name": "beta", "invocation_type": "implicit", "at_ms": 1528},
+    {"conversation_id": "01a2c00a-a5a4-71c0-be6b-8afe424cb50e", "turn_id": "01a2c00a-a5c7-7b81-a04a-39156186f4fd", "name": "gamma", "invocation_type": "implicit", "at_ms": 1928}
+  ],
+  "ranges": [
+    {"file": "pair.txt", "line": 1, "hash": "s_f2ef354efd947f::t_6333101f66321d"},
+    {"file": "story.txt", "line": 2, "hash": "s_f2ef354efd947f::t_6333101f66321d"},
+    {"file": "story.txt", "line": 3, "hash": "s_f2ef354efd947f::t_9f2ddc3540b62d"},
+    {"file": "story.txt", "line": 4, "hash": "s_f2ef354efd947f::t_a0442e5b448580"}
+  ]
+}

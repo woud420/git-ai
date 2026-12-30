@@ -48,6 +48,7 @@ mod ci_squash_rebase;
 mod claude_code;
 mod cli_parser_rebase_args;
 mod codex;
+mod codex_checkpoint_turns;
 mod cold_trace2_repo;
 mod commit_links;
 mod commit_metric_metadata;

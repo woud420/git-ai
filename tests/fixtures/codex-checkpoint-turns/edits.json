@@ -1,0 +1,30 @@
+[
+  {
+    "tool_use_id": "call_first",
+    "tool_input": {
+      "command": "*** Begin Patch\n*** Update File: story.txt\n@@\n baseline\n+direct edit\n*** Add File: pair.txt\n+paired edit\n*** End Patch"
+    },
+    "after": {
+      "story.txt": "baseline\ndirect edit\n",
+      "pair.txt": "paired edit\n"
+    }
+  },
+  {
+    "tool_use_id": "call_shell",
+    "tool_input": {
+      "command": "printf 'shell edit\\n' >> story.txt"
+    },
+    "after": {
+      "story.txt": "baseline\ndirect edit\nshell edit\n"
+    }
+  },
+  {
+    "tool_use_id": "call_last",
+    "tool_input": {
+      "command": "*** Begin Patch\n*** Update File: story.txt\n@@\n shell edit\n+resumed edit\n*** End Patch"
+    },
+    "after": {
+      "story.txt": "baseline\ndirect edit\nshell edit\nresumed edit\n"
+    }
+  }
+]

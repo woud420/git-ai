@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 mod cache;
 mod reader;
 mod revision;
+mod shared_prefix;
 mod wire_v1;
 mod wire_v2;
 
@@ -351,6 +352,9 @@ fn sync_checkpoint_blobs<'a>(
     verify_contents: bool,
 ) -> Result<(), GitAiError> {
     let blobs_dir = location.blobs_directory();
+    let checkpoints = checkpoints.into_iter();
+    let mut shared_prefix = (verify_contents && checkpoints.size_hint().0 > 1)
+        .then(shared_prefix::SharedPrefix::default);
     let mut synced = HashSet::new();
     for checkpoint in checkpoints {
         for entry in &checkpoint.entries {
@@ -360,7 +364,11 @@ fn sync_checkpoint_blobs<'a>(
             let blob_path = blobs_dir.join(&entry.blob_sha);
             if verify_contents {
                 let bytes = fs::read(&blob_path)?;
-                if sha256_hex(&bytes) != entry.blob_sha {
+                let actual = match &mut shared_prefix {
+                    Some(prefix) => prefix.digest(bytes),
+                    None => sha256_hex(&bytes),
+                };
+                if actual != entry.blob_sha {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::InvalidData,
                         format!("checkpoint blob hash mismatch for {}", entry.blob_sha),

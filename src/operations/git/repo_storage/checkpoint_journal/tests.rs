@@ -480,6 +480,40 @@ fn durable_replace_publishes_the_complete_new_file() {
 }
 
 #[test]
+fn rewrite_checks_both_shared_and_changed_bytes_before_publication() {
+    let directory = tempfile::tempdir().unwrap();
+    let location = JournalLocation::new(directory.path(), "base");
+    let blobs = location.blobs_directory();
+    fs::create_dir(&blobs).unwrap();
+
+    // Two versions establish a shared prefix. The third can reuse its hash state.
+    let prefix = "x".repeat(12 * 1024);
+    let versions = ["one", "two", "three"].map(|suffix| format!("{prefix}{suffix}"));
+    let checkpoints = versions
+        .each_ref()
+        .map(|content| checkpoint_for_blob(content));
+    for (checkpoint, content) in checkpoints.iter().zip(&versions) {
+        fs::write(blobs.join(&checkpoint.entries[0].blob_sha), content).unwrap();
+    }
+    rewrite(&location, &checkpoints[..2]).unwrap();
+    let published = fs::read(location.checkpoints_file()).unwrap();
+
+    let latest = blobs.join(&checkpoints[2].entries[0].blob_sha);
+    for offset in [0, prefix.len() - 1, prefix.len()] {
+        let mut damaged = versions[2].as_bytes().to_vec();
+        damaged[offset] ^= 1;
+        fs::write(&latest, damaged).unwrap();
+        let error = rewrite(&location, &checkpoints).unwrap_err();
+        assert!(matches!(error, GitAiError::IoError(e) if e.kind() == ErrorKind::InvalidData));
+        assert_eq!(fs::read(location.checkpoints_file()).unwrap(), published);
+    }
+
+    fs::write(latest, &versions[2]).unwrap();
+    rewrite(&location, &checkpoints).unwrap();
+    assert_eq!(read(&location, u64::MAX).unwrap().len(), 3);
+}
+
+#[test]
 fn loaded_legacy_provenance_keeps_the_full_blob_fence() {
     let directory = tempfile::tempdir().unwrap();
     let log_directory = directory.path().join("log");

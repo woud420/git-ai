@@ -1,0 +1,31 @@
+preset = "minimal"
+
+[rules.no-unwrap-expect]
+enabled = false
+
+[[scopes]]
+name = "operations"
+paths = ["src/operations/**"]
+
+[[scopes]]
+name = "adapters"
+paths = ["src/clients/**", "src/model/repository/**"]
+exclude = ["**/tests/**", "**/tests.rs"]
+
+[[restrict-use]]
+name = "typed-errors"
+scope = "adapters"
+deny = ["GitAiError::Generic", "crate::error::GitAiError::Generic"]
+check-inline = true
+message = "Construct a typed client or repository error at this boundary."
+
+[[deny-scope-dep]]
+from = "adapters"
+to = ["operations"]
+check-inline = true
+message = "Keep adapters independent of operations."
+
+[[layering]]
+order = ["operations", "adapters"]
+check-inline = true
+message = "Operations can call adapters, never the reverse."

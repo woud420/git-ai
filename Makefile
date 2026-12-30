@@ -134,3 +134,4 @@ static-checks:
 
 lint-all: static-checks lint schema-check
 	bash ci/lint/policies.sh
+	python3 ci/lint/new_code.py

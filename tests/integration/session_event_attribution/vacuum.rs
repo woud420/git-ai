@@ -119,7 +119,33 @@ fn submit_range(repo: &TestRepo, ids: std::ops::Range<usize>) {
     }
 }
 
+fn await_replay(socket: &Path) -> bool {
+    let reply = send_control_request(socket, &ControlRequest::Await { timeout_secs: 10 }).unwrap();
+    assert!(reply.ok, "{:?}", reply.error);
+    let data = reply.data.unwrap();
+    assert_eq!(data["timed_out"], false, "daemon await timed out: {data}");
+    // A failed inbox transfer also returns a response without timing out.
+    data["done"].as_bool().expect("missing completion status")
+}
+
+fn check_after_vacuum(repo: &TestRepo, path: &Path, count: usize) {
+    // Joining compaction releases the writer. The accepted batches can still
+    // be in the inbox, so wait for replay before inspecting the database.
+    if count > 0 {
+        assert!(
+            await_replay(&repo.daemon_control_socket_path()),
+            "replay of {count} acknowledged batches did not complete"
+        );
+    }
+    check_batches(path, count, Duration::ZERO);
+}
+
 fn check_reopened(path: &Path, count: usize) {
+    // Observe background progress without requesting a flush during recovery.
+    check_batches(path, count, Duration::from_secs(5));
+}
+
+fn check_batches(path: &Path, count: usize, timeout: Duration) {
     let db = open_with_memory_limits(path).unwrap();
     let integrity: String = db
         .query_row("PRAGMA integrity_check", [], |r| r.get(0))
@@ -130,7 +156,7 @@ fn check_reopened(path: &Path, count: usize) {
         .unwrap();
     let mut expected: Vec<_> = (0..count).map(|i| format!("vacuum-{i}")).collect();
     expected.sort();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + timeout;
     loop {
         let got: Vec<String> = stmt
             .query_map([], |r| r.get(0))
@@ -170,7 +196,7 @@ fn recover_during_vacuum(batches: usize) {
     assert!(!task.is_finished(), "commit must finish inside VACUUM");
     drop(gate);
     task.join().unwrap().unwrap();
-    check_reopened(&path, batches);
+    check_after_vacuum(&repo, &path, batches);
 }
 
 #[test]
@@ -196,7 +222,7 @@ fn accepted_batches_survive_vacuum() {
     assert!(!task.is_finished());
     drop(gate);
     task.join().unwrap().unwrap();
-    check_reopened(&path, 24);
+    check_after_vacuum(&repo, &path, 24);
 }
 
 #[test]
@@ -245,7 +271,7 @@ fn discover_transcript_during_vacuum(batches: usize) {
     let error = task.join().unwrap().unwrap_err();
     assert!(error.contains("recovery"), "{error}");
     drop(gate);
-    check_reopened(&path, batches);
+    check_after_vacuum(&repo, &path, batches);
     let db = open_with_memory_limits(path).unwrap();
     let copies: i64 = db
         .query_row(
@@ -361,9 +387,7 @@ fn await_during_vacuum_does_not_block_later_submissions() {
     let (gate, task) = start(&repo, &path);
     submit(&repo, 1);
     let socket = repo.daemon_control_socket_path();
-    let flush = thread::spawn(move || {
-        send_control_request(&socket, &ControlRequest::Await { timeout_secs: 10 }).unwrap()
-    });
+    let flush = thread::spawn(move || await_replay(&socket));
     let deadline = Instant::now() + Duration::from_secs(5);
     while !dir.path().join("awaiting").exists() {
         assert!(Instant::now() < deadline && !flush.is_finished());
@@ -373,9 +397,7 @@ fn await_during_vacuum_does_not_block_later_submissions() {
     assert!(!flush.is_finished() && !task.is_finished());
     drop(gate);
     task.join().unwrap().unwrap();
-    let reply = flush.join().unwrap();
-    assert!(reply.ok, "{:?}", reply.error);
-    assert_eq!(reply.data.unwrap()["timed_out"], false);
+    assert!(flush.join().unwrap(), "replay did not complete");
     check_reopened(&path, 2);
 }
 
@@ -470,6 +492,10 @@ fn vacuum_replay_survives_failure_after_metrics_commit() {
         assert!(Instant::now() < deadline, "first batch did not commit");
         thread::sleep(Duration::from_millis(10));
     }
+    assert!(
+        !await_replay(&repo.daemon_control_socket_path()),
+        "replay reported completion despite failed inbox retirement"
+    );
     restart(&mut repo, &path);
     inbox.execute_batch("DROP TRIGGER fail_retire").unwrap();
     check_reopened(&path, 2);

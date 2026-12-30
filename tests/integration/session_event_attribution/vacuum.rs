@@ -1,7 +1,10 @@
-use super::{TestRepo, assert_session_attests_lines, file_mtime_secs, insert_session_event};
+use super::{
+    MetricEvent, TestRepo, assert_session_attests_lines, file_mtime_secs, insert_session_event,
+};
 use git_ai::model::repository::sqlite::open_with_memory_limits;
 use git_ai::operations::daemon::{
-    ControlRequest, TelemetryEnvelope, send_control_request, send_control_request_with_timeout,
+    ControlRequest, ControlResponse, DAEMON_CONTROL_RESPONSE_TIMEOUT, TelemetryEnvelope,
+    send_control_request, send_control_request_with_timeout,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -98,6 +101,22 @@ fn submit(repo: &TestRepo, count: usize) {
     submit_range(repo, 0..count);
 }
 
+#[track_caller]
+fn submit_metric(socket: &Path, event: MetricEvent) -> ControlResponse {
+    // On Windows the durable write can outlast the default two-second pipe read.
+    // Wait for one definitive reply. A retry after a timeout could duplicate it.
+    send_control_request_with_timeout(
+        socket,
+        &ControlRequest::SubmitTelemetry {
+            envelopes: vec![TelemetryEnvelope::Metrics {
+                events: vec![event],
+            }],
+        },
+        Duration::from_secs(10),
+    )
+    .expect("waiting for the daemon to acknowledge or reject the metric")
+}
+
 fn submit_range(repo: &TestRepo, ids: std::ops::Range<usize>) {
     let socket = repo.daemon_control_socket_path();
     for i in ids {
@@ -106,15 +125,7 @@ fn submit_range(repo: &TestRepo, ids: std::ops::Range<usize>) {
             "a": {"20": "codex", "24": format!("vacuum-{i}")}, "v": {}
         }))
         .unwrap();
-        let reply = send_control_request(
-            &socket,
-            &ControlRequest::SubmitTelemetry {
-                envelopes: vec![TelemetryEnvelope::Metrics {
-                    events: vec![event],
-                }],
-            },
-        )
-        .unwrap();
+        let reply = submit_metric(&socket, event);
         assert!(reply.ok, "{:?}", reply.error);
     }
 }
@@ -210,6 +221,27 @@ fn retained_attribution_during_vacuum() {
 fn retained_attribution_during_vacuum_with_a_burst() {
     // Separate requests exercise the shared blocking pool. One large batch cannot.
     recover_during_vacuum(24);
+}
+
+#[test]
+#[cfg_attr(windows, serial_test::serial(metrics_vacuum))]
+fn slow_metric_submission_waits_for_a_durable_reply() {
+    let dir = tempfile::tempdir().unwrap();
+    let (repo, path) = fixture(dir.path());
+    let db = open_with_memory_limits(&path).unwrap();
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    // Keep the writer busy past a normal pipe read but within SQLite's busy timeout.
+    let hold = DAEMON_CONTROL_RESPONSE_TIMEOUT + Duration::from_millis(500);
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            thread::sleep(hold);
+            db.execute_batch("ROLLBACK").unwrap();
+        });
+        submit(&repo, 1);
+        // A reply must already correspond to a committed row.
+        check_batches(&path, 1, Duration::ZERO);
+    });
 }
 
 #[test]
@@ -521,15 +553,7 @@ fn vacuum_rejects_submission_when_spill_cannot_commit() {
         "t": chrono::Utc::now().timestamp(), "e":5, "a":{"24":"vacuum-failed"}, "v":{}
     }))
     .unwrap();
-    let reply = send_control_request(
-        &repo.daemon_control_socket_path(),
-        &ControlRequest::SubmitTelemetry {
-            envelopes: vec![TelemetryEnvelope::Metrics {
-                events: vec![event],
-            }],
-        },
-    )
-    .unwrap();
+    let reply = submit_metric(&repo.daemon_control_socket_path(), event);
     assert!(!reply.ok && reply.error.unwrap().contains("cannot stage"));
     drop(gate);
     task.join().unwrap().unwrap();
@@ -569,22 +593,18 @@ fn vacuum_inbox_full_refuses_acknowledgement_and_accepts_retry() {
              INSERT INTO pressure VALUES(zeroblob(8388608));",
         )
         .unwrap();
-    let event = serde_json::from_value(serde_json::json!({
+    let event: MetricEvent = serde_json::from_value(serde_json::json!({
         "t": chrono::Utc::now().timestamp(), "e":5, "a":{"24":"vacuum-0"}, "v":{}
     }))
     .unwrap();
-    let request = ControlRequest::SubmitTelemetry {
-        envelopes: vec![TelemetryEnvelope::Metrics {
-            events: vec![event],
-        }],
-    };
     let socket = repo.daemon_control_socket_path();
-    let refused = send_control_request(&socket, &request).unwrap();
+    let refused = submit_metric(&socket, event.clone());
     assert!(!refused.ok);
     let error = refused.error.unwrap();
     assert!(error.contains("full"), "{error}");
     inbox.execute_batch("DROP TABLE pressure;").unwrap();
-    assert!(send_control_request(&socket, &request).unwrap().ok);
+    let retry = submit_metric(&socket, event);
+    assert!(retry.ok, "{:?}", retry.error);
     drop(gate);
     task.join().unwrap().unwrap();
     check_reopened(&path, 1);

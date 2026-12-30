@@ -509,6 +509,8 @@ mod tests {
     /// includes are followed and the last value wins.
     #[cfg(unix)]
     #[test]
+    // Both the fixture and the diagnostic read HOME, which installer tests replace.
+    #[serial_test::serial]
     fn test_check_trace2_global_config_follows_includes_and_uses_the_last_value() {
         use crate::operations::daemon::self_check::DiagnosticStatus;
         use std::os::unix::fs::PermissionsExt;

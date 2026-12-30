@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+python3 ci/lint/pins.py
+python3 ci/lint/trace_io.py
+
 actionlint -shellcheck= -pyflakes=
+
+deslop-please --lang rust --allow ci/lint/cycles.allow \
+  --ignore tangle,field-leak,shallow-module,wide-directory,long-file,time-in-test
 
 git ls-files -z -- '*.md' | xargs -0 npx --yes markdownlint-cli@0.50.1 --config ci/lint/markdown.json
 git ls-files -z -- '*.md' | xargs -0 lychee --offline --include-fragments --no-progress

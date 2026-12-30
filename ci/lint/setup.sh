@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+python3 ci/lint/pins.py
+
 # Install only in this checkout. Each row pins the archive and its binary member.
 platform=$(uname -s)-$(uname -m)
 dest=ci/lint/.tools
@@ -24,7 +26,8 @@ if ! $found; then
 fi
 
 python3 -m venv "$dest"
-"$dest/bin/python" -m pip install --disable-pip-version-check ruff==0.17.8
+"$dest/bin/python" -m pip install --disable-pip-version-check ruff==0.17.8 complexipy==7.0.0 mypy==2.5.0 \
+  tree-sitter==0.25.2 tree-sitter-rust==0.24.2
 
 npm ci --ignore-scripts --prefix agent-support/opencode
 npm install --ignore-scripts --no-save --no-package-lock \

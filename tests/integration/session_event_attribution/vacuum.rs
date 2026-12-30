@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
+// These fixtures run private daemons with a writer held inside VACUUM.
+// On Windows, concurrent fixtures can exhaust the control pipe response budget.
+// Use one named lock across fixtures and keep the races within each test.
 struct Gate(PathBuf);
 
 impl Drop for Gate {
@@ -171,17 +174,20 @@ fn recover_during_vacuum(batches: usize) {
 }
 
 #[test]
+#[cfg_attr(windows, serial_test::serial(metrics_vacuum))]
 fn retained_attribution_during_vacuum() {
     recover_during_vacuum(0);
 }
 
 #[test]
+#[cfg_attr(windows, serial_test::serial(metrics_vacuum))]
 fn retained_attribution_during_vacuum_with_a_burst() {
     // Separate requests exercise the shared blocking pool. One large batch cannot.
     recover_during_vacuum(24);
 }
 
 #[test]
+#[cfg_attr(windows, serial_test::serial(metrics_vacuum))]
 fn accepted_batches_survive_vacuum() {
     let dir = tempfile::tempdir().unwrap();
     let (repo, path) = fixture(dir.path());
@@ -194,11 +200,13 @@ fn accepted_batches_survive_vacuum() {
 }
 
 #[test]
+#[cfg_attr(windows, serial_test::serial(metrics_vacuum))]
 fn commit_discovers_fresh_transcript_inside_vacuum() {
     discover_transcript_during_vacuum(0);
 }
 
 #[test]
+#[cfg_attr(windows, serial_test::serial(metrics_vacuum))]
 fn commit_discovers_fresh_transcript_with_a_burst_inside_vacuum() {
     discover_transcript_during_vacuum(24);
 }
@@ -250,11 +258,13 @@ fn discover_transcript_during_vacuum(batches: usize) {
 }
 
 #[test]
+#[cfg_attr(windows, serial_test::serial(metrics_vacuum))]
 fn vacuum_yields_to_new_recovery_evidence() {
     recover_fresh(false);
 }
 
 #[test]
+#[cfg_attr(windows, serial_test::serial(metrics_vacuum))]
 fn pinned_checkpoint_yields_to_new_recovery_evidence() {
     recover_fresh(true);
 }
@@ -344,6 +354,7 @@ fn restart(repo: &mut TestRepo, path: &Path) {
 }
 
 #[test]
+#[cfg_attr(windows, serial_test::serial(metrics_vacuum))]
 fn await_during_vacuum_does_not_block_later_submissions() {
     let dir = tempfile::tempdir().unwrap();
     let (repo, path) = fixture(dir.path());
@@ -389,6 +400,7 @@ fn graceful_stop(repo: &TestRepo) {
 }
 
 #[test]
+#[cfg_attr(windows, serial_test::serial(metrics_vacuum))]
 fn shutdown_does_not_wait_for_blocked_inbox_retirement() {
     let dir = tempfile::tempdir().unwrap();
     let (mut repo, path) = fixture(dir.path());
@@ -409,6 +421,7 @@ fn shutdown_does_not_wait_for_blocked_inbox_retirement() {
 }
 
 #[test]
+#[cfg_attr(windows, serial_test::serial(metrics_vacuum))]
 fn accepted_batches_survive_restart_inside_vacuum() {
     let dir = tempfile::tempdir().unwrap();
     let (mut repo, path) = fixture(dir.path());
@@ -425,6 +438,7 @@ fn accepted_batches_survive_restart_inside_vacuum() {
 }
 
 #[test]
+#[cfg_attr(windows, serial_test::serial(metrics_vacuum))]
 fn vacuum_replay_survives_failure_after_metrics_commit() {
     let dir = tempfile::tempdir().unwrap();
     let (mut repo, path) = fixture(dir.path());
@@ -464,6 +478,7 @@ fn vacuum_replay_survives_failure_after_metrics_commit() {
 }
 
 #[test]
+#[cfg_attr(windows, serial_test::serial(metrics_vacuum))]
 fn vacuum_rejects_submission_when_spill_cannot_commit() {
     let dir = tempfile::tempdir().unwrap();
     let (repo, path) = fixture(dir.path());
@@ -513,6 +528,7 @@ fn acknowledged_batch_survives_hard_stop_inside_vacuum() {
 }
 
 #[test]
+#[cfg_attr(windows, serial_test::serial(metrics_vacuum))]
 fn vacuum_inbox_full_refuses_acknowledgement_and_accepts_retry() {
     let dir = tempfile::tempdir().unwrap();
     let (repo, path) = fixture(dir.path());
@@ -549,6 +565,7 @@ fn vacuum_inbox_full_refuses_acknowledgement_and_accepts_retry() {
 }
 
 #[test]
+#[cfg_attr(windows, serial_test::serial(metrics_vacuum))]
 fn refused_metric_batch_rolls_back_before_retry() {
     let dir = tempfile::tempdir().unwrap();
     let (repo, path) = fixture(dir.path());

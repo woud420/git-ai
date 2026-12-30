@@ -22,11 +22,27 @@ impl MetricsDatabase {
         events: &[String],
         delivered_ts: Option<u64>,
     ) -> Result<Vec<i64>, GitAiError> {
+        self.insert_with_items(events, delivered_ts, None)
+    }
+
+    pub(crate) fn insert_with_items(
+        &mut self,
+        events: &[String],
+        delivered_ts: Option<u64>,
+        items: Option<&super::checkpoint_turns::ItemBatch>,
+    ) -> Result<Vec<i64>, GitAiError> {
         if events.is_empty() {
             return Ok(Vec::new());
         }
+
+        let items = items.filter(|batch| {
+            !(batch.items.is_empty() && batch.contexts.is_empty()) && !self.is_fallback()
+        });
         let tx = self.conn.transaction()?;
         let ids = Self::insert_rows(&tx, events, delivered_ts)?;
+        if let Some(items) = items {
+            items.persist(&tx, &ids)?;
+        }
         tx.commit()?;
         self.prune_old_metrics_if_due()?;
         Ok(ids)
@@ -151,6 +167,10 @@ impl MetricsDatabase {
         let cutoff = now.saturating_sub(u64::from(days) * 86_400);
         let rows_to_prune = self.old_metric_row_ids_without_event_ts(cutoff)?;
         let tx = self.conn.transaction()?;
+        tx.execute(
+            "DELETE FROM codex_checkpoints WHERE observed_ts < ?1",
+            [cutoff as i64],
+        )?;
         tx.execute(
             "INSERT OR REPLACE INTO schema_metadata (key, value) VALUES ('metrics_last_prune_ts', ?1)",
             params![now.to_string()],

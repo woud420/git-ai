@@ -385,6 +385,7 @@ GITOGEOF
                   send_pack_notes_sync = cfg.settings.featureFlags.sendPackNotesSync;
                   transcript_streaming = cfg.settings.featureFlags.transcriptStreaming;
                   transcript_sweep = cfg.settings.featureFlags.transcriptSweep;
+                  codex_checkpoint_turns = cfg.settings.featureFlags.codexCheckpointTurns;
                   checkpoint_debug_log = cfg.settings.featureFlags.checkpointDebugLog;
                   checkpoint_capnp = cfg.settings.featureFlags.checkpointCapnp;
                   bash_checkpoints_v2 = cfg.settings.featureFlags.bashCheckpointsV2;
@@ -624,6 +625,15 @@ GITOGEOF
                   '';
                 };
 
+                codexCheckpointTurns = mkOption {
+                  type = types.nullOr types.bool;
+                  default = null;
+                  description = ''
+                    Link Codex checkpoints to verified turns in local SQLite for allowed repositories.
+                    Runtime default: disabled in debug and release builds.
+                  '';
+                };
+
                 checkpointDebugLog = mkOption {
                   type = types.nullOr types.bool;
                   default = null;
@@ -778,6 +788,7 @@ GITOGEOF
                   send_pack_notes_sync = cfg.settings.featureFlags.sendPackNotesSync;
                   transcript_streaming = cfg.settings.featureFlags.transcriptStreaming;
                   transcript_sweep = cfg.settings.featureFlags.transcriptSweep;
+                  codex_checkpoint_turns = cfg.settings.featureFlags.codexCheckpointTurns;
                   checkpoint_debug_log = cfg.settings.featureFlags.checkpointDebugLog;
                   checkpoint_capnp = cfg.settings.featureFlags.checkpointCapnp;
                   bash_checkpoints_v2 = cfg.settings.featureFlags.bashCheckpointsV2;
@@ -1011,6 +1022,15 @@ GITOGEOF
                     Enable periodic discovery of transcript data missed by
                     event-driven streaming. Runtime default: enabled in debug
                     and release builds.
+                  '';
+                };
+
+                codexCheckpointTurns = mkOption {
+                  type = types.nullOr types.bool;
+                  default = null;
+                  description = ''
+                    Link Codex checkpoints to verified turns in local SQLite for allowed repositories.
+                    Runtime default: disabled in debug and release builds.
                   '';
                 };
 

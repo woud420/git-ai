@@ -382,6 +382,7 @@ the corresponding snake_case key in `extraFlags`. An explicit typed value
 | `featureFlags.sendPackNotesSync` | off / off | Send authorship notes after eligible `git send-pack` operations with the Git notes backend |
 | `featureFlags.transcriptStreaming` | on / on | Event-driven transcript streaming |
 | `featureFlags.transcriptSweep` | on / on | Periodic discovery of missed transcript data |
+| `featureFlags.codexCheckpointTurns` | off / off | Record local Codex checkpoint and turn links for allowed repositories |
 | `featureFlags.checkpointDebugLog` | off / off | Detailed checkpoint debug logging |
 | `featureFlags.checkpointCapnp` | off / off | Use Cap'n Proto for checkpoint delivery to the daemon |
 | `featureFlags.bashCheckpointsV2` | off / off | Daemon-based Bash checkpoint flow |

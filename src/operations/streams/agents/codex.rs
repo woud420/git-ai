@@ -117,6 +117,14 @@ impl CodexAgent {
     /// `payload.thread_source == "subagent"` and `payload.forked_from_id` containing
     /// the parent session UUID.
     pub fn detect_subagent_parent(path: &Path) -> Option<String> {
+        let payload = Self::rollout_metadata(path)?;
+        if payload.get("thread_source").and_then(|t| t.as_str()) != Some("subagent") {
+            return None;
+        }
+        payload.get("forked_from_id")?.as_str().map(str::to_owned)
+    }
+
+    pub(crate) fn rollout_metadata(path: &Path) -> Option<serde_json::Value> {
         let first_line = crate::operations::streams::reader::read_leading_jsonl_lines(path, 1)
             .ok()?
             .next()?;
@@ -124,22 +132,13 @@ impl CodexAgent {
             return None;
         }
 
-        let obj: serde_json::Value = serde_json::from_str(&first_line).ok()?;
+        let mut obj: serde_json::Value = serde_json::from_str(&first_line).ok()?;
 
         if obj.get("type").and_then(|t| t.as_str()) != Some("session_meta") {
             return None;
         }
 
-        let payload = obj.get("payload")?;
-
-        if payload.get("thread_source").and_then(|t| t.as_str()) != Some("subagent") {
-            return None;
-        }
-
-        payload
-            .get("forked_from_id")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
+        Some(obj.get_mut("payload")?.take())
     }
 }
 

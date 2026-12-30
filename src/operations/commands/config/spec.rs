@@ -168,6 +168,11 @@ const CONFIG_KEY_SPECS: &[ConfigKeySpec] = &[
     )
     .nesting(ConfigNesting::Dynamic),
     ConfigKeySpec::new(
+        "feature_flags.codex_checkpoint_turns",
+        ConfigValueKind::Boolean,
+        "feature_flags.codex_checkpoint_turns  Link Codex edit checkpoints to turns locally (bool, default false)",
+    ),
+    ConfigKeySpec::new(
         "feature_flags.whitelist_agent_sandboxes",
         ConfigValueKind::Boolean,
         "feature_flags.whitelist_agent_sandboxes  Allow the active trace socket in supported agent sandboxes on install-hooks (bool; default false)",

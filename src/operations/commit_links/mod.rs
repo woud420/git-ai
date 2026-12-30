@@ -88,7 +88,7 @@ fn allowed_repository(repo: &Repository, config: &Config) -> Option<String> {
     Some(format!("local:{}", digest(common.to_str()?)))
 }
 
-fn native_id(id: &str) -> bool {
+pub(crate) fn native_id(id: &str) -> bool {
     (1..=160).contains(&id.len())
         && !id.to_ascii_uppercase().starts_with("DEVIN_SESSION")
         && id

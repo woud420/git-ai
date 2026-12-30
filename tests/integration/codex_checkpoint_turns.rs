@@ -132,10 +132,63 @@ fn assert_checkpoint_metrics(db: &MetricsDatabase, capture: &Value, traces: &BTr
 }
 
 #[rstest::rstest]
-#[case::stable("stable")]
-#[case::preview("preview")]
-fn codex_checkpoint_turns_survive_commit(#[case] name: &str) {
+#[case::off_by_default(false)]
+#[case::write_failed(true)]
+fn codex_checkpoint_turns_do_not_gate_authorship(#[case] fail_write: bool) {
+    let (_dir, path) = isolated_metrics_db_path();
+    let repo =
+        TestRepo::new_with_daemon_env_and_patch(&[("GIT_AI_TEST_METRICS_DB_PATH", &path)], |p| {
+            let mut flags = json!({"transcript_sweep": false});
+            if fail_write {
+                flags["codex_checkpoint_turns"] = json!(true);
+            }
+            p.feature_flags = Some(flags)
+        });
+    repo.write_file("story.txt", "baseline\n");
+    repo.stage_all_and_commit("Unattributed baseline").unwrap();
+    let db = MetricsDatabase::open_at_path(Path::new(&path)).unwrap();
+    let conn = git_ai::model::repository::sqlite::open_with_memory_limits(&path).unwrap();
+    if fail_write {
+        conn.execute_batch(
+            "CREATE TRIGGER reject_links BEFORE INSERT ON codex_checkpoints
+             BEGIN SELECT RAISE(ABORT, 'injected link failure'); END;",
+        )
+        .unwrap();
+    }
+    let capture = fixture("stable");
+    replay_edits(&repo, &capture);
+    let commit = repo.stage_all_and_commit("Two Codex turns").unwrap();
+    assert_eq!(commit.authorship_log.attestations.len(), 2);
+    repo.git_ai(&["await", "--timeout", "60"]).unwrap();
+    assert_completed_items(&db, &capture);
+    for (table, expected) in [
+        ("codex_checkpoints", 0),
+        ("codex_completed_items", if fail_write { 6 } else { 0 }),
+        ("codex_turn_scopes", 0),
+    ] {
+        assert_eq!(
+            conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            expected,
+            "{table}"
+        );
+    }
+}
+
+#[rstest::rstest]
+#[case::stable("stable", false)]
+#[case::preview("preview", false)]
+#[case::contradictory_hooks("stable", true)]
+fn codex_checkpoint_turns_survive_commit(#[case] name: &str, #[case] conflicting: bool) {
     let capture = fixture(name);
+    let mut input = capture.clone();
+    if conflicting {
+        // Reject a different or invalid turn. Older hooks could omit it.
+        input["hooks"][0]["turn_id"] = capture["turns"][1]["turn_id"].clone();
+        input["hooks"][1]["turn_id"] = json!("unknown");
+        input["hooks"][2].as_object_mut().unwrap().remove("turn_id");
+    }
     let thread = capture["thread_id"].as_str().unwrap();
     let session = generate_session_id(thread, "codex");
     assert_eq!(capture["session_id"], session);
@@ -143,12 +196,15 @@ fn codex_checkpoint_turns_survive_commit(#[case] name: &str) {
     let repo = TestRepo::new_with_daemon_env_and_patch(
         &[("GIT_AI_TEST_METRICS_DB_PATH", &path)],
         |patch| {
-            patch.feature_flags = Some(json!({"transcript_sweep": false}));
+            patch.feature_flags = Some(json!({
+                "transcript_sweep": false,
+                "codex_checkpoint_turns": true
+            }));
         },
     );
     repo.write_file("story.txt", "baseline\n");
     repo.stage_all_and_commit("Unattributed baseline").unwrap();
-    replay_edits(&repo, &capture);
+    replay_edits(&repo, &input);
 
     // Traces are random on replay. Match by tool ID, never by position.
     let checkpoints = repo.current_working_logs().read_all_checkpoints().unwrap();
@@ -157,7 +213,9 @@ fn codex_checkpoint_turns_survive_commit(#[case] name: &str) {
         let agent = cp.agent_id.as_ref().unwrap();
         assert_eq!(agent.tool, "codex");
         assert_eq!(agent.id, thread);
-        let call = &cp.agent_metadata.as_ref().unwrap()["tool_use_id"];
+        let metadata = cp.agent_metadata.as_ref().unwrap();
+        assert!(!metadata.contains_key("codex_hook_turn"));
+        let call = &metadata["tool_use_id"];
         let trace = cp.trace_id.as_deref().unwrap();
         assert!(traces.insert(call.as_str(), trace).is_none());
     }
@@ -192,4 +250,48 @@ fn codex_checkpoint_turns_survive_commit(#[case] name: &str) {
     let db = MetricsDatabase::open_at_path(Path::new(&path)).unwrap();
     assert_completed_items(&db, &capture);
     assert_checkpoint_metrics(&db, &capture, &traces);
+
+    let conn = git_ai::model::repository::sqlite::open_with_memory_limits(&path).unwrap();
+    let mut stmt = conn
+        .prepare(
+            "SELECT session_id, trace_id, delivery_id, conversation_id, tool_use_id,
+                turn_id, started_at_ms, completed_at_ms FROM codex_checkpoint_turns",
+        )
+        .unwrap();
+    let mut rows = stmt.query([]).unwrap();
+    let mut seen = BTreeSet::new();
+    while let Some(row) = rows.next().unwrap() {
+        let call = row.get::<_, String>(4).unwrap();
+        assert!(seen.insert(call.clone()));
+        let cp = checkpoints
+            .iter()
+            .find(|c| c.trace_id.as_deref() == Some(traces[call.as_str()]))
+            .unwrap();
+        assert_eq!(row.get::<_, String>(0).unwrap(), session);
+        assert_eq!(row.get::<_, String>(1).unwrap(), traces[call.as_str()]);
+        assert_eq!(
+            row.get::<_, String>(2).unwrap(),
+            cp.delivery_id.as_deref().unwrap()
+        );
+        assert_eq!(row.get::<_, String>(3).unwrap(), thread);
+        let item = capture["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["item"]["id"] == call)
+            .unwrap();
+        let expected = if conflicting && call != "call_last" {
+            None
+        } else {
+            item["turn_id"].as_str()
+        };
+        assert_eq!(
+            row.get::<_, Option<String>>(5).unwrap().as_deref(),
+            expected,
+            "{call}"
+        );
+        assert_eq!(row.get::<_, i64>(6).unwrap(), item["started_at_ms"]);
+        assert_eq!(row.get::<_, i64>(7).unwrap(), item["completed_at_ms"]);
+    }
+    assert_eq!(seen.len(), 3);
 }

@@ -778,9 +778,15 @@ fn test_copilot_agent_streams_otel_path_resolution() {
 
 #[test]
 fn codex_subagent_rollouts_sharing_hook_session_register_distinct_streams() {
-    let repo = TestRepo::new_with_daemon_env_and_patch(&[], |patch| {
-        patch.feature_flags = Some(serde_json::json!({"transcript_sweep": false}));
-    });
+    use serde_json::json;
+    let (_dir, metrics) = crate::test_utils::isolated_metrics_db_path();
+    let repo = TestRepo::new_with_daemon_env_and_patch(
+        &[("GIT_AI_TEST_METRICS_DB_PATH", &metrics)],
+        |patch| {
+            patch.feature_flags =
+                Some(json!({"transcript_sweep": false, "codex_checkpoint_turns": true}));
+        },
+    );
     let parent_id = "01a00000-0000-7000-8000-0000000000aa";
     let child_ids = [
         "01a00000-0000-7000-8000-0000000000b1",
@@ -808,17 +814,17 @@ fn codex_subagent_rollouts_sharing_hook_session_register_distinct_streams() {
         let rollout = rollout_dir.join(format!(
             "rollout-2026-08-31T15-00-0{index}-{child_id}.jsonl"
         ));
-        fs::write(
-            &rollout,
-            format!(
-                "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{child_id}\",\"forked_from_id\":\"{parent_id}\",\"thread_source\":\"subagent\",\"model\":\"gpt-5.1-codex\"}}}}\n"
-            ),
-        )
-        .unwrap();
+        let meta = json!({"type":"session_meta","payload":{"id":child_id,
+            "forked_from_id":parent_id, "thread_source":"subagent", "model":"gpt-5.1-codex"}});
+        // Both children report the same call ID under one logical parent.
+        let tool_use_id = "call_shared";
+        let item = json!({"type":"event_msg","payload":{"type":"item_completed",
+            "thread_id":child_id, "turn_id":format!("turn-{index}"),
+            "item":{"id":tool_use_id, "type":"FileChange", "status":"completed"}}});
+        fs::write(&rollout, format!("{meta}\n{item}\n")).unwrap();
         rollout_paths.push(rollout.clone());
 
         let file_path = repo.path().join(file_name);
-        let tool_use_id = format!("tu-child-{index}");
         for hook_event_name in ["PreToolUse", "PostToolUse"] {
             let hook_input = serde_json::json!({
                 "cwd": repo.canonical_path().to_string_lossy(),
@@ -904,6 +910,28 @@ fn codex_subagent_rollouts_sharing_hook_session_register_distinct_streams() {
         .expect("logical checkpoint session should exist");
     assert_eq!(session.agent_id.tool, "codex");
     assert_eq!(session.agent_id.id, parent_id);
+    let conn = git_ai::model::repository::sqlite::open_with_memory_limits(&metrics).unwrap();
+    let parent =
+        git_ai::model::authorship_log_serialization::generate_session_id(parent_id, "codex");
+    for (child, index) in child_ids.into_iter().zip(1..) {
+        let trace = &commit
+            .authorship_log
+            .attestations
+            .iter()
+            .find(|a| a.file_path == file_names[index - 1])
+            .unwrap()
+            .entries[0]
+            .hash;
+        let actual: (String, String) = conn
+            .query_row(
+                "SELECT conversation_id, turn_id FROM codex_checkpoint_turns
+             WHERE session_id=?1 AND trace_id=?2 AND tool_use_id='call_shared'",
+                [&parent, trace.split_once("::").unwrap().1],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(actual, (child.into(), format!("turn-{index}")));
+    }
 }
 
 #[test]
@@ -914,7 +942,8 @@ fn codex_skills_background_import_checks_each_turn_repository() {
     let mut repo = TestRepo::new_with_daemon_env_and_patch(
         &[("GIT_AI_TEST_METRICS_DB_PATH", &metrics)],
         |p| {
-            p.feature_flags = Some(json!({"transcript_sweep": false}));
+            p.feature_flags =
+                Some(json!({"transcript_sweep": false, "codex_checkpoint_turns": true}));
         },
     );
     repo.allow_only_self_for_collection();
@@ -934,6 +963,11 @@ fn codex_skills_background_import_checks_each_turn_repository() {
     let mut logs = Vec::new();
     for (turn, cwd) in [(allowed_turn, repo.path()), ("other-turn", other.path())] {
         transcript.push(json!({"type":"turn_context","payload":{"turn_id":turn,"cwd":cwd}}));
+        transcript.push(
+            json!({"type":"event_msg","payload":{"type":"item_completed",
+            "thread_id":session,"turn_id":turn,"item":{"type":"FileChange",
+            "status":"completed","id":format!("edit-{turn}")}}}),
+        );
         if turn == allowed_turn {
             transcript.push(
                 json!({"type":"event_msg","payload":{"type":"item_completed",
@@ -972,7 +1006,7 @@ fn codex_skills_background_import_checks_each_turn_repository() {
     fs::write(&file, "edit\n").unwrap();
     checkpoint_codex(
         &repo,
-        CodexHookInput::post_file_edit(session, repo.path(), "edit", &file)
+        CodexHookInput::post_file_edit(session, repo.path(), format!("edit-{allowed_turn}"), &file)
             .with_transcript_path(&rollout),
     );
     repo.git_ai(&["await", "--timeout", "60"]).unwrap();
@@ -1006,6 +1040,24 @@ fn codex_skills_background_import_checks_each_turn_repository() {
         .collect::<Result<_, _>>()
         .unwrap();
     assert_eq!(rows, vec![(allowed_turn.to_owned(), true, true)]);
+    let edits: Vec<String> = conn
+        .prepare("SELECT turn_id FROM codex_completed_items WHERE edit_kind='file_edit'")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(edits, [allowed_turn]);
+    let matching: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM codex_checkpoint_turns
+             JOIN skill_turns USING (workspace, project, conversation_id, turn_id)
+             WHERE turn_id=?1 AND agent='codex'",
+            [allowed_turn],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(matching, 1);
     let uploaded: i64 = conn
         .query_row(
             "SELECT count(*) FROM metrics WHERE event_json LIKE '%codex.skill_invocation%'",

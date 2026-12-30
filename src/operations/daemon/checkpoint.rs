@@ -10,8 +10,7 @@ use crate::model::checkpoint_request::{CheckpointRequest, EXPLICIT_EDIT_CAPTURED
 use crate::model::imara_diff_utils::{
     LineChangeTag, compute_line_changes, content_eq_ignoring_line_endings,
 };
-use crate::model::working_log::CheckpointKind;
-use crate::model::working_log::{Checkpoint, WorkingLogEntry};
+use crate::model::working_log::{AgentId, Checkpoint, CheckpointKind, WorkingLogEntry};
 use crate::operations::git::repo_storage::{PersistedWorkingLog, persist_file_version_to_blob_dir};
 use crate::operations::git::repository::Repository;
 use futures::stream::{self, StreamExt};
@@ -39,8 +38,6 @@ use known_human_checkpoint_filter::filter_same_content_known_human_files;
 use previous_file_state::{
     PreviousFileState, build_previous_file_state_maps, reclaim_known_human_edits,
 };
-
-use crate::model::working_log::AgentId;
 
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) fn should_emit_agent_usage(agent_id: &AgentId) -> bool {
@@ -105,8 +102,19 @@ pub fn execute_resolved_checkpoint_from_daemon(
     author: &str,
     kind: CheckpointKind,
     mut checkpoint_request: CheckpointRequest,
-    mut resolved: ResolvedCheckpointExecution,
+    resolved: ResolvedCheckpointExecution,
 ) -> Result<(), GitAiError> {
+    apply_resolved_checkpoint(repo, author, kind, &mut checkpoint_request, resolved).map(drop)
+}
+
+/// Return the recorded checkpoint time only when we actually appended one.
+pub(super) fn apply_resolved_checkpoint(
+    repo: &Repository,
+    author: &str,
+    kind: CheckpointKind,
+    checkpoint_request: &mut CheckpointRequest,
+    mut resolved: ResolvedCheckpointExecution,
+) -> Result<Option<u64>, GitAiError> {
     let checkpoint_start = Instant::now();
     tracing::debug!("[BENCHMARK] Starting daemon replay checkpoint");
     if kind.is_ai() && checkpoint_request.agent_id.is_none() {
@@ -146,7 +154,7 @@ pub fn execute_resolved_checkpoint_from_daemon(
         working_log
             .ensure_cached_checkpoint_record_durable(&mut checkpoints, applied_checkpoint_index)?;
         tracing::debug!(delivery_id, "skipping already-applied checkpoint delivery");
-        return Ok(());
+        return Ok(None);
     }
 
     let save_states_start = Instant::now();
@@ -164,7 +172,7 @@ pub fn execute_resolved_checkpoint_from_daemon(
             );
         }
         if resolved.files.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
     }
     tracing::debug!(
@@ -199,7 +207,7 @@ pub fn execute_resolved_checkpoint_from_daemon(
         &resolved.files,
         &file_content_hashes,
         &checkpoints,
-        &checkpoint_request,
+        checkpoint_request,
         resolved.ts,
         &resolved.base_commit,
         trace_id.clone(),
@@ -210,6 +218,7 @@ pub fn execute_resolved_checkpoint_from_daemon(
         entries_start.elapsed()
     );
 
+    let mut applied_at = None;
     if !entries.is_empty() {
         let checkpoint_create_start = Instant::now();
         let mut checkpoint = Checkpoint::new(kind, combined_hash, author.to_string(), entries);
@@ -228,11 +237,17 @@ pub fn execute_resolved_checkpoint_from_daemon(
 
         if kind.is_ai() {
             checkpoint.agent_id = checkpoint_request.agent_id.clone();
-            checkpoint.agent_metadata = if checkpoint_request.metadata.is_empty() {
-                None
-            } else {
-                Some(checkpoint_request.metadata.clone())
-            };
+            if !checkpoint_request.metadata.is_empty() {
+                let mut metadata = checkpoint_request.metadata.clone();
+                if checkpoint
+                    .agent_id
+                    .as_ref()
+                    .is_some_and(|agent| agent.tool == "codex")
+                {
+                    metadata.remove(crate::operations::codex_turns::HOOK_TURN);
+                }
+                checkpoint.agent_metadata = (!metadata.is_empty()).then_some(metadata);
+            }
         } else if kind == CheckpointKind::KnownHuman && !checkpoint_request.metadata.is_empty() {
             let editor = checkpoint_request
                 .metadata
@@ -278,23 +293,13 @@ pub fn execute_resolved_checkpoint_from_daemon(
         let mut attrs = build_event_attrs(Some(repo), checkpoint.agent_id.as_ref())
             .base_commit_sha(&resolved.base_commit);
 
-        // Add trace_id to attributes - links all checkpoint events together
+        applied_at = Some(checkpoint.timestamp);
         if let Some(ref tid) = checkpoint.trace_id {
             attrs = attrs.trace_id(tid);
         }
 
-        // Extract tool_use_id from metadata if available
-        // tool_use_id tracks specific tool invocations (e.g., bash tool calls from AI agents)
-        // Allows linking checkpoint events to the exact tool use that triggered them
-        let tool_use_id = checkpoint_request
-            .metadata
-            .get("tool_use_id")
-            .map(|s| s.as_str());
-
-        let edit_kind = checkpoint_request
-            .metadata
-            .get("edit_kind")
-            .map(|s| s.as_str());
+        let tool_use_id = checkpoint_request.metadata.get("tool_use_id");
+        let edit_kind = checkpoint_request.metadata.get("edit_kind");
 
         for (entry, file_stat) in checkpoint.entries.iter().zip(file_stats.iter()) {
             let mut values = crate::metrics::CheckpointValues::new()
@@ -322,7 +327,7 @@ pub fn execute_resolved_checkpoint_from_daemon(
         "[BENCHMARK] Total checkpoint run took {:?}",
         checkpoint_start.elapsed()
     );
-    Ok(())
+    Ok(applied_at)
 }
 
 fn save_current_file_states(

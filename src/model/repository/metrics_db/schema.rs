@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use super::MetricsDatabase;
 
 /// Current schema version (must match MIGRATIONS.len())
-pub(super) const SCHEMA_VERSION: usize = 7;
+pub(super) const SCHEMA_VERSION: usize = 9;
+const FALLBACK_NAME: &str = "git-ai-metrics-db-failed";
 
 // This value is part of the metrics retry index schema. Changing it requires a
 // migration that rebuilds `metrics_retryable` with the same literal used by
@@ -82,6 +83,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
     "#,
     // Migration 6 -> 7: local-only token accounting.
     include_str!("token_usage.sql"),
+    // Migration 7 -> 8: local Codex edit evidence. Old metric envelopes lack
+    // a verified worktree and delivery identity, so never infer a backfill.
+    include_str!("checkpoint_turns.sql"),
+    // Migration 8 -> 9: check supplied hook turns against rollout completions.
+    include_str!("codex_hook_turn.sql"),
 ];
 
 #[cfg(any(test, feature = "test-support"))]
@@ -111,12 +117,18 @@ impl MetricsDatabase {
     }
 
     pub(super) fn new_fallback() -> Result<Self, GitAiError> {
-        let temp_path = std::env::temp_dir().join("git-ai-metrics-db-failed");
+        let temp_path = std::env::temp_dir().join(FALLBACK_NAME);
         Self::new_fallback_at_path(&temp_path)
     }
 
     pub(super) fn new_fallback_at_path(path: &std::path::Path) -> Result<Self, GitAiError> {
         Self::open_at_path_impl(path)
+    }
+
+    pub(super) fn is_fallback(&self) -> bool {
+        self.conn
+            .path()
+            .is_some_and(|path| std::path::Path::new(path).ends_with(FALLBACK_NAME))
     }
 
     fn open_at_path_impl(path: &std::path::Path) -> Result<Self, GitAiError> {
@@ -314,6 +326,97 @@ mod tests {
     use crate::model::repository::sqlite;
 
     #[test]
+    fn migrating_eight_preserves_links_without_inventing_hook_ids() {
+        use super::super::checkpoint_turns::{Resolution, Scope, SkillCoverage};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("metrics.db");
+        let mut conn = sqlite::open_with_memory_limits(&path).unwrap();
+        sqlite::apply_migrations(&mut conn, "metrics", 8, &MIGRATIONS[..8], prepare_columns)
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO metrics(id, event_json, event_ts) VALUES (1, 'retained', 100);
+             INSERT INTO codex_checkpoints VALUES
+                ('p','w','session','trace','delivery','thread','call','file_edit',100,0);
+             INSERT INTO codex_completed_items VALUES
+                ('p','w','thread','call','turn','file_edit',120,130,1,100,0);
+             INSERT INTO skill_turns(agent, conversation_id, turn_id, skill_scope, skill_name,
+                 observed_at_ms, workspace, project, explicit, implicit)
+             VALUES ('codex','thread','turn','repo','alpha',99,'w','p',1,0);",
+        )
+        .unwrap();
+        drop(conn);
+        let db = MetricsDatabase::open_at_path(&path).unwrap();
+        sqlite::assert_persisted_schema_version(&db.conn, "9");
+        let scope = Scope {
+            project: "p".into(),
+            workspace: "w".into(),
+        };
+        let results = db
+            .codex_checkpoint_turns(&scope, &[("session", "trace")], 0)
+            .unwrap();
+        let Resolution::Verified(link) = &results[0] else {
+            panic!("{results:?}")
+        };
+        assert_eq!(link.turn_id, "turn");
+        assert_eq!(link.started_at_ms, Some(120));
+        assert_eq!(link.coverage, SkillCoverage::Observed);
+        let hook: Option<String> = db
+            .conn
+            .query_row("SELECT hook_turn FROM codex_checkpoints", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert!(hook.is_none());
+    }
+
+    #[test]
+    fn migrating_seven_preserves_history_without_guessing_codex_checkpoint_turns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("metrics.db");
+        let mut conn = sqlite::open_with_memory_limits(&path).unwrap();
+        sqlite::apply_migrations(&mut conn, "metrics", 7, &MIGRATIONS[..7], prepare_columns)
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO metrics(event_json) VALUES ('retained');
+             INSERT INTO skill_turns(agent, conversation_id, turn_id, skill_scope, skill_name,
+                 observed_at_ms, workspace, project, explicit, implicit)
+             VALUES ('codex', 'thread', 'turn', 'repo', 'alpha', 1, '/repo', '/repo/.git', 1, 0);",
+        )
+        .unwrap();
+        sqlite::assert_persisted_schema_version(&conn, "7");
+        drop(conn);
+
+        let mut db = MetricsDatabase::open_at_path(&path).unwrap();
+        db.initialize_schema().unwrap();
+        sqlite::assert_persisted_schema_version(&db.conn, "9");
+        assert_eq!(
+            db.codex_turn_skills("thread", "turn").unwrap()[0].name,
+            "alpha"
+        );
+        assert_eq!(
+            db.conn
+                .query_row("SELECT event_json FROM metrics", [], |r| r
+                    .get::<_, String>(0))
+                .unwrap(),
+            "retained"
+        );
+        for table in [
+            "codex_checkpoints",
+            "codex_completed_items",
+            "codex_turn_scopes",
+            "codex_checkpoint_turns",
+        ] {
+            assert_eq!(
+                db.conn
+                    .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                        .get::<_, i64>(0))
+                    .unwrap(),
+                0
+            );
+        }
+    }
+
+    #[test]
     fn migrating_six_keeps_metrics_and_installs_local_token_tables() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("metrics.db");
@@ -326,7 +429,7 @@ mod tests {
         drop(conn);
 
         let db = MetricsDatabase::open_at_path(&path).unwrap();
-        sqlite::assert_persisted_schema_version(&db.conn, "7");
+        sqlite::assert_persisted_schema_version(&db.conn, "9");
         for table in [
             "token_usage_sources",
             "token_usage_entries",

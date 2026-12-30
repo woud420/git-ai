@@ -7,6 +7,8 @@ use crate::metrics::{
     EventAttributes, MetricEvent, OtelTraceValues, PosEncoded, SessionEventValues,
 };
 use crate::model::authorship_log_serialization::generate_trace_id;
+use crate::operations::codex_turns;
+use crate::operations::daemon::telemetry_worker::LocalMetricBatch;
 use crate::operations::daemon::transcript_redaction::redact_json_secrets;
 use crate::operations::streams::agents::codex_skills;
 use chrono::{TimeZone, Utc};
@@ -42,22 +44,10 @@ impl StreamWorker {
             let metadata = export
                 .metadata()
                 .map_err(|e| persistence_error(e.to_string()))?;
-            let rows = codex_skills::read_skill_turns(
-                &export.with_extension("jsonl"),
-                export,
-                |cwd| {
-                    if !cwd.is_absolute() {
-                        return None;
-                    }
-                    let repo = crate::operations::git::repository::discover_repository_in_path_no_git_exec(cwd).ok()?;
-                    repo.is_collection_allowed(&config).then(|| {
-                        (
-                            repo.canonical_workdir().to_string_lossy().into_owned(),
-                            repo.common_dir().to_string_lossy().into_owned(),
-                        )
-                    })
-                },
-            )?;
+            let rows =
+                codex_skills::read_skill_turns(&export.with_extension("jsonl"), export, |cwd| {
+                    codex_turns::collection_scope(cwd, &config).map(|s| (s.workspace, s.project))
+                })?;
             telemetry
                 .persist_skill_turns_blocking(&rows)
                 .map_err(|e| persistence_error(e.to_string()))?;
@@ -196,6 +186,7 @@ impl StreamWorker {
             let batch_count = batch.events.len();
 
             let is_otel_stream = task.stream_kind == "otel_traces";
+            let mut items = codex_turns::item_batch(&stream, resolved_work_dir.as_deref());
             // Release each redacted event tree before constructing the next one;
             // serialization must succeed for the whole batch before the DB write.
             let metric_event_jsons = batch
@@ -230,6 +221,9 @@ impl StreamWorker {
 
                     let attrs_sparse = event_attrs.to_sparse();
                     let raw_event = redact_json_secrets(raw_event);
+                    if let Some(batch) = &mut items {
+                        codex_turns::observe(batch, idx, &raw_event);
+                    }
                     Some(if is_otel_stream {
                         MetricEvent::from_values_with_timestamp(
                             OtelTraceValues::with_ids(raw_event, eid, pid, tid),
@@ -249,7 +243,10 @@ impl StreamWorker {
                 .map_err(|error| persistence_error(error.to_string()))?;
 
             telemetry
-                .persist_metric_jsons_blocking(&metric_event_jsons)
+                .persist_metric_jsons_blocking(LocalMetricBatch {
+                    events: metric_event_jsons,
+                    codex_items: items,
+                })
                 .map_err(|error| persistence_error(error.to_string()))?;
 
             // Backpressure: after synchronous local persistence, this mainly

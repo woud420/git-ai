@@ -113,12 +113,6 @@ expected kind supplies the turn and, when consistent, its interval in Unix
 milliseconds. The [capture fixtures](../../tests/fixtures/codex-checkpoint-turns/README.md)
 show two turns committed together, including one patch spanning two files.
 
-Readers use `operations::codex_turns::lookup` with a worktree and the Git AI
-session and trace pairs from the note. A verified link includes any native
-skill observations for that conversation and turn in the same worktree.
-Missing skill coverage is unknown. This evidence cannot show that a specific
-skill wrote a line. Blame output and the notes themselves are unchanged.
-
 When the post-tool hook also supplies a turn ID, it must agree with the
 completion. The projection adds no upload events or note fields.
 Old metrics lack the required scope and delivery evidence,
@@ -131,6 +125,53 @@ collection and lookup. Removing a repository from the allowlist also denies
 access. Neither action erases existing rows. Links expire with the earlier
 source under `metrics_retention_days` (365 by default). Reads apply the cutoff
 even before the next cleanup.
+
+## Show Codex skills for a line
+
+After enabling [local checkpoint links](#local-codex-checkpoint-links), use
+`--show-skills` with a line range. Separate an optional revision from the
+file with `--`. Use the path as it existed at that revision.
+
+```sh
+git-ai blame --show-skills -L 2,3 HEAD -- story.txt
+git-ai blame --json --show-skills -L 3,3 HEAD -- story.txt
+```
+
+In the [two-turn example](../../tests/fixtures/codex-checkpoint-turns/README.md),
+Codex read beta between a patch on line 2 and a shell edit on line 3. The
+terminal shows `Read beta (after)` for line 2 and `Read beta (before)` for
+line 3. The resumed turn on line 4 is outside the selection. Shared context
+does not establish that a skill wrote a line.
+
+Without a revision the terminal uses the working copy and JSON uses HEAD.
+Ordinary blame stays unchanged. With the flag, JSON adds `codex_context`
+keyed by the full `session_id::trace_id` values in `lines`. Each key refers
+to one surviving checkpoint, even after a rename or rewrite. Human, untracked
+and legacy lines without a Codex trace have no entry.
+
+- `verified` gives the conversation, turn, edit tool ID, recorded interval
+  and prompt ID when the observed user item is unique. `missing` means a
+  local link is incomplete or expired. `ambiguous` means the evidence cannot
+  establish one valid match. `unavailable` covers disabled collection, denied
+  access and unreadable stores. A gap leaves the blame result intact.
+- `native` lists [exported invocations](#local-codex-skill-counts) by scope
+  and name with the captured version and SHA-256 when present. `reads` lists
+  successful literal shell `cat` reads of a unique advertised `SKILL.md` in
+  that conversation. Reads use the recorded path and command directory.
+  A catalog listing alone is insufficient. A read does not imply invocation.
+- `order` is `before` or `after` only when the observation is strictly outside
+  the edit interval. Native repeats use the span from first to last observation
+  for that skill. Ties, overlaps and uncertain timing are `undetermined`.
+  With turn capture enabled, a skill with no dated event is visible on the
+  turn but contributes to no time-based frequency report.
+
+`skill_coverage` describes the native exporter. `observed` means at least one
+native skill event matched. `covered` means the exporter recorded a matching
+successful tool result for the finished turn and no native skills were observed.
+It cannot guarantee a complete export. `unknown` means there is no positive
+coverage evidence, even if a file read is visible. A resumed turn needs its
+own evidence. A final export may arrive after the last checkpoint. `git-ai await`
+drains queued work, so check again after the next import.
 
 ## Local MCP usage
 

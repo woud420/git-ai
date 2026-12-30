@@ -26,7 +26,9 @@ pub struct TurnSkill {
     pub workspace: String,
     pub project: String,
     pub prompt_id: Option<String>,
-    pub observed_at_ms: i64,
+    pub observed_at_ms: Option<i64>,
+    #[serde(skip)]
+    pub last_observed_at_ms: Option<i64>,
     pub explicit: bool,
     pub implicit: bool,
     pub location: Option<String>,
@@ -48,6 +50,7 @@ impl TurnSkill {
             location: r.get(start + 8)?,
             content_sha256: r.get(start + 9)?,
             declared_version: r.get(start + 10)?,
+            last_observed_at_ms: r.get(start + 11)?,
         })
     }
 }
@@ -111,7 +114,7 @@ impl MetricsDatabase {
         self.conn
             .prepare(
                 "SELECT skill_scope, skill_name, workspace, project, prompt_id, observed_at_ms,
-                    explicit, implicit, location, content_sha256, declared_version
+                    explicit, implicit, location, content_sha256, declared_version, last_observed_at_ms
              FROM skill_turns WHERE agent = 'codex' AND conversation_id = ?1 AND turn_id = ?2
              ORDER BY skill_scope, skill_name",
             )?

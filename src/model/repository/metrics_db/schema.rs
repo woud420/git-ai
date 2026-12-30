@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use super::MetricsDatabase;
 
 /// Current schema version (must match MIGRATIONS.len())
-pub(super) const SCHEMA_VERSION: usize = 9;
+pub(super) const SCHEMA_VERSION: usize = 10;
 const FALLBACK_NAME: &str = "git-ai-metrics-db-failed";
 
 // This value is part of the metrics retry index schema. Changing it requires a
@@ -88,6 +88,8 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("checkpoint_turns.sql"),
     // Migration 8 -> 9: check supplied hook turns against rollout completions.
     include_str!("codex_hook_turn.sql"),
+    // Migration 9 -> 10: local skill context for verified edits.
+    include_str!("codex_context.sql"),
 ];
 
 #[cfg(any(test, feature = "test-support"))]
@@ -327,15 +329,31 @@ mod tests {
 
     #[test]
     fn migrating_eight_preserves_links_without_inventing_hook_ids() {
+        assert_migrated_link(8, None);
+    }
+
+    #[test]
+    fn migrating_nine_keeps_hook_evidence_without_guessing_skill_timing() {
+        assert_migrated_link(9, Some("turn"));
+    }
+
+    fn assert_migrated_link(version: usize, expected_hook: Option<&str>) {
         use super::super::checkpoint_turns::{Resolution, Scope, SkillCoverage};
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("metrics.db");
         let mut conn = sqlite::open_with_memory_limits(&path).unwrap();
-        sqlite::apply_migrations(&mut conn, "metrics", 8, &MIGRATIONS[..8], prepare_columns)
-            .unwrap();
+        sqlite::apply_migrations(
+            &mut conn,
+            "metrics",
+            version,
+            &MIGRATIONS[..version],
+            prepare_columns,
+        )
+        .unwrap();
         conn.execute_batch(
             "INSERT INTO metrics(id, event_json, event_ts) VALUES (1, 'retained', 100);
-             INSERT INTO codex_checkpoints VALUES
+             INSERT INTO codex_checkpoints(project, workspace, session_id, trace_id, delivery_id,
+                 conversation_id, tool_use_id, edit_kind, observed_ts, conflict) VALUES
                 ('p','w','session','trace','delivery','thread','call','file_edit',100,0);
              INSERT INTO codex_completed_items VALUES
                 ('p','w','thread','call','turn','file_edit',120,130,1,100,0);
@@ -344,9 +362,13 @@ mod tests {
              VALUES ('codex','thread','turn','repo','alpha',99,'w','p',1,0);",
         )
         .unwrap();
+        if let Some(turn) = expected_hook {
+            conn.execute("UPDATE codex_checkpoints SET hook_turn = ?1", [turn])
+                .unwrap();
+        }
         drop(conn);
         let db = MetricsDatabase::open_at_path(&path).unwrap();
-        sqlite::assert_persisted_schema_version(&db.conn, "9");
+        sqlite::assert_persisted_schema_version(&db.conn, "10");
         let scope = Scope {
             project: "p".into(),
             workspace: "w".into(),
@@ -366,7 +388,10 @@ mod tests {
                 row.get(0)
             })
             .unwrap();
-        assert!(hook.is_none());
+        assert_eq!(hook.as_deref(), expected_hook);
+        assert_eq!(link.skills[0].last_observed_at_ms, None);
+        assert!(link.reads.is_empty());
+        assert!(link.prompt_id.is_none());
     }
 
     #[test]
@@ -388,7 +413,7 @@ mod tests {
 
         let mut db = MetricsDatabase::open_at_path(&path).unwrap();
         db.initialize_schema().unwrap();
-        sqlite::assert_persisted_schema_version(&db.conn, "9");
+        sqlite::assert_persisted_schema_version(&db.conn, "10");
         assert_eq!(
             db.codex_turn_skills("thread", "turn").unwrap()[0].name,
             "alpha"
@@ -429,7 +454,7 @@ mod tests {
         drop(conn);
 
         let db = MetricsDatabase::open_at_path(&path).unwrap();
-        sqlite::assert_persisted_schema_version(&db.conn, "9");
+        sqlite::assert_persisted_schema_version(&db.conn, "10");
         for table in [
             "token_usage_sources",
             "token_usage_entries",

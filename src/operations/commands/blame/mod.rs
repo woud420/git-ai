@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use crate::model::authorship_log::{HumanRecord, PromptRecord, SessionRecord};
 
 mod args;
+mod codex_context;
 mod computation;
 mod human_authors;
 mod hunk_parser;
@@ -182,6 +183,8 @@ pub struct GitAiBlameOptions {
 
     // Show prompt hashes inline and dump prompts when piped
     pub show_prompt: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub show_skills: bool,
 
     // Split hunks when lines have different AI human authors
     // When true, a single git blame hunk may be split into multiple hunks
@@ -232,6 +235,7 @@ impl Default for GitAiBlameOptions {
             json: false,
             mark_unknown: false,
             show_prompt: false,
+            show_skills: false,
             split_hunks_by_ai_author: true,
         }
     }

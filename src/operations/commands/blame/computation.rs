@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
+use std::path::Path;
 
 use crate::error::GitAiError;
 use crate::model::authorship_log::PromptRecord;
@@ -8,6 +9,7 @@ use crate::model::authorship_log_serialization::AuthorshipLog;
 use crate::operations::git::path_format::normalize_to_posix;
 use crate::operations::git::repository::Repository;
 
+use super::codex_context::CodexLines;
 use super::hunk_parser::prepare_blame_hunks;
 use super::json_output::output_json_format;
 use super::output::output_default_format;
@@ -15,16 +17,67 @@ use super::overlay::overlay_ai_authorship;
 use super::porcelain::{output_incremental_format, output_porcelain_format};
 use super::{BlameAnalysisResult, GitAiBlameOptions, PreparedBlameRequest};
 
+fn historical_relative_path<'a>(
+    file: &'a Path,
+    workdir: &Path,
+    canonical_root: &Path,
+) -> Option<&'a Path> {
+    if let Ok(relative) = file
+        .strip_prefix(workdir)
+        .or_else(|_| file.strip_prefix(canonical_root))
+    {
+        return Some(relative);
+    }
+    // A checkout alias (e.g. Windows 8.3 names) can differ from both roots.
+    // Stop at the first match so a newer symlink inside the checkout cannot
+    // redirect a path that belongs to the requested revision.
+    let mut prefix = std::path::PathBuf::new();
+    for part in file.parent()?.components() {
+        prefix.push(part);
+        if prefix.is_absolute()
+            && prefix
+                .canonicalize()
+                .is_ok_and(|path| path == canonical_root)
+        {
+            return file.strip_prefix(prefix).ok();
+        }
+    }
+    None
+}
+
 impl Repository {
-    fn normalize_blame_file_path(&self, file_path: &str) -> Result<String, GitAiError> {
+    fn normalize_blame_file_path(
+        &self,
+        file_path: &str,
+        at_revision: bool,
+    ) -> Result<String, GitAiError> {
         let repo_root = self.workdir().map_err(|e| {
             GitAiError::Generic(format!("Repository has no working directory: {}", e))
         })?;
 
         // Normalize the file path to be relative to repo root.
         // This is important for AI authorship lookup which stores paths relative to repo root.
-        let file_path_buf = std::path::Path::new(file_path);
-        let relative_file_path = if file_path_buf.is_absolute() {
+        let file_path_buf = Path::new(file_path);
+        let relative_file_path = if at_revision && file_path_buf.is_absolute() {
+            let outside =
+                || GitAiError::Generic(format!("File '{file_path}' is outside the repository"));
+            let relative =
+                historical_relative_path(file_path_buf, &repo_root, self.canonical_workdir())
+                    .ok_or_else(outside)?;
+            // A historical path may no longer exist, or may now be a symlink.
+            // Resolve ../ from a subdirectory without leaving the repository.
+            let mut path = std::path::PathBuf::new();
+            for component in relative.components() {
+                if component == std::path::Component::ParentDir {
+                    if !path.pop() {
+                        return Err(outside());
+                    }
+                } else {
+                    path.push(component);
+                }
+            }
+            path.to_string_lossy().into_owned()
+        } else if file_path_buf.is_absolute() {
             // Convert absolute path to relative path.
             // Canonicalize both paths to handle symlinks (e.g., /var -> /private/var on macOS).
             let canonical_file_path = file_path_buf.canonicalize().map_err(|e| {
@@ -155,8 +208,11 @@ impl Repository {
         file_path: &str,
         options: &GitAiBlameOptions,
     ) -> Result<PreparedBlameRequest, GitAiError> {
-        let relative_file_path = self.normalize_blame_file_path(file_path)?;
         let options = Self::effective_blame_options(options);
+        let relative_file_path = self.normalize_blame_file_path(
+            file_path,
+            options.show_skills && options.newest_commit.is_some(),
+        )?;
         let file_content = self.read_blame_file_content(&relative_file_path, &options)?;
         let total_lines = file_content.lines().count() as u32;
 
@@ -197,6 +253,7 @@ impl Repository {
             Vec<AuthorshipLog>,
             HashMap<String, Vec<String>>,
             std::collections::HashSet<String>, // commits with real authorship notes
+            CodexLines,
         ),
         GitAiError,
     > {
@@ -212,6 +269,7 @@ impl Repository {
             authorship_logs,
             prompt_commits,
             commits_with_notes,
+            codex_lines,
         ) = overlay_ai_authorship(self, &blame_hunks, relative_file_path, options)?;
 
         Ok((
@@ -225,6 +283,7 @@ impl Repository {
             authorship_logs,
             prompt_commits,
             commits_with_notes,
+            codex_lines,
         ))
     }
 
@@ -240,7 +299,7 @@ impl Repository {
         // so one unsplit blame serves both.
         let mut analysis_options = request.options.clone();
         analysis_options.split_hunks_by_ai_author = false;
-        let (analysis, authorship_logs, prompt_commits, commits_with_notes) = self
+        let (analysis, authorship_logs, prompt_commits, commits_with_notes, codex_lines) = self
             .run_blame_analysis_pipeline(
                 &request.relative_file_path,
                 &request.line_ranges,
@@ -257,6 +316,9 @@ impl Repository {
             return Ok((line_authors, prompt_records));
         }
 
+        let context = options
+            .show_skills
+            .then(|| codex_lines.resolve(self.canonical_workdir()));
         // Output based on format
         if options.json {
             output_json_format(
@@ -266,6 +328,7 @@ impl Repository {
                 &authorship_logs,
                 &prompt_commits,
                 &request.relative_file_path,
+                context.as_ref(),
             )?;
         } else {
             let prepared = prepare_blame_hunks(blame_hunks);
@@ -281,6 +344,7 @@ impl Repository {
                     &request.relative_file_path,
                     &lines,
                     &request.options,
+                    context.as_ref(),
                 );
             }
         }
@@ -294,12 +358,11 @@ impl Repository {
         options: &GitAiBlameOptions,
     ) -> Result<BlameAnalysisResult, GitAiError> {
         let request = self.prepare_blame_request(file_path, options)?;
-        let (analysis, _authorship_logs, _prompt_commits, _commits_with_notes) = self
-            .run_blame_analysis_pipeline(
-                &request.relative_file_path,
-                &request.line_ranges,
-                &request.options,
-            )?;
+        let (analysis, ..) = self.run_blame_analysis_pipeline(
+            &request.relative_file_path,
+            &request.line_ranges,
+            &request.options,
+        )?;
         Ok(analysis)
     }
 }

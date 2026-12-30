@@ -52,6 +52,7 @@ pub(super) fn output_default_format(
     file_path: &str,
     lines: &[&str],
     options: &GitAiBlameOptions,
+    context: Option<&super::codex_context::CodexContext>,
 ) {
     let mut output = String::new();
 
@@ -194,6 +195,9 @@ pub(super) fn output_default_format(
         }
     }
 
+    if let Some(context) = context {
+        context.render(&mut output);
+    }
     // Print stats if requested (at the end, like git blame)
     if options.show_stats {
         // Append git-like stats lines to output string

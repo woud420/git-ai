@@ -1,4 +1,5 @@
-use super::{Kind, Relationship, Session, Tool, text};
+use super::{Kind, Relationship, Session, Tool};
+use crate::model::codex_skills;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,8 +20,7 @@ impl Interval {
     }
 
     pub(super) fn bounds(&self) -> Option<(i64, i64)> {
-        let (start, end) = (self.start?, self.end?);
-        (0 < start && start <= end).then_some((start, end))
+        codex_skills::bounds(self.start, self.end)
     }
 
     pub(super) fn codex(id: &str, payload: &Value) -> Self {
@@ -66,9 +66,9 @@ fn order(reads: &BTreeSet<Interval>, calls: &BTreeSet<Interval>) -> Kind {
 }
 
 pub(super) fn compare(read: Option<(i64, i64)>, call: Option<(i64, i64)>) -> Kind {
-    match (read, call) {
-        (Some((_, end)), Some((start, _))) if end < start => Kind::SkillReadBeforeMcp,
-        (Some((start, _)), Some((_, end))) if end < start => Kind::McpBeforeSkillRead,
+    match codex_skills::compare(read, call) {
+        Some(std::cmp::Ordering::Less) => Kind::SkillReadBeforeMcp,
+        Some(std::cmp::Ordering::Greater) => Kind::McpBeforeSkillRead,
         _ => Kind::Undetermined,
     }
 }
@@ -80,120 +80,19 @@ pub(super) struct CodexReads {
 }
 
 impl CodexReads {
-    // The historical catalog preserves the advertised name even after a skill moves or is removed.
     pub(super) fn catalog(&mut self, payload: &Value) {
-        if payload["type"] != "message" || payload["role"] != "developer" {
-            return;
-        }
-        for block in payload["content"].as_array().into_iter().flatten() {
-            if block["type"] != "input_text" {
-                continue;
-            }
-            let Some((_, catalog)) =
-                text(block, "text").and_then(|s| s.split_once("<skills_instructions>"))
-            else {
-                continue;
-            };
-            let Some((catalog, _)) = catalog.split_once("</skills_instructions>") else {
-                continue;
-            };
-            let mut roots = BTreeMap::new();
-            let mut section = "";
-            for line in catalog.lines() {
-                if line.starts_with('#') {
-                    section = line;
-                    continue;
-                }
-                if section == "### Skill roots"
-                    && let Some((key, root)) = line
-                        .strip_prefix("- `")
-                        .and_then(|s| s.strip_suffix('`'))
-                        .and_then(|s| s.split_once("` = `"))
-                {
-                    roots.insert(key, root);
-                }
-                if section != "### Available skills" {
-                    continue;
-                }
-                let Some((entry, path)) = line
-                    .strip_prefix("- ")
-                    .and_then(|s| s.strip_suffix(')'))
-                    .and_then(|s| s.rsplit_once(" (file: "))
-                else {
-                    continue;
-                };
-                let Some((name, _)) = entry.split_once(": ") else {
-                    continue;
-                };
-                if name.is_empty() || !path.ends_with("/SKILL.md") {
-                    continue;
-                }
-                let path = if path.starts_with('/') {
-                    path.to_owned()
-                } else if let Some((key, rest)) = path.split_once('/')
-                    && let Some(root) = roots.get(key)
-                {
-                    format!("{root}/{rest}")
-                } else {
-                    continue;
-                };
-                self.manifests.entry(path).or_default().insert(name.into());
-            }
-        }
+        codex_skills::catalog(payload, |path, name| {
+            self.manifests.entry(path).or_default().insert(name);
+        });
     }
 
     pub(super) fn command(&mut self, turn: &str, id: &str, payload: &Value) {
-        let item = &payload["item"];
-        if item["status"] != "completed"
-            || item
-                .get("exit_code")
-                .or_else(|| item.get("exitCode"))
-                .and_then(Value::as_i64)
-                != Some(0)
-        {
-            return;
-        }
-        let Some(command) = item["command"].as_array() else {
-            return;
-        };
-        let [shell, flag, script] = command.as_slice() else {
-            return;
-        };
-        if !matches!(
-            shell.as_str().and_then(|s| s.rsplit('/').next()),
-            Some("bash" | "zsh" | "sh")
-        ) || !matches!(flag.as_str(), Some("-c" | "-lc"))
-        {
-            return;
-        }
-        let Some(script) = script.as_str().filter(|s| s.contains("/SKILL.md")) else {
-            return;
-        };
-        // Restrict the shell grammar before splitting quotes. Expansions, redirects and pipelines
-        // could make an apparent filename refer to something the command never read.
-        if !script
-            .chars()
-            .all(|c| c.is_alphanumeric() || "._/'\"+- \t".contains(c))
-        {
-            return;
-        }
-        let Some(words) = shlex::split(script) else {
-            return;
-        };
-        let Some((program, files)) = words.split_first() else {
-            return;
-        };
-        if !matches!(program.as_str(), "cat" | "/bin/cat")
-            || !files.iter().all(|s| s.starts_with('/'))
-        {
-            return;
-        }
-        for path in files.iter().filter(|s| s.ends_with("/SKILL.md")) {
+        codex_skills::command(payload, |path| {
             self.reads
-                .entry((turn.into(), path.clone()))
+                .entry((turn.into(), path))
                 .or_default()
                 .insert(Interval::codex(id, payload));
-        }
+        });
     }
 
     pub(super) fn resolve(self, turns: &mut BTreeMap<String, Turn>) {

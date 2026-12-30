@@ -71,6 +71,7 @@ fn import(db: &mut MetricsDatabase, scope: &Scope, capture: &Value) {
         conversation: capture["thread_id"].as_str().unwrap().into(),
         items: vec![],
         contexts: vec![],
+        catalog: vec![],
     };
     let attrs = EventAttributes::with_version("test")
         .tool("codex")
@@ -147,7 +148,12 @@ fn replay(capture: &Value, items_first: bool) -> Vec<(String, String, Option<i64
             turn: invocation["turn_id"].as_str().unwrap().into(),
             scope: "repo".into(),
             name: invocation["name"].as_str().unwrap().into(),
-            timestamp_ms: (now_secs() as i64 - 10) * 1000 + invocation["at_ms"].as_i64().unwrap(),
+            timestamp_ms: Some(
+                (now_secs() as i64 - 10) * 1000 + invocation["at_ms"].as_i64().unwrap(),
+            ),
+            last_timestamp_ms: Some(
+                (now_secs() as i64 - 10) * 1000 + invocation["at_ms"].as_i64().unwrap(),
+            ),
             workspace: scope.workspace.clone(),
             project: scope.project.clone(),
             prompt_id: Some(capture["turns"][0]["user_item_id"].as_str().unwrap().into()),
@@ -156,7 +162,7 @@ fn replay(capture: &Value, items_first: bool) -> Vec<(String, String, Option<i64
             definition: None,
         })
         .collect();
-    db.persist_skill_turns(&skills).unwrap();
+    db.persist_skill_turns(&skills, &[]).unwrap();
     let results = lookup_with(Path::new(&scope.workspace), &keys, &config, || {
         MetricsDatabase::open_at_path(&path)
     })
@@ -295,19 +301,23 @@ fn project_alias_keeps_old_and_new_skill_counts_without_crossing_worktrees() {
         ("old", old.to_str().unwrap()),
         ("new", scope.project.as_str()),
     ] {
-        db.persist_skill_turns(&[SkillTurn {
-            conversation: "thread".into(),
-            turn: turn.into(),
-            scope: "repo".into(),
-            name: "alpha".into(),
-            timestamp_ms: 1,
-            workspace: scope.workspace.clone(),
-            project: project.into(),
-            prompt_id: None,
-            explicit: true,
-            implicit: false,
-            definition: None,
-        }])
+        db.persist_skill_turns(
+            &[SkillTurn {
+                conversation: "thread".into(),
+                turn: turn.into(),
+                scope: "repo".into(),
+                name: "alpha".into(),
+                timestamp_ms: Some(1),
+                last_timestamp_ms: Some(1),
+                workspace: scope.workspace.clone(),
+                project: project.into(),
+                prompt_id: None,
+                explicit: true,
+                implicit: false,
+                definition: None,
+            }],
+            &[],
+        )
         .unwrap();
     }
     let summary = db.codex_skill_summary(0, 10, None, old.to_str()).unwrap();
@@ -356,6 +366,7 @@ fn fixture_shell_requires_success_and_discards_reversed_intervals() {
         conversation: capture["thread_id"].as_str().unwrap().into(),
         items: vec![],
         contexts: vec![],
+        catalog: vec![],
     };
     let mut raw = json!({"type":"event_msg","payload":capture["items"][3]});
     assert_eq!(raw["payload"]["item"]["id"], "call_shell");

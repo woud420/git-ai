@@ -44,10 +44,12 @@ impl StreamWorker {
             let metadata = export
                 .metadata()
                 .map_err(|e| persistence_error(e.to_string()))?;
-            let rows =
-                codex_skills::read_skill_turns(&export.with_extension("jsonl"), export, |cwd| {
-                    codex_turns::collection_scope(cwd, &config).map(|s| (s.workspace, s.project))
-                })?;
+            let rows = codex_skills::read_skill_turns(
+                &export.with_extension("jsonl"),
+                export,
+                config.feature_flags().codex_checkpoint_turns,
+                |cwd| codex_turns::collection_scope(cwd, &config).map(|s| (s.workspace, s.project)),
+            )?;
             telemetry
                 .persist_skill_turns_blocking(&rows)
                 .map_err(|e| persistence_error(e.to_string()))?;
@@ -220,10 +222,12 @@ impl StreamWorker {
                     }
 
                     let attrs_sparse = event_attrs.to_sparse();
-                    let raw_event = redact_json_secrets(raw_event);
                     if let Some(batch) = &mut items {
+                        // Redaction can mask a catalog path. Only its digest
+                        // crosses this boundary, never raw paths or commands.
                         codex_turns::observe(batch, idx, &raw_event);
                     }
+                    let raw_event = redact_json_secrets(raw_event);
                     Some(if is_otel_stream {
                         MetricEvent::from_values_with_timestamp(
                             OtelTraceValues::with_ids(raw_event, eid, pid, tid),

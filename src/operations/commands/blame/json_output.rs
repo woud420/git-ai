@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
+use super::codex_context::CodexContext;
 use crate::cli::fail::print_stdout;
 use crate::clients::auth::CredentialStore;
 use crate::error::GitAiError;
@@ -18,10 +19,12 @@ struct BlameMetadata {
 
 /// JSON output structure for blame
 #[derive(Debug, Serialize)]
-struct JsonBlameOutput {
+struct JsonBlameOutput<'a> {
     lines: std::collections::BTreeMap<String, String>,
     prompts: HashMap<String, PromptRecordWithOtherFiles>,
     metadata: BlameMetadata,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    codex_context: Option<&'a CodexContext>,
 }
 
 /// Read model that patches PromptRecord with other_files and commits fields
@@ -72,6 +75,7 @@ pub(super) fn output_json_format(
     authorship_logs: &[AuthorshipLog],
     prompt_commits: &HashMap<String, Vec<String>>,
     current_file: &str,
+    codex_context: Option<&CodexContext>,
 ) -> Result<(), GitAiError> {
     // Filter to only AI lines (where author is a prompt_id in prompt_records)
     let mut ai_lines: Vec<(u32, String)> = line_authors
@@ -154,6 +158,7 @@ pub(super) fn output_json_format(
     let output = JsonBlameOutput {
         lines: lines_map,
         prompts: filtered_prompts,
+        codex_context,
         metadata: BlameMetadata {
             is_logged_in,
             current_user,

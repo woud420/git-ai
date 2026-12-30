@@ -2,6 +2,8 @@ use crate::repos::test_file::{AuthorType, ExpectedLineExt};
 use crate::repos::test_repo::TestRepo;
 use std::fs;
 
+mod pending;
+
 /// Test git reset --hard: should discard all changes and reset to target commit
 #[test]
 fn test_reset_hard_deletes_working_log() {

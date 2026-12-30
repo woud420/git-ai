@@ -1,3 +1,5 @@
+pub(crate) mod reconcile;
+
 use crate::model::attribution::{Attribution, LineAttribution};
 use crate::model::authorship_log::{HumanRecord, PromptRecord, SessionRecord};
 use crate::model::authorship_log_serialization::GIT_AI_VERSION;

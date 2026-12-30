@@ -16,17 +16,44 @@ pub(super) fn read_locked(
     location: &JournalLocation<'_>,
     max_bytes: u64,
 ) -> Result<ReadResult, GitAiError> {
+    read_with_policy(location, max_bytes, ReadPolicy::Normal)
+}
+
+#[derive(PartialEq)]
+enum ReadPolicy {
+    Normal,
+    Merge,
+}
+
+/// Migration must never repair an input, skip a record or discard evidence.
+pub(in crate::operations::git::repo_storage) fn read_for_merge_locked(
+    location: &JournalLocation<'_>,
+    max_bytes: u64,
+) -> Result<Vec<super::Checkpoint>, GitAiError> {
+    Ok(read_with_policy(location, max_bytes, ReadPolicy::Merge)?
+        .journal
+        .into_checkpoints())
+}
+
+fn read_with_policy(
+    location: &JournalLocation<'_>,
+    max_bytes: u64,
+    policy: ReadPolicy,
+) -> Result<ReadResult, GitAiError> {
     let path = location.checkpoints_file();
     crate::observability::wltrace::record("working_log.read", &path, || {
         format!("max_bytes={max_bytes}")
     });
-    if !path.exists() {
+    if !path.try_exists()? {
         return Ok(ReadResult {
             journal: LoadedJournal::empty(),
             revision: JournalRevision::Missing,
         });
     }
-    if reset_if_oversized(location, max_bytes)? {
+    if policy == ReadPolicy::Merge && path.metadata()?.len() > max_bytes {
+        return Err(CheckpointJournalError::Integrity("oversized merge input".into()).into());
+    }
+    if policy == ReadPolicy::Normal && reset_if_oversized(location, max_bytes)? {
         return Ok(ReadResult {
             journal: LoadedJournal::empty(),
             revision: RevisionHasher::new().finish(),
@@ -83,6 +110,11 @@ pub(super) fn read_locked(
             terminate_legacy_tail = true;
         }
         if checkpoint.api_version != CHECKPOINT_API_VERSION {
+            if policy == ReadPolicy::Merge {
+                return Err(
+                    CheckpointJournalError::Integrity("unsupported merge input".into()).into(),
+                );
+            }
             tracing::debug!(
                 "unsupported checkpoint api version: {} (silently skipping checkpoint)",
                 checkpoint.api_version
@@ -94,12 +126,17 @@ pub(super) fn read_locked(
     }
 
     drop(reader);
+    if policy == ReadPolicy::Merge && truncate_to.is_some() {
+        return Err(
+            CheckpointJournalError::Integrity("incomplete checkpoint journal".into()).into(),
+        );
+    }
     if let Some((length, prefix_revision)) = truncate_to {
         let repair = OpenOptions::new().write(true).open(&path)?;
         repair.set_len(length)?;
         repair.sync_all()?;
         accepted = prefix_revision;
-    } else if terminate_legacy_tail {
+    } else if terminate_legacy_tail && policy == ReadPolicy::Normal {
         let mut repair = OpenOptions::new().append(true).open(&path)?;
         repair.write_all(b"\n")?;
         repair.sync_all()?;
@@ -107,7 +144,9 @@ pub(super) fn read_locked(
     }
 
     migrate_prompt_hashes(&mut checkpoints);
-    prune_old_char_attributions(&mut checkpoints);
+    if policy == ReadPolicy::Normal {
+        prune_old_char_attributions(&mut checkpoints);
+    }
     Ok(ReadResult {
         journal: LoadedJournal::from_checkpoints(checkpoints, contains_legacy_records),
         revision: accepted.finish(),

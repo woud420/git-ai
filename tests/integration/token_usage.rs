@@ -1,4 +1,5 @@
 mod storage;
+mod worker;
 
 use crate::repos::test_repo::TestRepo;
 use git_ai::model::token_usage::{Change, Cursor, Tool};

@@ -49,7 +49,24 @@ pub(crate) mod reader;
 pub(crate) mod sqlite_budget;
 pub mod sweep;
 pub(crate) mod timestamp;
+pub(crate) mod token_ingest;
 pub mod token_usage;
+
+/// Recheck opt-in with fresh config for every read, without starting Git.
+pub(crate) fn transcript_collection_allowed(work_dir: Option<&std::path::Path>) -> bool {
+    use crate::operations::git::repository::{
+        discover_repository_policy_location_no_git_exec, load_repository_policy_context_no_git_exec,
+    };
+
+    let Some(dir) = work_dir else {
+        return false;
+    };
+    let config = crate::config::Config::fresh();
+    config.has_allowed_repositories()
+        && discover_repository_policy_location_no_git_exec(dir)
+            .and_then(|location| load_repository_policy_context_no_git_exec(&location))
+            .is_ok_and(|policy| policy.is_collection_allowed(&config))
+}
 
 // Re-export main types for convenient access. Watermark strategies are pure
 // value types owned by `model`; re-exported here for convenient stream access.

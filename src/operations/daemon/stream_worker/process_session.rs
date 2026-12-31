@@ -108,7 +108,6 @@ impl StreamWorker {
         // handled by their per-event session scoping instead.
         if !is_shared_stream && !transcript_collection_allowed(resolved_work_dir.as_deref()) {
             tracing::debug!(
-                session_id = %task.session_id,
                 "skipping transcript processing: repository not in allowed_repositories"
             );
             return Ok(());
@@ -215,7 +214,6 @@ impl StreamWorker {
                             .external_session_id(event_sid);
                     } else if is_otel_stream {
                         tracing::debug!(
-                            session_id = %task.session_id,
                             "dropping OTEL span without extractable session identifier"
                         );
                         return None;
@@ -280,11 +278,7 @@ impl StreamWorker {
             current_watermark = batch.new_watermark;
         }
 
-        tracing::debug!(
-            session_id = %task.session_id,
-            events = total_events,
-            "processed session"
-        );
+        tracing::debug!(events = total_events, "processed session");
 
         Ok(())
     }

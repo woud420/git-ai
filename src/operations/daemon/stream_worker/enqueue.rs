@@ -18,44 +18,9 @@ impl StreamWorker {
         let items = self
             .sweep_coordinator
             .run_sweep()
-            .map_err(|e| e.to_string())?;
+            .map_err(|_| "transcript discovery failed".to_string())?;
 
         tracing::info!(discovered = items.len(), "sweep completed");
-
-        for (i, item) in items.iter().enumerate().take(10) {
-            match item {
-                SweepItem::Session {
-                    session_id,
-                    tool,
-                    canonical_path,
-                    ..
-                } => {
-                    tracing::info!(
-                        index = i,
-                        tool = %tool,
-                        session_id = %session_id,
-                        path = %canonical_path.display(),
-                        "sweep item: session"
-                    );
-                }
-                SweepItem::SharedStream {
-                    tool,
-                    stream_kind,
-                    canonical_path,
-                } => {
-                    tracing::info!(
-                        index = i,
-                        tool = %tool,
-                        stream_kind = %stream_kind,
-                        path = %canonical_path.display(),
-                        "sweep item: shared stream"
-                    );
-                }
-            }
-        }
-        if items.len() > 10 {
-            tracing::info!(remaining = items.len() - 10, "... and more sweep items");
-        }
 
         let mut enqueued_this_sweep: HashSet<(PathBuf, String)> = HashSet::new();
 
@@ -112,21 +77,19 @@ impl StreamWorker {
                         continue;
                     };
 
-                    if let Err(e) = self.ensure_stream_session(
-                        SHARED_STREAM_SESSION_ID,
-                        &tool,
-                        &stream,
-                        &canonical_path,
-                        None,
-                        None,
-                        None,
-                    ) {
-                        tracing::warn!(
-                            tool = %tool,
-                            stream_kind = %stream_kind,
-                            error = %e,
-                            "failed to ensure shared stream session, skipping"
-                        );
+                    if self
+                        .ensure_stream_session(
+                            SHARED_STREAM_SESSION_ID,
+                            &tool,
+                            &stream,
+                            &canonical_path,
+                            None,
+                            None,
+                            None,
+                        )
+                        .is_err()
+                    {
+                        tracing::warn!("failed to register shared stream");
                         continue;
                     }
 
@@ -227,7 +190,7 @@ impl StreamWorker {
 
             // Ensure the subagent session exists in the DB. A subagent
             // transcript is an ordinary Claude transcript stream.
-            if let Err(e) = self.ensure_stream_session(
+            let Ok(key) = self.ensure_stream_session(
                 &session_id,
                 "claude",
                 &StreamDescriptor::identity_transcript(StreamFormat::ClaudeJsonl),
@@ -235,14 +198,11 @@ impl StreamWorker {
                 Some(&external_session_id),
                 external_parent_session_id.as_deref(),
                 notification.repo_work_dir.as_deref(),
-            ) {
-                tracing::warn!(
-                    session_id = %session_id,
-                    error = %e,
-                    "failed to ensure subagent session exists"
-                );
+            ) else {
+                tracing::warn!("failed to register subagent stream");
                 continue;
-            }
+            };
+            self.queue_tokens(key, Priority::Immediate);
 
             self.priority_queue.push(ProcessingTask {
                 priority: Priority::Low,
@@ -300,7 +260,7 @@ impl StreamWorker {
                 non_shared_session_id.to_string()
             };
 
-            if let Err(e) = self.ensure_stream_session(
+            let Ok(key) = self.ensure_stream_session(
                 &effective_session_id,
                 tool,
                 &stream,
@@ -308,14 +268,12 @@ impl StreamWorker {
                 external_session_id,
                 external_parent_session_id,
                 repo_work_dir,
-            ) {
-                tracing::warn!(
-                    session_id = %effective_session_id,
-                    stream_kind = %stream.stream_kind,
-                    error = %e,
-                    "failed to ensure stream session exists"
-                );
+            ) else {
+                tracing::warn!("failed to register stream");
                 continue;
+            };
+            if stream.stream_kind == "transcript" && matches!(tool, "claude" | "codex") {
+                self.queue_tokens(key, priority);
             }
 
             let dedup_key = (stream_path.clone(), stream.stream_kind.to_string());
@@ -345,6 +303,12 @@ impl StreamWorker {
         matches!(tool, "copilot" | "github-copilot") && stream.stream_kind == "otel_traces"
     }
 
+    fn queue_tokens(&self, key: i64, priority: Priority) {
+        if let Some(tokens) = &self.tokens {
+            tokens.enqueue(key, priority == Priority::Immediate);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn ensure_stream_session(
         &self,
@@ -355,14 +319,27 @@ impl StreamWorker {
         external_session_id: Option<&str>,
         external_parent_session_id: Option<&str>,
         repo_work_dir: Option<&Path>,
-    ) -> Result<(), StreamError> {
+    ) -> Result<i64, StreamError> {
         let path_str = stream_path.display().to_string();
-        if self
-            .streams_db
-            .get_stream(session_id, stream.stream_kind, &path_str)?
-            .is_some()
+        let is_shared = session_id == SHARED_STREAM_SESSION_ID;
+        if let Some((key, has_repo)) =
+            self.streams_db
+                .stream_registration(session_id, stream.stream_kind, &path_str)?
         {
-            return Ok(());
+            // A sweep can register a session before the first hook supplies a
+            // working directory. Bind it before either consumer sees the key.
+            if !is_shared
+                && !has_repo
+                && let Some(dir) = repo_work_dir
+            {
+                self.streams_db.update_repo_work_dir(
+                    session_id,
+                    stream.stream_kind,
+                    &path_str,
+                    &dir.display().to_string(),
+                )?;
+            }
+            return Ok(key);
         }
 
         let effective_wm_type = stream.effective_watermark_type(stream_path);
@@ -370,7 +347,6 @@ impl StreamWorker {
 
         // For shared streams, external_session_id/parent/repo_work_dir are meaningless
         // since the resource serves all sessions — use empty/None to avoid stale first-caller data
-        let is_shared = session_id == SHARED_STREAM_SESSION_ID;
         let record = StreamRecord {
             session_id: session_id.to_string(),
             stream_kind: stream.stream_kind.to_string(),
@@ -402,6 +378,6 @@ impl StreamWorker {
             },
         };
 
-        self.streams_db.insert_stream(&record)
+        self.streams_db.register_stream(&record)
     }
 }

@@ -12,7 +12,7 @@ use crate::operations::daemon::telemetry_worker::DaemonTelemetryWorkerHandle;
 use crate::operations::streams::agent::SHARED_STREAM_SESSION_ID;
 pub use crate::operations::streams::timestamp::parse_event_timestamp as extract_event_timestamp;
 use std::collections::{BinaryHeap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
@@ -35,19 +35,7 @@ mod subagent_sweep_tests;
 use handle::{CheckpointNotification, DrainRequest, SweepRequest, SweepTriggerGate};
 pub use handle::{StreamWorkerHandle, SweepTrigger};
 
-/// Collection is opt-in per repository: a session's transcript may only be
-/// processed when its working directory resolves to a repository allowed by
-/// `allowed_repositories`. Sessions with no resolvable git repository are
-/// skipped as well (fail closed).
-pub(crate) fn transcript_collection_allowed(work_dir: Option<&Path>) -> bool {
-    let Some(work_dir) = work_dir else {
-        return false;
-    };
-    match crate::operations::git::repository::discover_repository_in_path_no_git_exec(work_dir) {
-        Ok(repo) => repo.is_collection_allowed(&crate::config::Config::fresh()),
-        Err(_) => false,
-    }
-}
+pub(crate) use crate::operations::streams::transcript_collection_allowed;
 
 /// Priority levels for processing tasks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -95,6 +83,7 @@ impl Ord for ProcessingTask {
 /// Worker that processes transcript changes.
 struct StreamWorker {
     streams_db: Arc<StreamsDatabase>,
+    tokens: Option<super::token_worker::Handle>,
     sweep_coordinator: crate::operations::daemon::sweep_coordinator::SweepCoordinator, // NEW
     priority_queue: BinaryHeap<ProcessingTask>,
     delayed_tasks: Vec<ProcessingTask>,
@@ -126,6 +115,7 @@ impl StreamWorker {
 
         Self {
             streams_db,
+            tokens: None,
             sweep_coordinator, // NEW
             priority_queue: BinaryHeap::new(),
             delayed_tasks: Vec::new(),
@@ -156,9 +146,9 @@ impl StreamWorker {
             && self
                 .sweep_trigger_gate
                 .try_mark_sweep_at(Instant::now(), "initial")
-            && let Err(e) = self.run_sweep(Priority::Low)
+            && self.run_sweep(Priority::Low).is_err()
         {
-            tracing::error!(error = %e, "initial sweep failed");
+            tracing::error!("initial sweep failed");
         }
 
         loop {
@@ -192,9 +182,9 @@ impl StreamWorker {
                         && self
                             .sweep_trigger_gate
                             .try_mark_sweep_at(Instant::now(), "periodic")
-                        && let Err(e) = self.run_sweep(Priority::Low)
+                        && self.run_sweep(Priority::Low).is_err()
                     {
-                        tracing::error!(error = %e, "sweep failed");
+                        tracing::error!("sweep failed");
                     }
                 }
                 Some(notification) = self.checkpoint_rx.recv() => {
@@ -226,17 +216,21 @@ impl StreamWorker {
 
     async fn handle_sweep_request(&mut self, request: SweepRequest, sweep_enabled: bool) {
         if sweep_enabled {
-            tracing::info!(trigger = %request.trigger, "triggered transcript sweep requested");
+            match request.trigger {
+                SweepTrigger::PostCommit => {
+                    tracing::info!("post-commit transcript sweep requested")
+                }
+                SweepTrigger::PostPush => tracing::info!("post-push transcript sweep requested"),
+            }
             let result = self.run_sweep(request.priority);
-            if let Err(e) = &result {
-                tracing::error!(trigger = %request.trigger, error = %e, "triggered sweep failed");
+            if result.is_err() {
+                tracing::error!("triggered sweep failed");
             }
             if let Some(completion) = request.completion {
                 let _ = completion.send(result.map(|_| ()));
             }
         } else {
             tracing::debug!(
-                trigger = %request.trigger,
                 "triggered transcript sweep skipped because transcript_sweep is disabled"
             );
             if let Some(completion) = request.completion {
@@ -316,11 +310,28 @@ impl StreamWorker {
 
         self.in_flight.remove(&in_flight_key);
         result.unwrap_or_else(|e| {
-            tracing::error!(error = %e, session_id = %task.session_id, "task panicked");
+            tracing::error!("transcript task panicked");
             Err(StreamError::Fatal {
                 message: format!("task panicked: {}", e),
             })
         })
+    }
+
+    // Paths and error details stay in the local stream database. A sweep
+    // shares this error path with checkpoint notifications.
+    fn record_task_error(&self, task: &ProcessingTask, message: &str) {
+        if self
+            .streams_db
+            .record_error(
+                &task.session_id,
+                &task.stream_kind,
+                &task.canonical_path.display().to_string(),
+                message,
+            )
+            .is_err()
+        {
+            tracing::warn!("failed to record error in database");
+        }
     }
 
     /// Handle a processing error with exponential backoff.
@@ -332,19 +343,8 @@ impl StreamWorker {
                 let max_retries = 4;
 
                 if retry_count >= max_retries {
-                    tracing::error!(
-                        session_id = %task.session_id,
-                        error = %message,
-                        "max retries exceeded, dropping task"
-                    );
-                    if let Err(e) = self.streams_db.record_error(
-                        &task.session_id,
-                        &task.stream_kind,
-                        &task.canonical_path.display().to_string(),
-                        &format!("max retries: {}", message),
-                    ) {
-                        tracing::warn!(session_id = %task.session_id, error = %e, "failed to record error in database");
-                    }
+                    tracing::error!("max retries exceeded, dropping task");
+                    self.record_task_error(&task, &format!("max retries: {}", message));
                     return;
                 }
 
@@ -356,8 +356,6 @@ impl StreamWorker {
                 };
 
                 tracing::warn!(
-                    session_id = %task.session_id,
-                    error = %message,
                     retry = retry_count,
                     delay_secs = delay.as_secs(),
                     "transient error, will retry"
@@ -371,36 +369,13 @@ impl StreamWorker {
             }
             StreamError::Parse { line, message } => {
                 // Parse errors are not retried
-                tracing::error!(
-                    session_id = %task.session_id,
-                    line = line,
-                    error = %message,
-                    "parse error, skipping session"
-                );
-                if let Err(e) = self.streams_db.record_error(
-                    &task.session_id,
-                    &task.stream_kind,
-                    &task.canonical_path.display().to_string(),
-                    &format!("parse line {}: {}", line, message),
-                ) {
-                    tracing::warn!(session_id = %task.session_id, error = %e, "failed to record error in database");
-                }
+                tracing::error!(line = line, "parse error, skipping session");
+                self.record_task_error(&task, &format!("parse line {}: {}", line, message));
             }
             StreamError::Fatal { message } => {
                 // Fatal errors are not retried
-                tracing::error!(
-                    session_id = %task.session_id,
-                    error = %message,
-                    "fatal error, skipping session"
-                );
-                if let Err(e) = self.streams_db.record_error(
-                    &task.session_id,
-                    &task.stream_kind,
-                    &task.canonical_path.display().to_string(),
-                    &format!("fatal: {}", message),
-                ) {
-                    tracing::warn!(session_id = %task.session_id, error = %e, "failed to record error in database");
-                }
+                tracing::error!("fatal error, skipping session");
+                self.record_task_error(&task, &format!("fatal: {}", message));
             }
         }
     }
@@ -415,8 +390,8 @@ impl StreamWorker {
         // The worker's shutdown flag is already set; the drain runs to completion.
         for task in immediate_tasks {
             let not_stopping = Arc::new(AtomicBool::new(false));
-            if let Err(e) = self.run_task(&task, not_stopping).await {
-                tracing::error!(error = %e, session_id = %task.session_id, "drain task processing error");
+            if self.run_task(&task, not_stopping).await.is_err() {
+                tracing::error!("drain task processing error");
             }
         }
     }
@@ -460,7 +435,8 @@ pub fn spawn_stream_worker(
     let shutdown_flag = Arc::new(AtomicBool::new(false));
     let sweep_trigger_gate = SweepTriggerGate::new();
 
-    let worker = StreamWorker::new(
+    let tokens = super::token_worker::spawn(streams_db.clone());
+    let mut worker = StreamWorker::new(
         streams_db,
         telemetry_handle,
         shutdown_notify.clone(),
@@ -471,11 +447,14 @@ pub fn spawn_stream_worker(
         sweep_trigger_gate.clone(),
     );
 
+    worker.tokens = tokens.clone();
+
     tokio::spawn(async move {
         worker.run().await;
     });
 
     StreamWorkerHandle {
+        tokens,
         checkpoint_tx,
         sweep_tx,
         drain_tx,

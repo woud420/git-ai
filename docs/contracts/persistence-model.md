@@ -82,8 +82,23 @@ micro-USD per token. Preserve six decimal places in the rates and round the
 sum once per entry to the nearest whole micro-USD, rounding halves up.
 Reasoning is already in output. An unknown price is NULL. Replay of an
 unchanged entry preserves its initial estimate. No raw records, provider IDs
-or source paths are required. This storage layer starts no worker and leaves
-`git-ai usage` on the existing calculation.
+or source paths are required.
+
+### Backfill local token history
+
+Run `git-ai backfill-tokens` to read older registered Claude and Codex
+transcripts. The command and the daemon share one token cursor per source.
+Each batch checks current repository permission before opening a transcript.
+Unregistered files and sources with no verified repository are skipped.
+The command leaves session watermarks and metric upload state unchanged.
+
+Progress reports source numbers and committed byte offsets. Press Ctrl+C to
+stop or use `--max-batches N` to pause after N nonempty batches. Run the
+command again without options to resume after a pause or crash. If a source
+is shorter than its saved offset, check the file first. Use `--restart` to
+replay sources from byte zero and apply corrections. Existing contributions
+stay in place until a replacement batch commits. Replaying identical records
+leaves totals unchanged.
 
 ## Local Codex turn context
 

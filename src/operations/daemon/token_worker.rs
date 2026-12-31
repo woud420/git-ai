@@ -3,7 +3,8 @@
 use crate::model::repository::metrics_db::MetricsDatabase;
 use crate::model::repository::sqlite::poisoned_lock;
 use crate::model::repository::streams_db::StreamsDatabase;
-use crate::operations::streams::token_ingest::{Progress, ingest};
+use crate::operations::streams::token_ingest::{Mode, Progress, ingest};
+use crate::operations::streams::token_usage::Stop;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -208,15 +209,27 @@ impl Queue {
                     Some(writer) => writer,
                     None => db.insert(MetricsDatabase::new()?),
                 };
-                ingest(writer, source, lookback)
+                ingest(
+                    writer,
+                    source,
+                    Mode::Stream {
+                        lookback_days: lookback,
+                    },
+                )
             })();
             match result {
-                Ok(Progress::More) => poisoned_lock(&self.pending).enqueue(key, false),
+                Ok(Progress::Read {
+                    stop: Stop::Limit, ..
+                }) => poisoned_lock(&self.pending).enqueue(key, false),
                 Err(_) => {
                     poisoned_lock(&self.pending).failed(key, attempt, Instant::now());
                     tracing::debug!(attempt, "token batch deferred");
                 }
-                Ok(Progress::Blocked) => {
+                Ok(Progress::Read {
+                    stop: Stop::End | Stop::Partial,
+                    ..
+                }) => {}
+                Ok(Progress::Read { .. }) => {
                     tracing::debug!("token cursor held at incomplete evidence")
                 }
                 _ => {}

@@ -944,7 +944,7 @@ fn test_ci_local_rebase_merge_two_commits() {
     repo.git_og(&["checkout", "main"]).unwrap();
     repo.git_og(&["merge", "--ff-only", "feature"]).unwrap();
 
-    // --- Bare clone so push_authorship("origin") inside CiContext can succeed ---
+    // --- Bare clone so push_authorship_notes(repo, "origin") inside CiContext can succeed ---
     let origin_dir = tempfile::tempdir().unwrap();
     let origin_path = origin_dir.path().join("origin.git");
     repo.git_og(&[
@@ -1110,7 +1110,7 @@ fn test_ci_local_rebase_merge_three_commits() {
     repo.git_og(&["checkout", "main"]).unwrap();
     repo.git_og(&["merge", "--ff-only", "feature"]).unwrap();
 
-    // --- Bare clone so push_authorship("origin") inside CiContext can succeed ---
+    // --- Bare clone so push_authorship_notes(repo, "origin") inside CiContext can succeed ---
     let origin_dir = tempfile::tempdir().unwrap();
     let origin_path = origin_dir.path().join("origin.git");
     repo.git_og(&[

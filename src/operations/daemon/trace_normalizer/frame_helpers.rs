@@ -146,6 +146,26 @@ pub(super) fn select_primary_command(
     trace_argv_primary_command(argv)
 }
 
+/// Git launches cleanup only after it has stored a stash. The parent can
+/// finish before the daemon reads the cleanup child's own connection.
+pub(super) fn stash_cleanup(payload: &Value) -> Option<&'static str> {
+    if payload["child_class"] != "?" || payload["use_shell"] != false || payload.get("cd").is_some()
+    {
+        return None;
+    }
+    let [git, command, args @ ..] = payload["argv"].as_array()?.as_slice() else {
+        return None;
+    };
+    if !trace_token_is_git_executable(git.as_str()?) {
+        return None;
+    }
+    match command.as_str()? {
+        "reset" if args == ["--hard", "-q", "--no-recurse-submodules"] => Some("reset"),
+        "apply" if args == ["--index", "-R"] || args == ["-R"] => Some("apply"),
+        _ => None,
+    }
+}
+
 pub(super) fn directory_tool_started(payload: &serde_json::Value, raw: &[String]) -> bool {
     use std::path::Path;
     if payload["use_shell"] != false || payload.get("cd").is_some() {

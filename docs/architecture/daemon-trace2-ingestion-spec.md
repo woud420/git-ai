@@ -173,7 +173,12 @@ so no cursor predates the first traced command.
   carries across conflicted stop/continue.
 - **stash**: the in-memory stash stack mirrors `refs/stash` mutations observed
   through consumed entries; `stash@{N}` resolves against that stack, not
-  against the live ref at processing time.
+  against the live ref at processing time. If a later operation already
+  removed a push's log row, Git's cleanup after storing the stash proves
+  that it occupied a slot. The normalizer also recognizes the direct
+  `reset --hard` or reverse `apply` launch on the stash connection in case
+  the child's own trace arrives late. The slot has no inferred object ID.
+  A push with nothing to save runs no cleanup and adds no slot.
 - **reset**: `reset:` message family, old-OID constraint relaxed (reset can
   move from any state); backward-reset detection happens downstream from the
   exact transition.

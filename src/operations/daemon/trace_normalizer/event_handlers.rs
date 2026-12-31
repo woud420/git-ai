@@ -64,6 +64,7 @@ impl<B: GitBackend> TraceNormalizer<B> {
             root_cmd_name: None,
             observed_child_commands: Vec::new(),
             directory_tool_started: false,
+            stash_cleanup: None,
             transport_targets: Some(Vec::new()),
             fetch_one: None,
             push_alias: None,
@@ -508,6 +509,15 @@ impl<B: GitBackend> TraceNormalizer<B> {
         self.state
             .late_writers
             .defer(&mut pending, primary_command.as_deref());
+        // Keep the cursor's child evidence independent of socket order.
+        if let Some(cleanup) = pending.stash_cleanup
+            && !pending
+                .observed_child_commands
+                .iter()
+                .any(|name| name == cleanup)
+        {
+            pending.observed_child_commands.push(cleanup.to_owned());
+        }
         let transport_targets = super::transport_targets::finish(&mut pending);
         let filter_branch = pending.filter_branch.and_then(|capture| {
             capture

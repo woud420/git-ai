@@ -113,3 +113,65 @@ fn merging_reflog_start_offsets_matches_the_previous_implementation() {
         }
     }
 }
+
+fn stash_children(frames: &[Value]) -> Vec<String> {
+    let mut normalizer = TraceNormalizer::new(Arc::new(MockBackend::default()));
+    for frame in [
+        json!({"event":"start","sid":"root","argv":["git","stash","push"]}),
+        json!({"event":"cmd_name","sid":"root","name":"stash"}),
+    ]
+    .iter()
+    .chain(frames)
+    {
+        normalizer.ingest_payload(frame).unwrap();
+    }
+    normalizer
+        .ingest_payload(&atexit_payload("root", 5))
+        .unwrap()
+        .unwrap()
+        .observed_child_commands
+}
+
+#[test]
+fn stash_cleanup_is_visible_once_with_or_without_the_child_connection() {
+    for (argv, name) in [
+        (
+            json!([
+                "git.exe",
+                "reset",
+                "--hard",
+                "-q",
+                "--no-recurse-submodules"
+            ]),
+            "reset",
+        ),
+        (json!(["git", "apply", "--index", "-R"]), "apply"),
+        (json!(["git", "apply", "-R"]), "apply"),
+    ] {
+        let launch = json!({"event":"child_start","sid":"root","child_class":"?","use_shell":false,"argv":argv});
+        let child = json!({"event":"cmd_name","sid":"root/cleanup","name":name});
+        assert_eq!(stash_children(std::slice::from_ref(&launch)), [name]);
+        assert_eq!(stash_children(&[launch.clone(), child.clone()]), [name]);
+        assert_eq!(stash_children(&[child, launch]), [name]);
+    }
+}
+
+#[test]
+fn stash_cleanup_rejects_unrelated_launches() {
+    assert!(stash_children(&[]).is_empty());
+    for (key, value) in [
+        ("sid", json!("root/nested")),
+        ("use_shell", json!(true)),
+        ("child_class", json!("hook")),
+        ("cd", json!("elsewhere")),
+        ("argv", json!(["git", "update-index", "--stdin"])),
+        ("argv", json!(["git", "reset", "--soft", "HEAD"])),
+        ("argv", json!(["git", "apply", "patch"])),
+        ("argv", json!(["other", "apply", "-R"])),
+    ] {
+        let mut frame = json!({"event":"child_start","sid":"root","child_class":"?","use_shell":false,
+                               "argv":["git","apply","-R"]});
+        frame[key] = value;
+        assert!(stash_children(&[frame]).is_empty());
+    }
+}

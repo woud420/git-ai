@@ -1719,6 +1719,21 @@ fn check_stash_commands(
     restored: &[&str],
 ) {
     eprintln!("stash commands: {commands:?}");
+    check_stash_restore(repo, restored, || {
+        if let Some(gate) = gate {
+            hold_daemon_at_gate(repo, gate);
+        }
+        repo.git(&["stash", "push", "-m", "c.txt"]).unwrap();
+        for command in commands {
+            repo.git(&[&["stash"], *command].concat()).unwrap();
+        }
+        if let Some(gate) = gate {
+            fs::remove_file(gate).unwrap();
+        }
+    });
+}
+
+fn check_stash_restore(repo: &TestRepo, restored: &[&str], push_last_and_restore: impl FnOnce()) {
     let names = ["a.txt", "b.txt", "c.txt"];
     for name in names {
         fs::write(repo.path().join(name), "base\n").unwrap();
@@ -1729,17 +1744,11 @@ fn check_stash_commands(
         repo.git_ai(&["checkpoint", "human", name]).unwrap();
         fs::write(repo.path().join(name), format!("base\nAI edit of {name}\n")).unwrap();
         repo.git_ai(&["checkpoint", "mock_ai", name]).unwrap();
-        if let Some(gate) = gate.filter(|_| name == "c.txt") {
-            hold_daemon_at_gate(repo, gate);
+        if name != "c.txt" {
+            repo.git(&["stash", "push", "-m", name]).unwrap();
         }
-        repo.git(&["stash", "push", "-m", name]).unwrap();
     }
-    for command in commands {
-        repo.git(&[&["stash"], *command].concat()).unwrap();
-    }
-    if let Some(gate) = gate {
-        fs::remove_file(gate).unwrap();
-    }
+    push_last_and_restore();
     repo.stage_all_and_commit("commit restored stashes")
         .unwrap();
 
@@ -1809,10 +1818,60 @@ fn test_stash_selectors_stay_aligned_after_a_stash_is_removed() {
 }
 
 #[test]
+fn test_queued_stash_drop_with_late_cleanup() {
+    for (push, cleanup) in [
+        (&["stash", "push", "-m", "c.txt"][..], "reset"),
+        (&["stash", "push", "-m", "c.txt", "--", "c.txt"], "apply"),
+    ] {
+        let repo = TestRepo::new();
+        check_stash_restore(&repo, &["b.txt"], || {
+            repo.sync_daemon_force();
+            let dir = tempfile::tempdir().unwrap();
+            let trace = dir.path().join("stash.trace");
+            let env = [("GIT_TRACE2_EVENT", trace.to_str().unwrap())];
+            for args in [push, &["stash", "drop", "-q"], &["stash", "pop"]] {
+                repo.git_with_env(args, &env, None).unwrap();
+            }
+            replay_with_late_stash_cleanup(&repo, &trace, cleanup);
+        });
+    }
+}
+
+fn replay_with_late_stash_cleanup(repo: &TestRepo, trace: &Path, cleanup: &str) {
+    use std::io::Write;
+
+    // The log entry is already gone. Deliver the cleanup child's connection
+    // after the stash commands, retaining the order within each connection.
+    let frames = fs::read_to_string(trace).unwrap();
+    let sid = frames
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|frame| frame["event"] == "cmd_name" && frame["name"] == cleanup)
+        .and_then(|frame| frame["sid"].as_str().map(str::to_owned))
+        .expect("stash push ran its cleanup");
+    let mut lines: Vec<_> = frames.lines().collect();
+    lines.sort_by_key(|line| line.contains(&sid));
+    let mut stream = git_ai::operations::daemon::open_local_socket_stream_with_timeout(
+        &repo.daemon_trace_socket_path(),
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    stream
+        .write_all((lines.join("\n") + "\n").as_bytes())
+        .unwrap();
+    stream.flush().unwrap();
+}
+
+#[test]
 fn test_queued_stash_commands_keep_selectors_aligned() {
     for (commands, restored) in [
         (&[&["pop"][..]][..], &["c.txt"][..]),
         (&[&["drop", "-q"], &["pop"]], &["b.txt"]),
+        // An empty push must not reserve a slot ahead of the real stash.
+        (
+            &[&["push", "-m", "empty"], &["drop", "-q"], &["pop"]],
+            &["b.txt"],
+        ),
         (&[&["pop"], &["pop"]], &["b.txt", "c.txt"]),
         (&[&["pop", "1"], &["pop", "1"]], &["a.txt", "b.txt"]),
         (&[&["drop"], &["pop"], &["pop"]], &["a.txt", "b.txt"]),
@@ -1847,4 +1906,5 @@ crate::reuse_tests_in_worktree!(
     test_stash_numeric_selectors_preserve_ai_attribution,
     test_stash_selectors_stay_aligned_after_a_stash_is_removed,
     test_queued_stash_commands_keep_selectors_aligned,
+    test_queued_stash_drop_with_late_cleanup,
 );

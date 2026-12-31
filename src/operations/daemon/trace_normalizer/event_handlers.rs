@@ -67,6 +67,7 @@ impl<B: GitBackend> TraceNormalizer<B> {
             transport_targets: Some(Vec::new()),
             fetch_one: None,
             push_alias: None,
+            pull_alias_args: None,
             push_alias_sid: None,
             push_alias_targets: Some(Vec::new()),
             index_write: Default::default(),
@@ -387,8 +388,16 @@ impl<B: GitBackend> TraceNormalizer<B> {
             pending.worktree.as_deref(),
             pending.family_key.as_ref(),
         )?;
-        let (mut invoked_command, mut invoked_args) =
-            canonical_invocation(&pending.raw_argv, primary_command.as_deref());
+        // A nested fetch can arrive before the pull's cmd_name on a separate
+        // connection. The root's own git_alias launch already names the pull.
+        let (mut invoked_command, mut invoked_args) = if pending.root_cmd_name.is_none()
+            && let Some(args) = pending.pull_alias_args.take()
+        {
+            primary_command = Some("pull".to_owned());
+            (primary_command.clone(), args)
+        } else {
+            canonical_invocation(&pending.raw_argv, primary_command.as_deref())
+        };
         // Git expands user aliases (e.g. `up` → `pull --rebase`) before it runs
         // the command and before it writes reflog messages, so the literal argv
         // token and its trailing args do not reflect the flags that shaped the

@@ -24,6 +24,20 @@ pub(crate) enum Progress {
     Read { from: u64, saved: u64, stop: Stop },
 }
 
+pub(crate) fn collection_allowed(record: &StreamRecord) -> bool {
+    let work_dir = record.repo_work_dir.as_deref().map(Path::new);
+    transcript_collection_allowed(work_dir.filter(|dir| dir.is_absolute() && dir.is_dir()))
+}
+
+pub(crate) fn identity(record: &StreamRecord) -> Option<Cursor> {
+    let tool = match record.tool.as_str() {
+        "claude" => Tool::Claude,
+        "codex" => Tool::Codex,
+        _ => return None,
+    };
+    Cursor::new(tool, &record.external_session_id)
+}
+
 pub(crate) fn ingest(
     db: &mut MetricsDatabase,
     record: StreamRecord,
@@ -31,17 +45,15 @@ pub(crate) fn ingest(
 ) -> Result<Progress, GitAiError> {
     // A stream may have been registered before the user revoked collection.
     // Even host validation can read metadata from the first JSONL record.
-    let work_dir = record.repo_work_dir.as_deref().map(Path::new);
-    if !transcript_collection_allowed(work_dir.filter(|dir| dir.is_absolute() && dir.is_dir())) {
+    if !collection_allowed(&record) {
         return Ok(Progress::Skipped);
     }
-    let (tool, format) = match record.tool.as_str() {
-        "claude" => (Tool::Claude, StreamFormat::ClaudeJsonl),
-        "codex" => (Tool::Codex, StreamFormat::CodexJsonl),
-        _ => return Ok(Progress::Skipped),
-    };
-    let Some(initial) = Cursor::new(tool, &record.external_session_id) else {
+    let Some(initial) = identity(&record) else {
         return Ok(Progress::Skipped);
+    };
+    let format = match initial.tool {
+        Tool::Claude => StreamFormat::ClaudeJsonl,
+        Tool::Codex => StreamFormat::CodexJsonl,
     };
     let claim = StreamSource {
         path: record.stream_path.into(),
@@ -56,7 +68,7 @@ pub(crate) fn ingest(
     else {
         return Ok(Progress::Skipped);
     };
-    let saved = db.token_cursor(&initial.source)?;
+    let saved = db.resume_token_source(&initial.source)?;
     // Resume partial work at any age. Leave inactive, unstarted history
     // outside the streaming lookback to explicit backfill.
     if saved.is_none()

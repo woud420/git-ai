@@ -6,24 +6,15 @@ use rusqlite::params;
 use std::path::PathBuf;
 use tempfile::TempDir;
 
-#[test]
-fn test_initialize_schema() {
-    let (db, _temp_dir) = create_test_db();
+fn migrate(conn: Connection) -> MetricsDatabase {
+    let mut db = MetricsDatabase { conn };
+    db.initialize_schema().unwrap();
+    assert_persisted_schema_version(&db.conn, "11");
+    assert!(column_exists(&db.conn, "token_usage_sources", "missing_since_ms").unwrap());
+    db
+}
 
-    // Verify metrics table exists
-    let count: i64 = db
-        .conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='metrics'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(count, 1);
-
-    // Verify schema_metadata exists with correct version
-    assert_persisted_schema_version(&db.conn, "10");
-
+fn assert_metrics_columns(db: &MetricsDatabase) {
     for column in [
         "delivered_ts",
         "attempts",
@@ -43,16 +34,32 @@ fn test_initialize_schema() {
         "external_parent_event_id",
         "external_tool_use_id",
     ] {
-        let column_count: i64 = db
-            .conn
-            .query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('metrics') WHERE name = ?1",
-                params![column],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(column_count, 1, "missing column {column}");
+        assert!(
+            column_exists(&db.conn, "metrics", column).unwrap(),
+            "missing column {column}"
+        );
     }
+}
+
+#[test]
+fn test_initialize_schema() {
+    let (db, _temp_dir) = create_test_db();
+
+    // Verify metrics table exists
+    let count: i64 = db
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='metrics'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 1);
+
+    // Verify schema_metadata exists with correct version
+    assert_persisted_schema_version(&db.conn, "11");
+
+    assert_metrics_columns(&db);
 
     for index in [
         "metrics_retryable",
@@ -107,10 +114,7 @@ fn test_initialize_schema_handles_preexisting_agent_usage_table() {
     )
     .unwrap();
 
-    let mut db = MetricsDatabase { conn };
-    db.initialize_schema().unwrap();
-
-    assert_persisted_schema_version(&db.conn, "10");
+    migrate(conn);
 }
 
 #[test]
@@ -138,10 +142,7 @@ fn test_migrates_version_2_to_row_level_retry_schema() {
     )
     .unwrap();
 
-    let mut db = MetricsDatabase { conn };
-    db.initialize_schema().unwrap();
-
-    assert_persisted_schema_version(&db.conn, "10");
+    let db = migrate(conn);
     assert_eq!(db.count().unwrap(), 1);
     assert_eq!(db.count_retryable().unwrap(), 1);
 }
@@ -173,32 +174,9 @@ fn test_migrates_version_2_with_preexisting_retry_columns() {
     )
     .unwrap();
 
-    let mut db = MetricsDatabase { conn };
-    db.initialize_schema().unwrap();
+    let db = migrate(conn);
 
-    assert_persisted_schema_version(&db.conn, "10");
-
-    for column in [
-        "delivered_ts",
-        "attempts",
-        "last_sync_error",
-        "last_sync_at",
-        "next_retry_at",
-        "processing_started_at",
-        "event_ts",
-        "event_kind",
-        "trace_id",
-        "session_id",
-        "parent_session_id",
-        "tool",
-        "external_session_id",
-        "external_parent_session_id",
-        "external_event_id",
-        "external_parent_event_id",
-        "external_tool_use_id",
-    ] {
-        assert!(column_exists(&db.conn, "metrics", column).unwrap());
-    }
+    assert_metrics_columns(&db);
     assert_eq!(db.count_retryable().unwrap(), 1);
 }
 
@@ -234,10 +212,7 @@ fn test_migrates_version_3_to_event_metadata_schema_without_sync_backfill() {
     )
     .unwrap();
 
-    let mut db = MetricsDatabase { conn };
-    db.initialize_schema().unwrap();
-
-    assert_persisted_schema_version(&db.conn, "10");
+    let db = migrate(conn);
     assert!(column_exists(&db.conn, "metrics", "event_ts").unwrap());
     assert!(column_exists(&db.conn, "metrics", "event_kind").unwrap());
     for index in [
@@ -284,6 +259,7 @@ fn test_migrates_version_4_to_retryable_only_index() {
             DROP TABLE codex_completed_items;
             DROP TABLE codex_turn_scopes;
             DROP TABLE token_usage_entries;
+            DROP TABLE token_usage_retired;
             DROP TABLE token_usage_buckets;
             DROP TABLE token_usage_sources;
             DROP TABLE skill_turns;
@@ -298,7 +274,7 @@ fn test_migrates_version_4_to_retryable_only_index() {
 
     db.initialize_schema().unwrap();
 
-    assert_persisted_schema_version(&db.conn, "10");
+    assert_persisted_schema_version(&db.conn, "11");
     assert_metric_index_exists(&db, "metrics_retryable");
     assert_metric_index_missing(&db, "metrics_pending_retry");
     assert_eq!(db.count().unwrap(), 1);

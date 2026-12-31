@@ -19,6 +19,7 @@ pub mod sweep_coordinator;
 pub mod telemetry_handle;
 pub mod telemetry_worker;
 pub mod test_sync;
+mod token_retention;
 mod token_worker;
 pub mod trace_normalizer;
 pub mod transcript_redaction;

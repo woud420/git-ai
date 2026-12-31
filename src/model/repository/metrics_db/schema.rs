@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use super::MetricsDatabase;
 
 /// Current schema version (must match MIGRATIONS.len())
-pub(super) const SCHEMA_VERSION: usize = 10;
+pub(super) const SCHEMA_VERSION: usize = 11;
 const FALLBACK_NAME: &str = "git-ai-metrics-db-failed";
 
 // This value is part of the metrics retry index schema. Changing it requires a
@@ -90,6 +90,8 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("codex_hook_turn.sql"),
     // Migration 9 -> 10: local skill context for verified edits.
     include_str!("codex_context.sql"),
+    // Migration 10 -> 11: local token expiry and replay protection.
+    include_str!("token_retention.sql"),
 ];
 
 #[cfg(any(test, feature = "test-support"))]
@@ -327,6 +329,57 @@ mod tests {
     use super::*;
     use crate::model::repository::sqlite;
 
+    fn previous_database(version: usize) -> (tempfile::TempDir, PathBuf, Connection) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("metrics.db");
+        let mut conn = sqlite::open_with_memory_limits(&path).unwrap();
+        sqlite::apply_migrations(
+            &mut conn,
+            "metrics",
+            version,
+            &MIGRATIONS[..version],
+            prepare_columns,
+        )
+        .unwrap();
+        (dir, path, conn)
+    }
+
+    #[test]
+    fn migrating_ten_preserves_live_tokens_until_their_actual_expiry() {
+        let (_dir, path, conn) = previous_database(10);
+        conn.execute_batch(
+            "INSERT INTO token_usage_sources(source,tool,parser,cursor,observed_ms)
+             VALUES(zeroblob(32),'claude','claude-jsonl/v1',x'01',0);
+             INSERT INTO token_usage_entries VALUES(zeroblob(32),zeroblob(32),NULL,0,0,'test',
+                zeroblob(32),1,0,0,0,0,2,1);
+             INSERT INTO token_usage_buckets VALUES(0,'claude','test',zeroblob(32),1,0,0,0,0,2,1,1);"
+        ).unwrap();
+        drop(conn);
+        let mut db = MetricsDatabase::open_at_path(&path).unwrap();
+        let state = |db: &MetricsDatabase| {
+            db.conn
+                .query_row(
+                    "SELECT (SELECT count(*) FROM token_usage_entries),
+                    (SELECT count(*) FROM token_usage_retired),
+                    (SELECT sum(cost_micro_usd) FROM token_usage_buckets),
+                    missing_since_ms IS NULL FROM token_usage_sources",
+                    [],
+                    |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, i64>(1)?,
+                            row.get::<_, i64>(2)?,
+                            row.get::<_, bool>(3)?,
+                        ))
+                    },
+                )
+                .unwrap()
+        };
+        assert_eq!(state(&db), (1, 0, 2, true));
+        db.prune_token_history(91 * 86_400_000).unwrap();
+        assert_eq!(state(&db), (0, 1, 2, true));
+    }
+
     #[test]
     fn migrating_eight_preserves_links_without_inventing_hook_ids() {
         assert_migrated_link(8, None);
@@ -339,17 +392,7 @@ mod tests {
 
     fn assert_migrated_link(version: usize, expected_hook: Option<&str>) {
         use super::super::checkpoint_turns::{Resolution, Scope, SkillCoverage};
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("metrics.db");
-        let mut conn = sqlite::open_with_memory_limits(&path).unwrap();
-        sqlite::apply_migrations(
-            &mut conn,
-            "metrics",
-            version,
-            &MIGRATIONS[..version],
-            prepare_columns,
-        )
-        .unwrap();
+        let (_dir, path, conn) = previous_database(version);
         conn.execute_batch(
             "INSERT INTO metrics(id, event_json, event_ts) VALUES (1, 'retained', 100);
              INSERT INTO codex_checkpoints(project, workspace, session_id, trace_id, delivery_id,
@@ -368,7 +411,7 @@ mod tests {
         }
         drop(conn);
         let db = MetricsDatabase::open_at_path(&path).unwrap();
-        sqlite::assert_persisted_schema_version(&db.conn, "10");
+        sqlite::assert_persisted_schema_version(&db.conn, "11");
         let scope = Scope {
             project: "p".into(),
             workspace: "w".into(),
@@ -396,11 +439,7 @@ mod tests {
 
     #[test]
     fn migrating_seven_preserves_history_without_guessing_codex_checkpoint_turns() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("metrics.db");
-        let mut conn = sqlite::open_with_memory_limits(&path).unwrap();
-        sqlite::apply_migrations(&mut conn, "metrics", 7, &MIGRATIONS[..7], prepare_columns)
-            .unwrap();
+        let (_dir, path, conn) = previous_database(7);
         conn.execute_batch(
             "INSERT INTO metrics(event_json) VALUES ('retained');
              INSERT INTO skill_turns(agent, conversation_id, turn_id, skill_scope, skill_name,
@@ -413,7 +452,7 @@ mod tests {
 
         let mut db = MetricsDatabase::open_at_path(&path).unwrap();
         db.initialize_schema().unwrap();
-        sqlite::assert_persisted_schema_version(&db.conn, "10");
+        sqlite::assert_persisted_schema_version(&db.conn, "11");
         assert_eq!(
             db.codex_turn_skills("thread", "turn").unwrap()[0].name,
             "alpha"
@@ -443,18 +482,14 @@ mod tests {
 
     #[test]
     fn migrating_six_keeps_metrics_and_installs_local_token_tables() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("metrics.db");
-        let mut conn = sqlite::open_with_memory_limits(&path).unwrap();
-        sqlite::apply_migrations(&mut conn, "metrics", 6, &MIGRATIONS[..6], prepare_columns)
-            .unwrap();
+        let (_dir, path, conn) = previous_database(6);
         conn.execute("INSERT INTO metrics(event_json) VALUES ('retained')", [])
             .unwrap();
         sqlite::assert_persisted_schema_version(&conn, "6");
         drop(conn);
 
         let db = MetricsDatabase::open_at_path(&path).unwrap();
-        sqlite::assert_persisted_schema_version(&db.conn, "10");
+        sqlite::assert_persisted_schema_version(&db.conn, "11");
         for table in [
             "token_usage_sources",
             "token_usage_entries",

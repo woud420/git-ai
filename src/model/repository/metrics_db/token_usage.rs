@@ -1,6 +1,7 @@
 //! A prepared token batch owns normalized values only. No transcript or
 //! pricing lookup can take place inside the metrics write transaction.
 use super::MetricsDatabase;
+use super::token_retention::{DETAIL_MS, HISTORY_MS};
 use crate::error::GitAiError;
 use crate::model::token_usage::{Counts, Cursor, Entry, Key, MAX_RECORDS, Tool, valid_model};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -51,6 +52,7 @@ impl TokenBatch {
         let mut seen = std::collections::HashSet::new();
         for row in self.rows.iter().rev() {
             if seen.insert(row.entry.key)
+                && !row.closed(tx, self.observed_ms as u64)?
                 && row
                     .previous(tx, &self.start.source)?
                     .is_none_or(|stored| stored.entry != row.entry)
@@ -102,15 +104,15 @@ impl TokenBatch {
     }
 }
 
-fn cursor(conn: &Connection, source: &Key) -> Result<Option<Cursor>, GitAiError> {
-    let row: Option<(Vec<u8>, String, String)> = conn
+fn cursor(conn: &Connection, source: &Key) -> Result<Option<(Cursor, bool)>, GitAiError> {
+    let row: Option<(Vec<u8>, String, String, bool)> = conn
         .query_row(
-            "SELECT cursor,parser,tool FROM token_usage_sources WHERE source=?1",
+            "SELECT cursor,parser,tool,missing_since_ms IS NOT NULL FROM token_usage_sources WHERE source=?1",
             [source.as_slice()],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()?;
-    let Some((data, parser, tool)) = row else {
+    let Some((data, parser, tool, missing)) = row else {
         return Ok(None);
     };
     let value: Cursor = serde_json::from_slice(&data)?;
@@ -118,7 +120,7 @@ fn cursor(conn: &Connection, source: &Key) -> Result<Option<Cursor>, GitAiError>
     if &value.source != source || parser != value.parser || tool != tool_name(value.tool) {
         return Err(invalid("mismatched token source"));
     }
-    Ok(Some(value))
+    Ok(Some((value, missing)))
 }
 
 fn tool_name(tool: Tool) -> &'static str {
@@ -130,7 +132,22 @@ fn tool_name(tool: Tool) -> &'static str {
 
 impl MetricsDatabase {
     pub fn token_cursor(&self, source: &Key) -> Result<Option<Cursor>, GitAiError> {
-        cursor(&self.conn, source)
+        Ok(cursor(&self.conn, source)?.map(|(value, _)| value))
+    }
+
+    /// Called after validating a registered source. Even an unchanged file
+    /// can be a rediscovered tombstone.
+    pub(crate) fn resume_token_source(
+        &mut self,
+        source: &Key,
+    ) -> Result<Option<Cursor>, GitAiError> {
+        let Some((value, missing)) = cursor(&self.conn, source)? else {
+            return Ok(None);
+        };
+        if missing {
+            self.observe_token_sources(&[*source], crate::model::clock::now_millis() as u64)?;
+        }
+        Ok(Some(value))
     }
 
     pub fn store_token_batch(&mut self, batch: &TokenBatch) -> Result<(), GitAiError> {
@@ -148,15 +165,29 @@ impl MetricsDatabase {
                     params![source, tool, start.parser, batch.next, batch.observed_ms],
                 )?;
             }
-            Some(existing) if existing == *start => {}
-            Some(existing) if batch.already_committed(&tx, &existing)? => return Ok(()),
+            Some((existing, _)) if existing == *start => {}
+            Some((existing, _)) if batch.already_committed(&tx, &existing)? => return Ok(()),
             _ => return Err(invalid("stale token batch")),
         }
+        let now = batch.observed_ms as u64;
         for row in &batch.rows {
-            row.apply(&tx, source, tool)?;
+            if !row.closed(&tx, now)? {
+                row.apply(&tx, source, tool)?;
+            }
+        }
+        // Allow corrections within a historical batch before retiring its
+        // final values. No expired detail is visible outside this transaction.
+        let before = now.saturating_sub(DETAIL_MS);
+        for row in &batch.rows {
+            if row.entry.timestamp_ms < before {
+                tx.prepare_cached(
+                    "DELETE FROM token_usage_entries WHERE entry=?1 AND timestamp_ms < ?2",
+                )?
+                .execute(params![row.entry.key.as_slice(), before])?;
+            }
         }
         let updated = tx.execute(
-            "UPDATE token_usage_sources SET cursor=?1, observed_ms=?2, retries=0, retry_after_ms=NULL
+            "UPDATE token_usage_sources SET cursor=?1, observed_ms=?2, missing_since_ms=NULL, retries=0, retry_after_ms=NULL
              WHERE source=?3",
             params![batch.next, batch.observed_ms, source],
         )?;
@@ -171,6 +202,14 @@ impl MetricsDatabase {
 impl Contribution {
     fn bucket(&self) -> u64 {
         self.entry.timestamp_ms / BUCKET_MS * BUCKET_MS
+    }
+
+    fn closed(&self, tx: &Transaction<'_>, now: u64) -> rusqlite::Result<bool> {
+        if self.bucket() < now.saturating_sub(HISTORY_MS) {
+            return Ok(true);
+        }
+        tx.prepare_cached("SELECT 1 FROM token_usage_retired WHERE entry=?1")?
+            .exists([self.entry.key.as_slice()])
     }
 
     fn previous(&self, tx: &Transaction<'_>, source: &[u8]) -> Result<Option<Self>, GitAiError> {

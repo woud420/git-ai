@@ -503,7 +503,11 @@ pub(crate) async fn run_daemon(config: DaemonConfig) -> Result<DaemonExitAction,
         daemon_socket_health_check_loop(health_coord, health_control, health_trace);
     });
 
-    coordinator.wait_for_shutdown().await;
+    // Let any bounded maintenance batch release its connection before shutdown.
+    tokio::join!(
+        coordinator.wait_for_shutdown(),
+        super::token_retention::run(&coordinator),
+    );
     telemetry_handle.shutdown_metrics().await;
 
     // Best-effort wake listeners to allow clean process exit.

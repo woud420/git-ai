@@ -135,7 +135,15 @@ fn failed_write_is_retried_after_await_without_a_second_checkpoint() {
     }
 }
 
-fn claude_hook(repo: &TestRepo, transcript: &Path, event: &str) {
+// Windows resolves the Claude home from a known folder independently of HOME.
+fn claude_env<'a>(dir: &'a Path, db: &'a str) -> [(&'static str, &'a str); 2] {
+    [
+        ("GIT_AI_TEST_METRICS_DB_PATH", db),
+        ("CLAUDE_CONFIG_DIR", dir.to_str().unwrap()),
+    ]
+}
+
+fn claude_hook(repo: &TestRepo, dir: &Path, transcript: &Path, event: &str) {
     let input = json!({
         "cwd": repo.canonical_path(),
         "session_id": "fixture-session",
@@ -145,24 +153,27 @@ fn claude_hook(repo: &TestRepo, transcript: &Path, event: &str) {
         "transcript_path": transcript,
         "tool_input": {"file_path": repo.path().join("tracked.txt")},
     });
-    repo.checkpoint_with_hook_input("claude", &input.to_string())
-        .unwrap();
+    repo.git_ai_with_env(
+        &["checkpoint", "claude", "--hook-input", &input.to_string()],
+        &[("CLAUDE_CONFIG_DIR", dir.to_str().unwrap())],
+    )
+    .unwrap();
 }
 
 #[test]
 fn checkpoint_supplies_missing_repository_before_first_token_read() {
-    let (_dir, db) = crate::test_utils::isolated_metrics_db_path();
-    let repo =
-        TestRepo::new_with_daemon_env_and_patch(&[("GIT_AI_TEST_METRICS_DB_PATH", &db)], |patch| {
-            patch.feature_flags = Some(json!({"transcript_sweep": false}));
-        });
+    let (dir, db) = crate::test_utils::isolated_metrics_db_path();
+    let env = claude_env(dir.path(), &db);
+    let repo = TestRepo::new_with_daemon_env_and_patch(&env, |patch| {
+        patch.feature_flags = Some(json!({"transcript_sweep": false}));
+    });
     let file = repo.path().join("tracked.txt");
     fs::write(&file, "base\n").unwrap();
     repo.stage_all_and_commit("seed").unwrap();
-    let path = register(&repo, "fixture-session", None, 0);
-    claude_hook(&repo, &path, "PreToolUse");
+    let path = register(&repo, dir.path(), "fixture-session", None, 0);
+    claude_hook(&repo, dir.path(), &path, "PreToolUse");
     fs::write(&file, "base\nedit\n").unwrap();
-    claude_hook(&repo, &path, "PostToolUse");
+    claude_hook(&repo, dir.path(), &path, "PostToolUse");
     repo.sync_daemon();
     drain(&repo);
     assert_eq!(ledger(&db), (1, 7, 2));
@@ -170,15 +181,15 @@ fn checkpoint_supplies_missing_repository_before_first_token_read() {
 
 #[test]
 fn checkpoint_survives_full_queue_and_await_recovers_overflow() {
-    let (_dir, db) = crate::test_utils::isolated_metrics_db_path();
-    let repo =
-        TestRepo::new_with_daemon_env_and_patch(&[("GIT_AI_TEST_METRICS_DB_PATH", &db)], |patch| {
-            patch.feature_flags = Some(json!({"transcript_sweep": false}));
-        });
+    let (dir, db) = crate::test_utils::isolated_metrics_db_path();
+    let env = claude_env(dir.path(), &db);
+    let repo = TestRepo::new_with_daemon_env_and_patch(&env, |patch| {
+        patch.feature_flags = Some(json!({"transcript_sweep": false}));
+    });
     let file = repo.path().join("tracked.txt");
     fs::write(&file, "base\n").unwrap();
     repo.stage_all_and_commit("seed").unwrap();
-    let root = repo.daemon_home_path().join(".claude/projects/tokens");
+    let root = dir.path().join("projects/tokens");
     let agents = root.join("fixture-session/subagents");
     fs::create_dir_all(&agents).unwrap();
     let parent = root.join("fixture-session.jsonl");
@@ -193,12 +204,12 @@ fn checkpoint_survives_full_queue_and_await_recovers_overflow() {
         )
         .unwrap();
     }
-    claude_hook(&repo, &parent, "PreToolUse");
+    claude_hook(&repo, dir.path(), &parent, "PreToolUse");
     fs::write(&file, "base\nedit\n").unwrap();
     let registry = open_with_memory_limits(registry_path(&repo)).unwrap();
     let writer = open_with_memory_limits(&db).unwrap();
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
-    claude_hook(&repo, &parent, "PostToolUse");
+    claude_hook(&repo, dir.path(), &parent, "PostToolUse");
     repo.sync_daemon();
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
@@ -234,13 +245,19 @@ fn registry_path(repo: &TestRepo) -> PathBuf {
 
 // Register a source that needs no further session work. A token sweep still
 // needs to read it from its own cursor.
-fn register(repo: &TestRepo, id: &str, work_dir: Option<PathBuf>, age_days: u64) -> PathBuf {
+fn register(
+    repo: &TestRepo,
+    dir: &Path,
+    id: &str,
+    work_dir: Option<PathBuf>,
+    age_days: u64,
+) -> PathBuf {
     use git_ai::model::authorship_log_serialization::generate_session_id;
     use git_ai::operations::streams::{
         StreamRecord, StreamsDatabase, WatermarkType, sweep::StreamFormat,
     };
 
-    let root = repo.daemon_home_path().join(".claude/projects/tokens");
+    let root = dir.join("projects/tokens");
     fs::create_dir_all(&root).unwrap();
     let path = root.join(format!("{id}.jsonl"));
     let now = chrono::Utc::now().timestamp_millis() as u64;
@@ -284,17 +301,29 @@ fn register(repo: &TestRepo, id: &str, work_dir: Option<PathBuf>, age_days: u64)
 
 #[test]
 fn startup_sweep_only_catches_up_recent_authorized_sources() {
-    let (_dir, db) = crate::test_utils::isolated_metrics_db_path();
-    let env = [("GIT_AI_TEST_METRICS_DB_PATH", db.as_str())];
+    let (dir, db) = crate::test_utils::isolated_metrics_db_path();
+    let env = claude_env(dir.path(), &db);
     let mut repo = TestRepo::new_with_daemon_env_and_patch(&env, |patch| {
         patch.feature_flags = Some(json!({"transcript_sweep": true}));
     });
     repo.sync_daemon();
     drain(&repo);
-    register(&repo, "recent", Some(repo.canonical_path()), 0);
-    register(&repo, "history", Some(repo.canonical_path()), 32);
-    register(&repo, "no-context", None, 0);
-    register(&repo, "missing", Some(repo.path().join("unavailable")), 0);
+    register(&repo, dir.path(), "recent", Some(repo.canonical_path()), 0);
+    register(
+        &repo,
+        dir.path(),
+        "history",
+        Some(repo.canonical_path()),
+        32,
+    );
+    register(&repo, dir.path(), "no-context", None, 0);
+    register(
+        &repo,
+        dir.path(),
+        "missing",
+        Some(repo.path().join("unavailable")),
+        0,
+    );
     assert_eq!(ledger(&db), (0, 0, 0));
     repo.restart_dedicated_daemon_with_env_for_test(&env);
     drain(&repo);

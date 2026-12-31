@@ -60,7 +60,9 @@ The following tables stay on this machine. Metric delivery, retries and
 
 - `token_usage_sources` stores a hashed source ID, tool and parser version,
   the committed byte offset and cumulative parser state in a serialized
-  cursor, observation time and retry state.
+  cursor, observation time and retry state. The cursor records whether the
+  last read reached EOF at a complete record boundary. Older cursors default
+  to incomplete until the next successful read.
 - `token_usage_entries` has one row per stable hashed logical identity. A
   foreign key requires a source. A correction reverses the saved contribution
   before updating the entry and incrementing its revision. For cumulative
@@ -129,6 +131,26 @@ is shorter than its saved offset, check the file first. Use `--restart` to
 replay sources from byte zero and apply corrections. Existing contributions
 stay in place until a replacement batch commits. Replaying identical records
 leaves totals unchanged.
+
+### Read local token history
+
+`git-ai usage` takes a single SQLite snapshot for activity and spend. Its
+1, 3, 7 and 30 day reports use the stored five-minute totals once contributing
+sources reach EOF and every usage event in the window maps to a saved
+logical entry. A missing identity, partial read or gap keeps the whole report
+on the previous raw-event calculation. Completed backfills can supply totals
+even if no session events were saved.
+
+The report uses saved entries for buckets split by the requested start time
+or a weekly boundary. It counts distinct sources per displayed model and
+uses session events to associate stored prices with repositories. A price
+without a matching repository contributes to the overall total only.
+Costs are summed as whole micro-USD before conversion to display dollars.
+
+In a debug build, run `GIT_AI_USAGE_COMPARE_TOKENS=1 git-ai usage --json`
+to check the old counts and per-entry rounded estimates against the saved
+report. Standard error reports `matched`, `mismatch` or `incomplete`.
+The comparison leaves the JSON output unchanged.
 
 ## Local Codex turn context
 

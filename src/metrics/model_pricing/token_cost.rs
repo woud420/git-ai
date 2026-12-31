@@ -17,7 +17,7 @@ pub(crate) fn micro_usd(entry: &Entry) -> io::Result<Option<i64>> {
         .transpose()
 }
 
-fn estimate(counts: Counts, rate: &ModelPricing) -> io::Result<i64> {
+pub(crate) fn estimate(counts: Counts, rate: &ModelPricing) -> io::Result<i64> {
     // USD per million tokens is micro-USD per token. Preserve all six
     // decimals of the embedded rates, then round half up once per entry.
     const SCALE: u128 = 1_000_000;

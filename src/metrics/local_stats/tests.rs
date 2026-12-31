@@ -107,6 +107,7 @@ fn compute_activity_aggregates_commits_checkpoints_sessions_and_tokens() {
         now.saturating_sub(24 * 3600),
         "last 1 day".to_string(),
         BucketGranularity::Daily,
+        None,
     );
 
     assert_eq!(stats.commits.total, 1);
@@ -159,6 +160,7 @@ fn daily_buckets_keep_the_same_day_of_different_years_apart() {
         noon(year_ago) - 3600,
         "last year".to_string(),
         BucketGranularity::Daily,
+        None,
     );
 
     let active: Vec<u32> = stats
@@ -254,6 +256,7 @@ fn derived_summary_from_records() {
         now.saturating_sub(24 * 3600),
         "last 1 day".to_string(),
         BucketGranularity::Daily,
+        None,
     );
 
     // Both commits land on the same local day → one active day, 50 AI lines.
@@ -287,6 +290,7 @@ fn repo_summaries_group_records_by_repo_and_skip_unknown_repo() {
         &records,
         now.saturating_sub(24 * 3600),
         BucketGranularity::Daily,
+        None,
     );
 
     assert_eq!(summaries.len(), 1);

@@ -184,23 +184,18 @@ fn optional(usage: &Value, field: &str) -> Result<u64, Invalid> {
         .unwrap_or(Ok(0))
 }
 
-fn stable_id(value: &Value) -> Option<&[u8]> {
-    value
-        .as_str()
-        .filter(|id| !id.trim().is_empty() && !matches!(*id, "unknown" | "null" | "undefined"))
-        .map(str::as_bytes)
-}
-
 fn claude_v1(event: &Value, cursor: &Cursor) -> Result<Option<Entry>, Invalid> {
     let message = &event["message"];
     if message["role"] != "assistant" || message.get("usage").is_none() {
         return Ok(None);
     }
     check_session(cursor, event.get("sessionId"))?;
-    let id = stable_id(&message["id"]).ok_or(Invalid::Blocked(Stop::MissingIdentity))?;
+    let key = cursor
+        .logical_key(event)
+        .ok_or(Invalid::Blocked(Stop::MissingIdentity))?;
     let usage = &message["usage"];
     Ok(Some(Entry {
-        key: cursor.entry_key(b"assistant", id),
+        key,
         timestamp_ms: timestamp_ms(event)?,
         model: model(&message["model"]).unwrap_or_else(|| "unknown".into()),
         counts: Counts {
@@ -211,18 +206,6 @@ fn claude_v1(event: &Value, cursor: &Cursor) -> Result<Option<Entry>, Invalid> {
             reasoning: 0,
         },
     }))
-}
-
-fn report_key(event: &Value, cursor: &Cursor) -> Result<Key, Invalid> {
-    // A source-provided ordinal is part of the event. Never infer it from a
-    // filename, byte offset, timestamp or position in the current read.
-    if let Some(id) = stable_id(&event["id"]).or_else(|| stable_id(&event["payload"]["id"])) {
-        Ok(cursor.entry_key(b"report", id))
-    } else if let Some(ordinal) = event["ordinal"].as_u64() {
-        Ok(cursor.entry_key(b"ordinal", &ordinal.to_be_bytes()))
-    } else {
-        Err(Invalid::Blocked(Stop::MissingIdentity))
-    }
 }
 
 fn codex_v1(
@@ -246,7 +229,9 @@ fn codex_v1(
     if event["type"] != "event_msg" || payload["info"].is_null() {
         return Ok(None);
     }
-    let key = report_key(event, cursor)?;
+    let key = cursor
+        .logical_key(event)
+        .ok_or(Invalid::Blocked(Stop::MissingIdentity))?;
     let ordinal = event["ordinal"].as_u64();
     if let (Some(last), Some(next)) = (cursor.last_ordinal, ordinal)
         && (next < last || (next == last && cursor.last_key != Some(key)))

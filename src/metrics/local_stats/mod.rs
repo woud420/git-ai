@@ -13,8 +13,11 @@ const USAGE_EVENT_IDS: &[u16] = &[
 
 mod aggregation;
 mod buckets;
+mod durable;
 pub(crate) mod mcp;
 mod repo_summaries;
+#[cfg(any(debug_assertions, test))]
+mod token_comparison;
 mod tokens;
 
 mod types;
@@ -31,6 +34,7 @@ mod tests;
 use crate::error::GitAiError;
 use crate::metrics::attrs::attr_pos;
 use crate::metrics::pos_encoded::sparse_get_string;
+use crate::model::repository::metrics_db::token_window::TokenWindow;
 use crate::model::repository::metrics_db::{MetricHistoryRecord, MetricsDatabase};
 use aggregation::{aggregate_checkpoint, aggregate_committed, aggregate_session, compute_streaks};
 use buckets::{BucketAccum, bucket_key, fill_buckets, ts_to_local};
@@ -38,21 +42,19 @@ use chrono::{Datelike, Local, Timelike};
 use repo_summaries::repo_summaries_from_records;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use tokens::{
-    CodexSessionAccum, TokenAccum, aggregate_codex_tokens, aggregate_session_tokens,
-    build_token_summary,
-};
+use tokens::{Legacy, TokenReport};
 
 /// Acquire the global DB lock and fetch metric history for the given window.
 fn fetch_metric_history(
     since_ts: u32,
+    now_ts: u32,
     repo_filter: Option<&str>,
-) -> Result<Vec<MetricHistoryRecord>, GitAiError> {
+) -> Result<(Vec<MetricHistoryRecord>, Option<TokenWindow>), GitAiError> {
     let db = MetricsDatabase::global()?;
     let db_lock = db
         .lock()
         .map_err(|_| GitAiError::Generic("metrics DB lock poisoned".to_string()))?;
-    db_lock.get_metric_history(since_ts, repo_filter, USAGE_EVENT_IDS)
+    db_lock.usage_history(since_ts, now_ts, repo_filter, USAGE_EVENT_IDS)
 }
 
 /// Aggregate a pre-fetched slice of `MetricHistoryRecord`s into activity stats.
@@ -64,6 +66,7 @@ fn compute_activity_from_records(
     since_ts: u32,
     period_label: String,
     granularity: BucketGranularity,
+    token_report: Option<TokenReport>,
 ) -> LocalActivityStats {
     let mut total_commits = 0u32;
     let mut total_ai_lines = 0u32;
@@ -83,15 +86,7 @@ fn compute_activity_from_records(
     let mut session_ids: HashSet<String> = HashSet::new();
     let mut session_tool_counts: HashMap<String, u32> = HashMap::new();
 
-    // Claude-shaped token usage keyed by assistant message id. Value is
-    // (model, accum, record_ts, session_id). `record_ts` is the Unix timestamp of the
-    // first event that introduced this message id — used for WoW bucketing.
-    let mut message_usage: HashMap<String, (String, TokenAccum, u32, String)> = HashMap::new();
-
-    // Codex-shaped token usage keyed by session id. Codex reports cumulative
-    // session totals (total_token_usage) on each token_count event, so we keep
-    // the per-session max rather than summing.
-    let mut codex_sessions: HashMap<String, CodexSessionAccum> = HashMap::new();
+    let mut legacy = Legacy::default();
 
     // bucket_key (sort order) -> accumulated stats
     let mut bucket_map: HashMap<i64, BucketAccum> = HashMap::new();
@@ -167,16 +162,8 @@ fn compute_activity_from_records(
                     let first = session_first_ts.entry(sid).or_insert(record.ts);
                     *first = (*first).min(record.ts);
                 }
-                let tool = sparse_get_string(&event.attrs, attr_pos::TOOL)
-                    .flatten()
-                    .unwrap_or_default();
-                if tool == "codex" {
-                    aggregate_codex_tokens(event, record.ts, &mut codex_sessions);
-                } else {
-                    let sid = sparse_get_string(&event.attrs, attr_pos::SESSION_ID)
-                        .flatten()
-                        .unwrap_or_default();
-                    aggregate_session_tokens(event, record.ts, sid, &mut message_usage);
+                if token_report.is_none() {
+                    legacy.add(record);
                 }
             }
             _ => {}
@@ -230,8 +217,7 @@ fn compute_activity_from_records(
     session_by_tool.sort_by_key(|&(_, count)| Reverse(count));
 
     let now_ts = crate::model::clock::now_secs() as u32;
-    let (tokens, cost_by_day) =
-        build_token_summary(message_usage, codex_sessions, now_ts, since_ts);
+    let (tokens, cost_by_day) = token_report.unwrap_or_else(|| legacy.finish(now_ts, since_ts));
 
     // Fill in empty buckets between since_ts and now so the chart has no gaps.
     let filled = fill_buckets(bucket_map, since_ts, granularity);
@@ -350,9 +336,15 @@ pub fn compute_all(
     granularity: BucketGranularity,
     repo_filter: Option<&str>,
 ) -> Result<(LocalActivityStats, Vec<RepoActivitySummary>), GitAiError> {
-    let records = fetch_metric_history(since_ts, repo_filter)?;
+    let now = crate::model::clock::now_secs() as u32;
+    let (records, window) = fetch_metric_history(since_ts, now, repo_filter)?;
+    let covered = window.and_then(|w| durable::report(w, &records, since_ts, now));
+    #[cfg(any(debug_assertions, test))]
+    token_comparison::compare(&records, covered.as_ref(), since_ts, now);
+
+    let (report, costs) = covered.map(|c| (c.tokens, c.repo_costs)).unzip();
     let refs: Vec<&MetricHistoryRecord> = records.iter().collect();
-    let stats = compute_activity_from_records(&refs, since_ts, period_label, granularity);
-    let repos = repo_summaries_from_records(&records, since_ts, granularity);
+    let stats = compute_activity_from_records(&refs, since_ts, period_label, granularity, report);
+    let repos = repo_summaries_from_records(&records, since_ts, granularity, costs.as_ref());
     Ok((stats, repos))
 }

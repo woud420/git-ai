@@ -95,6 +95,9 @@ pub struct Cursor {
     pub tool: Tool,
     pub source: Key,
     pub offset: u64,
+    /// True only after the worker or backfill reached a complete record boundary at EOF.
+    #[serde(default)]
+    pub(crate) at_end: bool,
     pub(crate) parser: String,
     pub(crate) model: Option<String>,
     pub(crate) previous: Snapshot,
@@ -112,6 +115,7 @@ impl Cursor {
             tool,
             source: Self::source_key(tool, session),
             offset: 0,
+            at_end: false,
             parser: tool.parser().to_owned(),
             model: None,
             previous: Snapshot::default(),
@@ -133,12 +137,40 @@ impl Cursor {
         hash(&[b"git-ai/token-entry", &self.source, kind, id])
     }
 
+    /// The ingestion and reporting paths must agree on the same logical ID.
+    pub(crate) fn logical_key(&self, event: &serde_json::Value) -> Option<Key> {
+        fn stable_id(value: &serde_json::Value) -> Option<&[u8]> {
+            value
+                .as_str()
+                .filter(|id| {
+                    !id.trim().is_empty() && !matches!(*id, "unknown" | "null" | "undefined")
+                })
+                .map(str::as_bytes)
+        }
+
+        match self.tool {
+            Tool::Claude => {
+                stable_id(&event["message"]["id"]).map(|id| self.entry_key(b"assistant", id))
+            }
+            Tool::Codex => stable_id(&event["id"])
+                .or_else(|| stable_id(&event["payload"]["id"]))
+                .map(|id| self.entry_key(b"report", id))
+                // Only a provider-supplied ordinal can substitute for an ID.
+                .or_else(|| {
+                    event["ordinal"]
+                        .as_u64()
+                        .map(|n| self.entry_key(b"ordinal", &n.to_be_bytes()))
+                }),
+        }
+    }
+
     pub fn epoch(&self) -> u64 {
         self.current.epoch
     }
 
     pub(crate) fn rewind(&mut self) {
         self.offset = 0;
+        self.at_end = false;
         self.model = None;
         self.current = Snapshot::default();
         self.previous = Snapshot::default();

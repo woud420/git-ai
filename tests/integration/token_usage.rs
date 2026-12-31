@@ -2,6 +2,7 @@ mod backfill;
 mod fixtures;
 mod retention;
 mod storage;
+mod usage;
 mod worker;
 
 use crate::repos::test_repo::TestRepo;

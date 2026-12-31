@@ -90,7 +90,7 @@ pub(crate) fn ingest(
         Mode::Resume => false,
     };
     let from = if restart { 0 } else { cursor.offset };
-    let batch = read_at(&mut BufReader::new(file), &cursor, restart)?;
+    let mut batch = read_at(&mut BufReader::new(file), &cursor, restart)?;
     let saved = batch.cursor.offset;
     // A failed identity check or an incomplete first record cannot
     // establish a new position for a replay.
@@ -101,6 +101,7 @@ pub(crate) fn ingest(
             stop: batch.stop,
         });
     }
+    batch.cursor.at_end = batch.stop == Stop::End;
     let outcome = Progress::Read {
         from,
         saved,

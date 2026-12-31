@@ -4,15 +4,15 @@ use git_ai::model::repository::sqlite::open_with_memory_limits;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-const SESSION: &str = "01a00000-0000-7000-8000-0000000000aa";
+pub(super) const SESSION: &str = "01a00000-0000-7000-8000-0000000000aa";
 
-fn rollout(repo: &TestRepo) -> PathBuf {
+pub(super) fn rollout(repo: &TestRepo) -> PathBuf {
     let dir = repo.daemon_home_path().join(".codex/sessions/2026/08/31");
     fs::create_dir_all(&dir).unwrap();
     dir.join(format!("rollout-2026-08-31T15-00-01-{SESSION}.jsonl"))
 }
 
-fn report(ordinal: u64, input: u64, output: u64) -> String {
+pub(super) fn report(ordinal: u64, input: u64, output: u64) -> String {
     format!(
         "{}\n",
         json!({
@@ -26,7 +26,7 @@ fn report(ordinal: u64, input: u64, output: u64) -> String {
     )
 }
 
-fn checkpoint(repo: &TestRepo, path: &Path, n: u64) {
+pub(super) fn checkpoint(repo: &TestRepo, path: &Path, n: u64) {
     let file = repo.path().join("tracked.txt");
     for event in ["PreToolUse", "PostToolUse"] {
         let input = json!({
@@ -76,6 +76,15 @@ fn checkpoint_drains_tokens_across_batches_and_resumes_after_restart() {
     checkpoint(&repo, &path, 1);
     drain(&repo);
     assert_eq!(ledger(&db), (2, 7, 8));
+    // Exercise both workers and the CLI with real checkpoint registration.
+    // Two deltas round to 36 + 53 micro-USD, the raw maximum costs 88.75.
+    let output = repo.git_ai_with_env(&["usage", "--json"], &env).unwrap();
+    let stats: serde_json::Value =
+        serde_json::from_str(&crate::test_utils::extract_json_object(&output)).unwrap();
+    assert_eq!(stats["sessions"]["total"], 1);
+    assert_eq!(stats["tokens"]["input"], 7);
+    assert_eq!(stats["tokens"]["output"], 8);
+    assert_eq!(stats["tokens"]["estimated_cost_usd"], 0.000089);
     repo.restart_dedicated_daemon_with_env_for_test(&env);
     fs::write(&path, format!("{fixture}{}", report(3, 9, 12))).unwrap();
     checkpoint(&repo, &path, 2);

@@ -23,6 +23,7 @@ pub(crate) mod skill_usage;
 mod status_queries;
 mod token_retention;
 mod token_usage;
+pub(crate) mod token_window;
 pub use token_usage::TokenBatch;
 mod types;
 mod upload_queue;

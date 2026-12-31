@@ -153,6 +153,24 @@ impl MetricsDatabase {
         )
     }
 
+    /// Create a fixture with the actual migrations shipped before an upgrade.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn open_at_version_for_test(
+        path: &std::path::Path,
+        version: usize,
+    ) -> Result<Connection, GitAiError> {
+        use crate::model::repository::sqlite;
+        let mut conn = sqlite::open_with_memory_limits(path)?;
+        sqlite::apply_migrations(
+            &mut conn,
+            "metrics",
+            version,
+            &MIGRATIONS[..version],
+            prepare_columns,
+        )?;
+        Ok(conn)
+    }
+
     #[cfg(test)]
     pub(crate) fn new_temp_for_tests() -> Result<(Self, tempfile::TempDir), GitAiError> {
         let temp_dir = tempfile::TempDir::new()?;
@@ -332,15 +350,7 @@ mod tests {
     fn previous_database(version: usize) -> (tempfile::TempDir, PathBuf, Connection) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("metrics.db");
-        let mut conn = sqlite::open_with_memory_limits(&path).unwrap();
-        sqlite::apply_migrations(
-            &mut conn,
-            "metrics",
-            version,
-            &MIGRATIONS[..version],
-            prepare_columns,
-        )
-        .unwrap();
+        let conn = MetricsDatabase::open_at_version_for_test(&path, version).unwrap();
         (dir, path, conn)
     }
 

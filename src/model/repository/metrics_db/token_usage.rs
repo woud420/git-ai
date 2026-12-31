@@ -7,7 +7,7 @@ use crate::model::token_usage::{Counts, Cursor, Entry, Key, MAX_RECORDS, Tool, v
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::io;
 
-const BUCKET_MS: u64 = 300_000;
+pub(super) const BUCKET_MS: u64 = 300_000;
 
 #[derive(Debug)]
 pub struct TokenBatch {
@@ -115,12 +115,24 @@ fn cursor(conn: &Connection, source: &Key) -> Result<Option<(Cursor, bool)>, Git
     let Some((data, parser, tool, missing)) = row else {
         return Ok(None);
     };
-    let value: Cursor = serde_json::from_slice(&data)?;
+    Ok(Some((
+        decode_cursor(source, &data, &parser, &tool)?,
+        missing,
+    )))
+}
+
+pub(super) fn decode_cursor(
+    source: &Key,
+    data: &[u8],
+    parser: &str,
+    tool: &str,
+) -> Result<Cursor, GitAiError> {
+    let value: Cursor = serde_json::from_slice(data)?;
     validate(&value)?;
     if &value.source != source || parser != value.parser || tool != tool_name(value.tool) {
         return Err(invalid("mismatched token source"));
     }
-    Ok(Some((value, missing)))
+    Ok(value)
 }
 
 fn tool_name(tool: Tool) -> &'static str {

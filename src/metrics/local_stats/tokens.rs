@@ -8,11 +8,42 @@ use crate::metrics::local_stats::types::{TokenModelStat, TokenSummary, WowSpend}
 use crate::metrics::model_pricing::{ModelPricing, pricing_for};
 use crate::metrics::pos_encoded::sparse_get_string;
 use crate::metrics::types::MetricEvent;
+use crate::model::repository::metrics_db::{MetricHistoryRecord, token_window::WEEK};
 use chrono::NaiveDate;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::buckets::ts_to_local;
+
+pub(super) type TokenReport = (TokenSummary, BTreeMap<NaiveDate, f64>);
+
+#[derive(Default)]
+pub(super) struct Legacy {
+    pub(super) messages: HashMap<String, (String, TokenAccum, u32, String)>,
+    pub(super) codex: HashMap<String, CodexSessionAccum>,
+}
+
+impl Legacy {
+    pub(super) fn add(&mut self, record: &MetricHistoryRecord) {
+        let event = &record.event;
+        if sparse_get_string(&event.attrs, attr_pos::TOOL)
+            .flatten()
+            .as_deref()
+            == Some("codex")
+        {
+            aggregate_codex_tokens(event, record.ts, &mut self.codex);
+        } else {
+            let sid = sparse_get_string(&event.attrs, attr_pos::SESSION_ID)
+                .flatten()
+                .unwrap_or_default();
+            aggregate_session_tokens(event, record.ts, sid, &mut self.messages);
+        }
+    }
+
+    pub(super) fn finish(self, now: u32, since: u32) -> TokenReport {
+        build_token_summary(self.messages, self.codex, now, since)
+    }
+}
 
 /// Per-model token accumulator.
 #[derive(Debug, Default, Clone)]
@@ -74,7 +105,7 @@ fn estimate_cost(acc: &TokenAccum, pricing: &ModelPricing) -> f64 {
 
 /// Shorten a model id for display: strip a trailing "-YYYYMMDD" date snapshot
 /// (e.g. "claude-haiku-4-5-20251001" -> "claude-haiku-4-5").
-fn shorten_model(model: &str) -> String {
+pub(super) fn shorten_model(model: &str) -> String {
     match model.rsplit_once('-') {
         Some((head, tail)) if tail.len() == 8 && tail.chars().all(|c| c.is_ascii_digit()) => {
             head.to_string()
@@ -111,8 +142,8 @@ pub(super) fn build_token_summary(
     // Only meaningful when the query window covers at least 14 days; otherwise
     // last-week events were never fetched and last_week_cost would be 0 by
     // omission rather than by fact.
-    let this_week_start = now_ts.saturating_sub(7 * 24 * 3600);
-    let last_week_start = now_ts.saturating_sub(14 * 24 * 3600);
+    let this_week_start = now_ts.saturating_sub(WEEK);
+    let last_week_start = now_ts.saturating_sub(2 * WEEK);
     let wow_eligible = since_ts <= last_week_start;
 
     let mut this_week_msgs: Vec<(String, TokenAccum)> = Vec::new();
@@ -183,6 +214,24 @@ pub(super) fn build_token_summary(
     let this_week_cost = cost_for_message_slice(this_week_msgs.into_iter().chain(this_week_codex));
     let last_week_cost = cost_for_message_slice(last_week_msgs.into_iter().chain(last_week_codex));
 
+    let rows = model_tokens.into_iter().map(|(model, acc)| {
+        let cost = pricing_for(&model).map(|p| estimate_cost(&acc, p));
+        let sessions = model_session_ids.get(&model).map_or(0, |s| s.len() as u32);
+        (model, acc, sessions, cost)
+    });
+    (
+        finish_summary(rows, wow_eligible, this_week_cost, last_week_cost),
+        cost_by_day,
+    )
+}
+
+/// Formatting and order are shared across the rollout boundary.
+pub(super) fn finish_summary(
+    rows: impl Iterator<Item = (String, TokenAccum, u32, Option<f64>)>,
+    wow_eligible: bool,
+    this_week_cost: f64,
+    last_week_cost: f64,
+) -> TokenSummary {
     let wow_spend = if wow_eligible && (this_week_cost > 0.0 || last_week_cost > 0.0) {
         let (change_pct, new_this_week) = if last_week_cost > 0.0 {
             (
@@ -205,7 +254,7 @@ pub(super) fn build_token_summary(
     let mut summary = TokenSummary::default();
     let mut by_model: Vec<TokenModelStat> = Vec::new();
 
-    for (model, acc) in model_tokens {
+    for (model, acc, sessions, cost) in rows {
         // Skip placeholder/synthetic entries that carried no real token counts.
         if acc.input == 0 && acc.output == 0 && acc.cache_read == 0 && acc.cache_creation == 0 {
             continue;
@@ -216,7 +265,6 @@ pub(super) fn build_token_summary(
         summary.cache_read += acc.cache_read;
         summary.cache_creation += acc.cache_creation;
 
-        let cost = pricing_for(&model).map(|p| estimate_cost(&acc, p));
         if let Some(c) = cost {
             summary.estimated_cost_usd += c;
         }
@@ -228,10 +276,6 @@ pub(super) fn build_token_summary(
             None
         };
 
-        let sessions = model_session_ids
-            .get(&model)
-            .map(|s| s.len() as u32)
-            .unwrap_or(0);
         by_model.push(TokenModelStat {
             model, // already shortened at insertion into model_tokens
             sessions,
@@ -244,10 +288,14 @@ pub(super) fn build_token_summary(
         });
     }
 
-    by_model.sort_by_key(|m| Reverse(m.input + m.output + m.cache_read + m.cache_creation));
+    by_model.sort_by(|a, b| {
+        let rank =
+            |m: &TokenModelStat| Reverse(m.input + m.output + m.cache_read + m.cache_creation);
+        rank(a).cmp(&rank(b)).then_with(|| a.model.cmp(&b.model))
+    });
     summary.by_model = by_model;
     summary.wow_spend = wow_spend;
-    (summary, cost_by_day)
+    summary
 }
 
 /// Extract token usage from a session event's raw transcript JSON (position 0).

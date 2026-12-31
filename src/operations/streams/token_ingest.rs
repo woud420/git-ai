@@ -1,7 +1,7 @@
 //! One bounded read of a registered transcript. The stream watermark belongs
 //! to session events and is never used as a token cursor.
 use super::agents::get_agent;
-use super::token_usage::{Stop, parse_batch};
+use super::token_usage::{Stop, read_at};
 use super::{StreamRecord, transcript_collection_allowed};
 use crate::error::GitAiError;
 use crate::model::checkpoint_request::{StreamFormat, StreamSource};
@@ -11,18 +11,23 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy)]
+pub(crate) enum Mode {
+    Stream { lookback_days: Option<u32> },
+    Resume,
+    Restart,
+}
+
 pub(crate) enum Progress {
     Skipped,
-    More,
-    Complete,
-    Blocked,
+    Truncated(u64),
+    Read { from: u64, saved: u64, stop: Stop },
 }
 
 pub(crate) fn ingest(
     db: &mut MetricsDatabase,
     record: StreamRecord,
-    lookback_days: Option<u32>,
+    mode: Mode,
 ) -> Result<Progress, GitAiError> {
     // A stream may have been registered before the user revoked collection.
     // Even host validation can read metadata from the first JSONL record.
@@ -55,24 +60,43 @@ pub(crate) fn ingest(
     // Resume partial work at any age. Leave inactive, unstarted history
     // outside the streaming lookback to explicit backfill.
     if saved.is_none()
-        && let Some(days) = lookback_days
+        && let Mode::Stream {
+            lookback_days: Some(days),
+        } = mode
         && let Ok(age) = source.stream_path.metadata()?.modified()?.elapsed()
         && age > std::time::Duration::from_secs(u64::from(days) * 86400)
     {
         return Ok(Progress::Skipped);
     }
     let cursor = saved.unwrap_or(initial);
-    let mut reader = BufReader::new(File::open(source.stream_path)?);
-    let batch = parse_batch(&mut reader, &cursor)?;
-    let progress = match batch.stop {
-        Stop::Limit => Progress::More,
-        Stop::End | Stop::Partial => Progress::Complete,
-        Stop::SourceMismatch => return Ok(Progress::Blocked),
-        _ => Progress::Blocked,
+    let file = File::open(source.stream_path)?;
+    let shortened = file.metadata()?.len() < cursor.offset;
+    let restart = match mode {
+        Mode::Stream { .. } => shortened,
+        Mode::Restart => true,
+        Mode::Resume if shortened => return Ok(Progress::Truncated(cursor.offset)),
+        Mode::Resume => false,
     };
-    if batch.cursor != cursor {
+    let from = if restart { 0 } else { cursor.offset };
+    let batch = read_at(&mut BufReader::new(file), &cursor, restart)?;
+    let saved = batch.cursor.offset;
+    // A failed identity check or an incomplete first record cannot
+    // establish a new position for a replay.
+    if batch.stop == Stop::SourceMismatch || (restart && saved == 0 && batch.stop != Stop::End) {
+        return Ok(Progress::Read {
+            from: cursor.offset,
+            saved: cursor.offset,
+            stop: batch.stop,
+        });
+    }
+    let outcome = Progress::Read {
+        from,
+        saved,
+        stop: batch.stop,
+    };
+    if batch.cursor != cursor || (restart && !batch.entries.is_empty()) {
         let prepared = batch.prepare(chrono::Utc::now().timestamp_millis() as u64)?;
         db.store_token_batch(&prepared)?;
     }
-    Ok(progress)
+    Ok(outcome)
 }

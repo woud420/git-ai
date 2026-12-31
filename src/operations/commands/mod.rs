@@ -1,5 +1,6 @@
 pub mod analyze;
 pub mod r#await;
+pub(crate) mod backfill_tokens;
 pub mod blame;
 mod browser;
 pub mod checkpoint_agent;

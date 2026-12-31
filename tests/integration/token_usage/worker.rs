@@ -1,19 +1,8 @@
+use super::fixtures::*;
 use super::*;
 use git_ai::model::repository::sqlite::open_with_memory_limits;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-
-fn ledger(path: &str) -> (i64, i64, i64) {
-    open_with_memory_limits(path)
-        .unwrap()
-        .query_row(
-            "SELECT coalesce(sum(messages),0), coalesce(sum(input),0), coalesce(sum(output),0)
-         FROM token_usage_buckets",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .unwrap()
-}
 
 const SESSION: &str = "01a00000-0000-7000-8000-0000000000aa";
 
@@ -92,6 +81,16 @@ fn checkpoint_drains_tokens_across_batches_and_resumes_after_restart() {
     checkpoint(&repo, &path, 2);
     drain(&repo);
     assert_eq!(ledger(&db), (3, 9, 12));
+    // Replay from zero resets cumulative deltas. After removing padding,
+    // repeat at exactly the saved byte length to check the first predecessor.
+    let full = fs::read_to_string(&path).unwrap();
+    let compact = full.replace("{}\n", "");
+    for text in [&full, &compact, &compact] {
+        fs::write(&path, text).unwrap();
+        repo.git_ai_with_env(&["backfill-tokens", "--restart"], &env)
+            .unwrap();
+        assert_eq!(ledger(&db), (3, 9, 12));
+    }
     let start = Instant::now();
     repo.shutdown_dedicated_daemon_for_test();
     assert!(start.elapsed() < Duration::from_secs(10));
@@ -133,14 +132,6 @@ fn failed_write_is_retried_after_await_without_a_second_checkpoint() {
         assert!(Instant::now() < deadline, "failed batch was never retried");
         std::thread::sleep(Duration::from_millis(30));
     }
-}
-
-// Windows resolves the Claude home from a known folder independently of HOME.
-fn claude_env<'a>(dir: &'a Path, db: &'a str) -> [(&'static str, &'a str); 2] {
-    [
-        ("GIT_AI_TEST_METRICS_DB_PATH", db),
-        ("CLAUDE_CONFIG_DIR", dir.to_str().unwrap()),
-    ]
 }
 
 fn claude_hook(repo: &TestRepo, dir: &Path, transcript: &Path, event: &str) {
@@ -236,67 +227,6 @@ fn checkpoint_survives_full_queue_and_await_recovers_overflow() {
         ledger(&db),
         (CHILDREN + 1, 7 * (CHILDREN + 1), CHILDREN + 1)
     );
-}
-
-fn registry_path(repo: &TestRepo) -> PathBuf {
-    repo.daemon_home_path()
-        .join(".git-ai/internal/transcripts-db")
-}
-
-// Register a source that needs no further session work. A token sweep still
-// needs to read it from its own cursor.
-fn register(
-    repo: &TestRepo,
-    dir: &Path,
-    id: &str,
-    work_dir: Option<PathBuf>,
-    age_days: u64,
-) -> PathBuf {
-    use git_ai::model::authorship_log_serialization::generate_session_id;
-    use git_ai::operations::streams::{
-        StreamRecord, StreamsDatabase, WatermarkType, sweep::StreamFormat,
-    };
-
-    let root = dir.join("projects/tokens");
-    fs::create_dir_all(&root).unwrap();
-    let path = root.join(format!("{id}.jsonl"));
-    let now = chrono::Utc::now().timestamp_millis() as u64;
-    let line = assistant("sample", 2, now).replace("fixture-session", id);
-    fs::write(&path, &line).unwrap();
-    let modified = std::time::SystemTime::now() - Duration::from_secs(age_days * 86400);
-    File::options()
-        .write(true)
-        .open(&path)
-        .unwrap()
-        .set_modified(modified)
-        .unwrap();
-    let path = path.canonicalize().unwrap();
-    let seconds = modified
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64;
-    let registry = StreamsDatabase::open(registry_path(repo)).unwrap();
-    registry
-        .insert_stream(&StreamRecord {
-            session_id: generate_session_id(id, "claude"),
-            stream_kind: "transcript".into(),
-            tool: "claude".into(),
-            stream_path: path.display().to_string(),
-            stream_format: StreamFormat::ClaudeJsonl,
-            watermark_type: WatermarkType::ByteOffset,
-            watermark_value: line.len().to_string(),
-            external_session_id: id.into(),
-            external_parent_session_id: None,
-            first_seen_at: seconds,
-            last_processed_at: seconds,
-            last_known_size: line.len() as i64,
-            last_modified: Some(seconds),
-            processing_errors: 0,
-            last_error: None,
-            repo_work_dir: work_dir.map(|dir| dir.display().to_string()),
-        })
-        .unwrap();
-    path
 }
 
 #[test]

@@ -1,3 +1,5 @@
+mod backfill;
+mod fixtures;
 mod storage;
 mod worker;
 

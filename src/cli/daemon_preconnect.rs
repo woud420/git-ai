@@ -22,6 +22,7 @@ pub(crate) fn command_requires_daemon_preconnect(command: &str) -> bool {
             | "uninstall-hooks"
             | "usage"
             | "checkpoint"
+            | "backfill-tokens"
             | "reingest"
             | "metrics-db"
     )
@@ -45,6 +46,7 @@ mod tests {
             "debug",
             "upgrade",
             "uninstall",
+            "backfill-tokens",
             "reingest",
         ] {
             assert!(!command_requires_daemon_preconnect(command));

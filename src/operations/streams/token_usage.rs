@@ -11,7 +11,7 @@ pub const MAX_DIAGNOSTICS: usize = 8;
 pub use crate::model::token_usage::MAX_RECORDS;
 pub const MAX_BYTES: usize = 4 * 1024 * 1024;
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stop {
     End,
     Limit,
@@ -26,6 +26,7 @@ pub enum Stop {
 #[derive(Debug)]
 pub struct Batch {
     start: Cursor,
+    predecessor: Option<Key>,
     pub entries: Vec<Entry>,
     pub cursor: Cursor,
     /// Byte offsets only. Even a syntax error can contain transcript text.
@@ -42,6 +43,7 @@ impl Batch {
         use crate::metrics::model_pricing::token_cost::{catalog_id, micro_usd};
         crate::model::repository::metrics_db::TokenBatch::prepare(
             self.start,
+            self.predecessor,
             self.cursor,
             self.entries,
             observed_ms,
@@ -52,20 +54,31 @@ impl Batch {
 }
 
 pub fn parse_batch(reader: &mut (impl BufRead + Seek), cursor: &Cursor) -> io::Result<Batch> {
-    if cursor.parser != cursor.tool.parser() {
+    let truncated = reader.seek(SeekFrom::End(0))? < cursor.offset;
+    read_at(reader, cursor, truncated)
+}
+
+// A replay uses fresh parser state, but still commits against the cursor
+// observed before the read. A competing worker cannot lose a later advance.
+pub(super) fn read_at(
+    reader: &mut (impl BufRead + Seek),
+    saved: &Cursor,
+    restart: bool,
+) -> io::Result<Batch> {
+    if saved.parser != saved.tool.parser() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "token parser version mismatch",
         ));
     }
-    let start = cursor.clone();
-    let mut cursor = cursor.clone();
-    if reader.seek(SeekFrom::End(0))? < cursor.offset {
+    let mut cursor = saved.clone();
+    if restart {
         cursor.rewind();
     }
     reader.seek(SeekFrom::Start(cursor.offset))?;
     let mut batch = Batch {
-        start,
+        start: saved.clone(),
+        predecessor: cursor.last_key,
         cursor,
         entries: Vec::new(),
         diagnostics: Vec::new(),

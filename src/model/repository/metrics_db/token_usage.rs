@@ -63,6 +63,7 @@ impl TokenBatch {
 
     pub(crate) fn prepare(
         start: Cursor,
+        mut last_report: Option<Key>,
         next: Cursor,
         entries: Vec<Entry>,
         observed_ms: u64,
@@ -75,8 +76,6 @@ impl TokenBatch {
             return Err(invalid("invalid token batch"));
         }
         let mut rows = Vec::with_capacity(entries.len());
-        // A truncated file was replayed from the beginning.
-        let mut last_report = start.last_key.filter(|_| next.offset >= start.offset);
         for entry in entries {
             if !valid_model(&entry.model) || entry.counts.reasoning > entry.counts.output {
                 return Err(invalid("invalid token entry"));

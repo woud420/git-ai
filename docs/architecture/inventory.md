@@ -25,7 +25,7 @@ All module paths below are under `src/`.
 | `feature_flags.rs`, `config/` | Bootstrap/configuration and ambient environment/file reads. Config still uses Git repository context for prompt-storage decisions. |
 | `clients/{api,auth,http}`, `clients/git_cli/` | Network/auth and Git process adapters. No operations imports; the import policy does not prove all adapter internals pure. |
 | `operations/git/{cli_parser,command_classification,command_policy}` | Pure parsing/classification of supplied strings. An explicit guarded kernel inside the Git directory; `repo_state` is not part of it. |
-| `operations/git/` remainder | Git/ref/object/notes/repository adapters and some mixed workflows. `remote_url` normalizes remote URLs and resolves the default remote's URL. `notes_store` wakes daemon uploads; `trace2_validation` runs daemon self-checks. These existing couplings prevent a directory-wide DAG claim. |
+| `operations/git/` remainder | Git/ref/object/notes/repository adapters and some mixed workflows. `remote_url` normalizes remote URLs and resolves the default remote's URL. `notes_store` wakes daemon uploads. That existing coupling prevents a directory-wide DAG claim. |
 | `operations/daemon/{reducer,analyzers}` | Value-only reduction and built-in classification, with explicit permitted dependencies on model values/error representation and the pure Git kernels. Custom registered analyzers are outside the built-in source guard. |
 | `operations/daemon/` remainder | Trace normalization/enrichment, actors, sequencers, sockets, checkpoint/rewrite execution, workers and evidence capture. `actor_coordinator_*` files extend one coordinator; they are not separate state owners. |
 | `operations/authorship/` | Mixed computation + Git/notes IO by design: virtual attribution, range authorship and rewrite modules compose the model algebra with storage. |
@@ -73,7 +73,7 @@ fixtures together instead of expanding an exception list.
   `cli/environment.rs`, and locks to `model/repository/lock_file.rs`.
 - Daemon/self-check workflows live in `operations/daemon/self_check.rs`
   and `operations/daemon/attribution_self_check.rs`, Git trace2 checks in
-  `operations/git/trace2_validation.rs`, and self-check blame classification in
+  `operations/daemon/trace2_validation.rs`, and self-check blame classification in
   `operations/commands/blame/self_check_validation.rs`.
 
 Existing mixed boundaries are documented, not permission to introduce new

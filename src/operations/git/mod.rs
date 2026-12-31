@@ -28,4 +28,3 @@ pub use repository::{
 };
 pub mod repo_storage;
 pub mod sync_authorship;
-pub(crate) mod trace2_validation;

@@ -89,6 +89,7 @@ pub(crate) mod socket_listeners;
 pub(crate) mod state_error;
 mod stranded_working_log;
 mod switch_discard;
+pub(crate) mod trace2_validation;
 pub(crate) mod trace_connection;
 pub(crate) mod trace_helpers;
 pub(crate) mod transport_error;

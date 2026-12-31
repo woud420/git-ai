@@ -112,6 +112,7 @@ impl SweepTriggerGate {
 /// Handle for sending checkpoint notifications and sweep requests to the worker.
 #[derive(Clone)]
 pub struct StreamWorkerHandle {
+    pub(super) tokens: Option<super::super::token_worker::Handle>,
     pub(super) checkpoint_tx: tokio::sync::mpsc::UnboundedSender<CheckpointNotification>,
     pub(super) sweep_tx: tokio::sync::mpsc::UnboundedSender<SweepRequest>,
     pub(super) drain_tx: tokio::sync::mpsc::UnboundedSender<DrainRequest>,
@@ -125,6 +126,9 @@ impl StreamWorkerHandle {
     pub(crate) fn request_shutdown(&self) {
         self.shutdown_flag.store(true, Ordering::Relaxed);
         self.shutdown_notify.notify_one();
+        if let Some(tokens) = &self.tokens {
+            tokens.stop();
+        }
     }
 
     /// Notify the worker that a checkpoint was recorded.
@@ -209,7 +213,11 @@ impl StreamWorkerHandle {
             .map_err(|_| "stream worker has stopped".to_string())?;
         completion_rx
             .await
-            .map_err(|_| "stream worker drain was cancelled".to_string())
+            .map_err(|_| "stream worker drain was cancelled".to_string())?;
+        if let Some(tokens) = &self.tokens {
+            tokens.drain().await;
+        }
+        Ok(())
     }
 
     #[cfg(test)]
@@ -219,6 +227,7 @@ impl StreamWorkerHandle {
         let (checkpoint_tx, _checkpoint_rx) = tokio::sync::mpsc::unbounded_channel();
         let (drain_tx, _drain_rx) = tokio::sync::mpsc::unbounded_channel();
         Self {
+            tokens: None,
             checkpoint_tx,
             sweep_tx,
             drain_tx,

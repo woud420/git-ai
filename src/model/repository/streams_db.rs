@@ -221,6 +221,10 @@ impl StreamsDatabase {
 
     /// Insert a new stream record.
     pub fn insert_stream(&self, record: &StreamRecord) -> Result<(), StreamError> {
+        self.register_stream(record).map(|_| ())
+    }
+
+    pub(crate) fn register_stream(&self, record: &StreamRecord) -> Result<i64, StreamError> {
         let conn = crate::model::repository::sqlite::poisoned_lock(&self.conn);
 
         conn.execute(
@@ -256,7 +260,53 @@ impl StreamsDatabase {
             message: format!("Failed to insert stream: {}", e),
         })?;
 
-        Ok(())
+        Ok(conn.last_insert_rowid())
+    }
+
+    // Row IDs are ephemeral work keys. Accounting is always keyed by the
+    // validated source identity, never by a path or a database row number.
+    pub(crate) fn stream_registration(
+        &self,
+        session: &str,
+        kind: &str,
+        path: &str,
+    ) -> Result<Option<(i64, bool)>, StreamError> {
+        let conn = crate::model::repository::sqlite::poisoned_lock(&self.conn);
+        conn.query_row(
+            "SELECT rowid, repo_work_dir IS NOT NULL FROM tracked_streams
+             WHERE session_id=?1 AND stream_kind=?2 AND stream_path=?3",
+            params![session, kind, path],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| StreamError::Fatal {
+            message: format!("Failed to get stream key: {e}"),
+        })
+    }
+
+    /// Read one registered source at a time. Pass the same bounds for a
+    /// notification and advance the lower bound for a catch-up scan.
+    pub(crate) fn token_stream(
+        &self,
+        first: i64,
+        last: i64,
+    ) -> rusqlite::Result<Option<(i64, StreamRecord)>> {
+        let conn = crate::model::repository::sqlite::poisoned_lock(&self.conn);
+        conn.prepare_cached(
+            "SELECT session_id, stream_kind, tool, stream_path, stream_format,
+                    watermark_type, watermark_value, external_session_id, external_parent_session_id,
+                    first_seen_at, last_processed_at, last_known_size, last_modified,
+                    processing_errors, last_error, repo_work_dir, rowid
+             FROM tracked_streams
+             WHERE rowid BETWEEN ?1 AND ?2 AND stream_kind='transcript'
+             AND ((tool='claude' AND stream_format='ClaudeJsonl')
+                  OR (tool='codex' AND stream_format='CodexJsonl'))
+             ORDER BY rowid LIMIT 1"
+        )?
+        .query_row(params![first, last], |row| {
+            Ok((row.get(16)?, Self::row_to_stream(row)?))
+        })
+        .optional()
     }
 
     /// Helper to map a row to a StreamRecord. Returns an error if any enum field is unrecognized.

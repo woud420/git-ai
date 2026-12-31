@@ -61,21 +61,15 @@ impl SweepCoordinator {
     pub fn run_sweep(&self) -> Result<Vec<SweepItem>, StreamError> {
         let mut items = Vec::new();
 
-        for (agent_type, agent) in &self.agent_registry {
+        let mut failures = 0;
+        for (_, agent) in &self.agent_registry {
             if !matches!(agent.sweep_strategy(), SweepStrategy::Periodic(_)) {
                 continue;
             }
 
-            let discovered = match agent.discover_sessions() {
-                Ok(sessions) => sessions,
-                Err(e) => {
-                    tracing::error!(
-                        agent_type = %agent_type,
-                        error = %e,
-                        "agent discovery failed during sweep, skipping"
-                    );
-                    continue;
-                }
+            let Ok(discovered) = agent.discover_sessions() else {
+                failures += 1;
+                continue;
             };
 
             let streams = agent.streams();
@@ -97,11 +91,7 @@ impl SweepCoordinator {
                         external_parent_session_id: session.external_parent_session_id.clone(),
                     }),
                     Ok(false) => {}
-                    Err(e) => tracing::error!(
-                        session_id = %session.session_id,
-                        error = %e,
-                        "stream lookup failed during sweep, skipping session"
-                    ),
+                    Err(_) => failures += 1,
                 }
             }
 
@@ -128,6 +118,9 @@ impl SweepCoordinator {
             }
         }
 
+        if failures > 0 {
+            tracing::warn!(failures, "transcript sweep skipped failed lookups");
+        }
         Ok(items)
     }
 

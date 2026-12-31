@@ -7,13 +7,6 @@ use std::io::BufRead;
 use std::path::Path;
 use std::process::Stdio;
 
-fn local_repo(dir: &Path, db: &str) -> TestRepo {
-    TestRepo::new_with_daemon_env_and_patch(&claude_env(dir, db), |patch| {
-        patch.feature_flags = Some(json!({"transcript_sweep": false}));
-        patch.telemetry = Some("off".into());
-    })
-}
-
 fn saved(db: &str, id: &str) -> u64 {
     let source = Cursor::new(Tool::Claude, id).unwrap().source;
     MetricsDatabase::open_at_path(Path::new(db))

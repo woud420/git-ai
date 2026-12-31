@@ -35,7 +35,7 @@ configuration. Exact resolution belongs to each owner's constructor.
 | Store | Default path / schema | Access and writers |
 |---|---|---|
 | Notes | `~/.git-ai/internal/notes-db`, v2 | `NotesDatabase::global()` mutex; notes-store local/queue writes, cache imports and notes flush. |
-| Metrics | `~/.git-ai/internal/metrics-db`, v10 | `MetricsDatabase::global()` mutex for event writers, telemetry, recovery and reingestion. Blame opens a read-only connection. |
+| Metrics | `~/.git-ai/internal/metrics-db`, v11 | `MetricsDatabase::global()` mutex for event writers, telemetry, recovery and reingestion. Blame opens a read-only connection. |
 | Pending metrics | `~/.git-ai/internal/metrics-db.pending`, created on contention | The daemon stages accepted batches with FULL synchronous writes. One replay worker transfers the oldest batch and its receipt together into the metrics DB before retiring that batch. |
 | Internal | `~/.git-ai/internal/db`, v3 | `InternalDatabase::global()` mutex; compatibility prompt/CAS paths. |
 | [Session links](../operations/commit-links.md) | `~/.git-ai/internal/commit-links.db`, v1 | Per-operation WAL connections with full synchronous writes. Capture follows note success. An independent worker persists prepared events and delivery outcomes. |
@@ -54,8 +54,9 @@ inbox transaction. Never skip a failed head or drain batches in parallel.
 
 ## Local token accounting
 
-Metrics schema 7 retains the version 6 skill and event tables. Three tables
-store local usage independently of metric upload, reingestion and retry.
+Token accounting began in metrics schema 7. Schema 11 adds retention.
+The following tables stay on this machine. Metric delivery, retries and
+`git-ai reingest --all` never enqueue or upload these rows.
 
 - `token_usage_sources` stores a hashed source ID, tool and parser version,
   the committed byte offset and cumulative parser state in a serialized
@@ -68,6 +69,8 @@ store local usage independently of metric upload, reingestion and retry.
 - `token_usage_buckets` sums counts, messages and cost by UTC five-minute
   interval, tool, model and embedded pricing snapshot hash. Empty buckets
   retain their revision. Queries should select positive message counts.
+- `token_usage_retired` keeps only an opaque key and its bucket time. It has
+  no link to a source and carries no counts, model or cost.
 
 Parsing takes at most 256 records and 4 MiB before taking the write lock.
 Preparation validates normalized entries, calculates prices and serializes
@@ -83,6 +86,33 @@ sum once per entry to the nearest whole micro-USD, rounding halves up.
 Reasoning is already in output. An unknown price is NULL. Replay of an
 unchanged entry preserves its initial estimate. No raw records, provider IDs
 or source paths are required.
+
+### Retention and privacy
+
+Keep detailed entries for 90 days from the message timestamp and totals
+for 365 days from the start of each five-minute UTC bucket. After 90 days
+the aggregate is fixed. Removing detail saves the opaque key atomically so
+that replay, copying a transcript or losing a cursor cannot count that entry
+again. A first backfill of older history can still contribute once within
+365 days. Older buckets and their keys expire together. The same age
+limits apply when reading an old transcript.
+
+The daemon checks daily and on startup when due. A separate connection
+removes at most 256 rows per transaction and yields between batches. A
+failed batch rolls back and retries after one minute. The completion time
+is saved only after cleanup finishes. History can expire with transcript
+streaming disabled.
+
+With a registry available, the daemon checks 32 registrations at a time.
+It checks collection policy before looking for a file. An inaccessible or
+excluded path is never opened to establish absence. Any remaining copy
+keeps a source active. After the first complete scan that finds a source
+missing, its cursor stays for 90 days and until its last detailed entry
+expires. A returning file reuses that cursor even if its size is unchanged.
+
+Token tables exclude prompts, responses, tool arguments, paths, raw
+transcript JSON and unmodified provider identifiers. These limits are
+independent of the retention settings for ordinary metric events.
 
 ### Backfill local token history
 

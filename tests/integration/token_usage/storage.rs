@@ -2,7 +2,8 @@ use super::*;
 use git_ai::model::repository::{metrics_db::MetricsDatabase, sqlite::open_with_memory_limits};
 use std::path::Path;
 
-const START: u64 = 1_800_000_000_000;
+// Keep the observation clock in the same retention window as the Codex fixture.
+const START: u64 = 1_767_225_600_000;
 
 fn ledger(path: &Path) -> (i64, i64, i64, i64) {
     open_with_memory_limits(path)
@@ -69,8 +70,10 @@ fn corrections_across_five_minute_boundaries_are_atomic_and_local() {
 
 #[test]
 fn each_fault_rolls_back_then_replay_after_daemon_restart_converges() {
-    let first = priced("event", 9, START);
-    let full = format!("{first}{}", priced("event", 1, START + 300_000));
+    // The real daemon also runs retention on restart.
+    let now = chrono::Utc::now().timestamp_millis() as u64;
+    let first = priced("event", 9, now);
+    let full = format!("{first}{}", priced("event", 1, now + 300_000));
     for (stage, seed) in [
         ("INSERT ON token_usage_sources", false),
         ("UPDATE ON token_usage_buckets", true),
@@ -88,12 +91,11 @@ fn each_fault_rolls_back_then_replay_after_daemon_restart_converges() {
         if seed {
             let batch = read(first.as_bytes(), &before);
             before = batch.cursor.clone();
-            db.store_token_batch(&batch.prepare(START).unwrap())
-                .unwrap();
+            db.store_token_batch(&batch.prepare(now).unwrap()).unwrap();
         }
         let batch = read(full.as_bytes(), &before);
         let final_cursor = batch.cursor.clone();
-        let pending = batch.prepare(START + 1).unwrap();
+        let pending = batch.prepare(now + 1).unwrap();
         let conn = open_with_memory_limits(&path).unwrap();
         conn.execute_batch(&format!(
             "CREATE TRIGGER fault BEFORE {stage}
@@ -120,7 +122,7 @@ fn each_fault_rolls_back_then_replay_after_daemon_restart_converges() {
             if seed { (1, 1, 9, 560) } else { (0, 0, 0, 0) }
         );
         let retry = read(full.as_bytes(), &before);
-        db.store_token_batch(&retry.prepare(START + 1).unwrap())
+        db.store_token_batch(&retry.prepare(now + 1).unwrap())
             .unwrap();
         assert_eq!(db.token_cursor(&before.source).unwrap(), Some(final_cursor));
         assert_eq!(ledger(&path), (1, 1, 1, 160));

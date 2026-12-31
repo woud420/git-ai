@@ -1,7 +1,7 @@
 use super::{GitBackend, TraceNormalizer};
+use crate::operations::daemon::trace_helpers::trace_token_is_git_executable;
 use crate::operations::daemon::trace_normalizer::PendingTraceCommand;
 use serde_json::Value;
-use std::path::Path;
 
 impl<B: GitBackend> TraceNormalizer<B> {
     pub(in crate::operations::daemon::trace_normalizer) fn observe_push_alias_name(
@@ -49,20 +49,34 @@ pub(super) fn capture_parent(
     root: &str,
     class: &str,
 ) -> bool {
-    if sid == root && class == "git_alias" {
-        let argv = crate::operations::daemon::trace_helpers::trace_payload_argv(payload);
-        if pending.push_alias.is_some() {
-            pending.push_alias_targets = None;
-        }
-        pending.push_alias = Some(
-            payload.get("use_shell").and_then(Value::as_bool) == Some(false)
-                && matches!(argv.as_slice(), [git, command, ..]
-                if Path::new(git).file_name().and_then(|name| name.to_str()).is_some_and(|name| matches!(name, "git" | "git.exe"))
-                    && command == "push"),
-        );
-        return true;
+    if sid != root || class != "git_alias" {
+        return false;
     }
-    false
+    let duplicate = pending.push_alias.is_some();
+    if duplicate {
+        pending.push_alias_targets = None;
+    }
+    // Inspect the same root frame for either transport. Keep only the pull
+    // arguments needed to match its reflog, including an empty argument list.
+    let launch = payload["argv"]
+        .as_array()
+        .map(Vec::as_slice)
+        .filter(|argv| {
+            payload["use_shell"] == false
+                && argv
+                    .first()
+                    .and_then(Value::as_str)
+                    .is_some_and(trace_token_is_git_executable)
+        });
+    pending.push_alias = Some(matches!(launch, Some([_, command, ..]) if command == "push"));
+    pending.pull_alias_args = match launch {
+        Some([_, command, args @ ..]) if command == "pull" && !duplicate => args
+            .iter()
+            .map(|arg| arg.as_str().map(str::to_owned))
+            .collect(),
+        _ => None,
+    };
+    true
 }
 
 pub(in crate::operations::daemon::trace_normalizer) fn finish(

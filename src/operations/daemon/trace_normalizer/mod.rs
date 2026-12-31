@@ -37,6 +37,7 @@ pub struct PendingTraceCommand {
     pub transport_targets: Option<Vec<String>>,
     fetch_one: Option<bool>,
     pub push_alias: Option<bool>,
+    pull_alias_args: Option<Vec<String>>,
     pub push_alias_sid: Option<String>,
     pub push_alias_targets: Option<Vec<String>>,
     pub index_write: crate::model::domain::IndexWriteEvidence,

@@ -718,6 +718,64 @@ fn test_pull_rebase_via_zero_arg_alias_and_git_config_preserves_committed_ai_aut
     // Regression: `git up` where `up = pull` and `pull.rebase=true`. The alias
     // expands to `pull` with no explicit args, so the normalized invocation must
     // still keep `pull` visible instead of falling back to the raw alias token.
+    assert_configured_pull_alias(|local| {
+        local.git(&["up"]).expect("aliased pull should succeed");
+    });
+}
+
+#[test]
+fn test_pull_rebase_via_alias_with_fetch_trace_before_pull() {
+    use std::io::Write;
+
+    assert_configured_pull_alias(|local| {
+        let dir = tempfile::tempdir().unwrap();
+        let trace = dir.path().join("pull.trace");
+        local
+            .git_with_env(
+                &["up"],
+                &[("GIT_TRACE2_EVENT", trace.to_str().unwrap())],
+                None,
+            )
+            .unwrap();
+
+        // Git writes the alias, pull and fetch on separate connections. Replay
+        // every frame, holding the pull connection until just before root exit.
+        let frames = std::fs::read_to_string(trace).unwrap();
+        let mut replay = String::new();
+        let mut pull = String::new();
+        let mut saw_fetch = false;
+        for line in frames.lines() {
+            let frame: serde_json::Value = serde_json::from_str(line).unwrap();
+            let depth = frame["sid"].as_str().unwrap().matches('/').count();
+            if depth == 1 {
+                pull.push_str(line);
+                pull.push('\n');
+                continue;
+            }
+            saw_fetch |= depth == 2 && frame["event"] == "cmd_name" && frame["name"] == "fetch";
+            if depth == 0 && frame["event"] == "exit" {
+                assert!(
+                    saw_fetch && !pull.is_empty(),
+                    "expected nested fetch and direct pull"
+                );
+                replay.push_str(&pull);
+                pull.clear();
+            }
+            replay.push_str(line);
+            replay.push('\n');
+        }
+        assert!(pull.is_empty(), "root exit must release every pull frame");
+        let mut stream = git_ai::operations::daemon::open_local_socket_stream_with_timeout(
+            &local.daemon_trace_socket_path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+        stream.write_all(replay.as_bytes()).unwrap();
+        stream.flush().unwrap();
+    });
+}
+
+fn assert_configured_pull_alias(pull: impl FnOnce(&TestRepo)) {
     let setup = setup_divergent_pull_test();
     let local = setup.local;
 
@@ -728,7 +786,7 @@ fn test_pull_rebase_via_zero_arg_alias_and_git_config_preserves_committed_ai_aut
         .git(&["config", "pull.rebase", "true"])
         .expect("set pull.rebase should succeed");
 
-    local.git(&["up"]).expect("aliased pull should succeed");
+    pull(&local);
 
     assert!(
         local.read_file("upstream_change.txt").is_some(),
@@ -2020,6 +2078,7 @@ crate::reuse_tests_in_worktree!(
     test_pull_rebase_preserves_committed_ai_authorship,
     test_pull_rebase_via_git_config_preserves_committed_ai_authorship,
     test_pull_rebase_via_zero_arg_alias_and_git_config_preserves_committed_ai_authorship,
+    test_pull_rebase_via_alias_with_fetch_trace_before_pull,
     test_pull_rebase_autostash_preserves_uncommitted_ai_attribution,
     test_pull_rebase_autostash_with_mixed_attribution,
     test_pull_rebase_autostash_via_git_config,

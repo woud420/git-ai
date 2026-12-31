@@ -303,6 +303,15 @@ Failed commands and commands without an exact source/worktree/index anchor leave
 pending evidence untouched. Native Git output, index updates, and exit status
 remain Git's responsibility.
 
+### Aliased pulls
+
+A plain Git alias such as `up = pull` launches a pull that runs its own fetch.
+The daemon can read the fetch connection first. For a single non-shell
+`git_alias` launch of `git pull` on the root connection, the normalizer keeps
+the expanded arguments from that launch, even when the list is empty. A real
+root command still takes precedence. The ref cursor still needs the matching
+pull reflog span before attribution can move.
+
 ### Commands that `git submodule` runs in a submodule
 
 Git gives each process it spawns a session id under its parent's, so the

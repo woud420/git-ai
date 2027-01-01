@@ -37,7 +37,8 @@ class ProductionPolicy(unittest.TestCase):
             path = Path(".")
             path.joinpath("src").mkdir(parents=True)
             path.joinpath("Cargo.toml").write_text(
-                '[package]\nname="probe"\nversion="0.1.0"\nedition="2021"\n',
+                '[package]\nname="probe"\nversion="0.1.0"\nedition="2021"\n'
+                '[features]\nkeyring=[]\ntest-support=[]\n',
                 encoding="utf-8",
             )
             source = path / "src/lib.rs"
@@ -55,20 +56,30 @@ class ProductionPolicy(unittest.TestCase):
             git("add", str(tests))
             compare(base)
             source.write_text(
-                "#[cfg(test)]\nmod tests {\n" + SAMPLE + "}\n" + SAMPLE,
+                '#[cfg(any(test, feature = "test-support"))]\nmod tests {\n'
+                + SAMPLE + "}\n" + SAMPLE,
                 encoding="utf-8",
             )
             compare(base)
-            source.write_text(
-                SAMPLE + SAMPLE.replace("fn read", "fn extra"), encoding="utf-8"
-            )
-            with self.assertRaises(SystemExit) as failure:
-                compare(base)
-            for rule in (
-                "unwrap_used",
-                "expect_used",
-                "print_stdout",
-                "exit",
-                "let_underscore_must_use",
-            ):
-                self.assertIn(f"clippy::{rule}", str(failure.exception))
+            # Cargo builds this integration-test helper as a regular binary.
+            shim = path / "src/bin/git-ai-test-git-shim.rs"
+            shim.parent.mkdir()
+            shim.write_text(SAMPLE + "fn main() {}\n", encoding="utf-8")
+            git("add", str(shim))
+            compare(base)
+            for gate in ('#[cfg(feature = "keyring")]\n', '#[cfg(not(feature = "keyring"))]\n'):
+                with self.subTest(gate=gate):
+                    source.write_text(
+                        SAMPLE + gate + SAMPLE.replace("fn read", "fn extra"),
+                        encoding="utf-8",
+                    )
+                    with self.assertRaises(SystemExit) as failure:
+                        compare(base)
+                    for rule in (
+                        "unwrap_used",
+                        "expect_used",
+                        "print_stdout",
+                        "exit",
+                        "let_underscore_must_use",
+                    ):
+                        self.assertIn(f"clippy::{rule}", str(failure.exception))

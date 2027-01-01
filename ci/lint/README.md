@@ -34,7 +34,13 @@ Run `python3 -m unittest discover -s ci/lint -p test_trace_io.py` with the lint 
 
 ## Production Rust diagnostics
 
-The normal library and binary builds compare `unwrap_used`, `expect_used`, `print_stdout`, `exit`, `let_underscore_must_use` with the base.
+Library and binary builds compare `unwrap_used`, `expect_used`, `print_stdout`,
+`exit` and `let_underscore_must_use` with the base. The root crate checks the
+default and `keyring` configurations separately, leaving `test-support` off.
+The integration-only `git-ai-test-git-shim` binary keeps its all-target rules.
+For Linux builds install pkg-config and the D-Bus development headers
+(`libdbus-1-dev` on Ubuntu). Hosted runners provision them in `make lint-tools`.
+
 New occurrences fail even when an identical line already exists. Existing calls
 can move within their file. Test helpers, integration tests and examples keep the
 existing all-target checks. Prefer returning an error or handling it explicitly.

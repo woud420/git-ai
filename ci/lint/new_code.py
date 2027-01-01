@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import tempfile
+import tomllib
 from collections import defaultdict
 from collections.abc import Iterator
 from pathlib import Path
@@ -98,11 +99,14 @@ def compare(base: str) -> None:
         for path in changed
     ):
         return
+    # Rust diagnostics cover whole crates. An addition or deletion must trigger
+    # both scans, even when no changed Rust path exists in one revision.
+    rust = {p for p in changed if p.endswith((".rs", "Cargo.toml", "Cargo.lock"))}
     with tempfile.TemporaryDirectory() as folder:
         old = Path(folder).resolve()
         snapshot(base, old)
-        before = findings(old, {path for path in changed if (old / path).is_file()})
-    after = findings(Path.cwd(), {path for path in changed if Path(path).is_file()})
+        before = findings(old, rust | {path for path in changed if (old / path).is_file()})
+    after = findings(Path.cwd(), rust | {path for path in changed if Path(path).is_file()})
     errors = []
     for key, entries in after.items():
         path, code, _ = key
@@ -203,39 +207,55 @@ def eslint(root: Path, files: list[str], rules: list[str]) -> Iterator[Diagnosti
 def rust_checks(root: Path, paths: set[str]) -> Iterator[Diagnostic]:
     if not any(path.endswith((".rs", "Cargo.toml", "Cargo.lock")) for path in paths):
         return
+    # Cargo defaults to libraries and binaries, excluding test-only code.
+    production = [
+        "clippy::unwrap_used",
+        "clippy::expect_used",
+        "clippy::print_stdout",
+        "clippy::exit",
+        "clippy::let_underscore_must_use",
+    ]
     rules = [
         "clippy::allow_attributes_without_reason",
         "clippy::cognitive_complexity",
         "clippy::unused_result_ok",
     ]
-    flags = [flag for rule in rules for flag in ("-W", rule)]
-    for manifest, options in [
-        ("Cargo.toml", []),
-        ("tools/checkpoint-schema/Cargo.toml", []),
-        ("tools/module-graph/Cargo.toml", []),
+    for manifest in [
+        "Cargo.toml",
+        "tools/checkpoint-schema/Cargo.toml",
+        "tools/module-graph/Cargo.toml",
     ]:
         if not (root / manifest).exists():
             continue
-        command = [
-            "cargo",
-            "clippy",
-            "--locked",
-            "--all-targets",
-            "--manifest-path",
-            manifest,
-            "--message-format=json",
-            "--target-dir",
-            root / Path(manifest).parent / "target",
-            *options,
-            "--",
-            *flags,
-        ]
-        result = subprocess.run(command, cwd=root, text=True, stdout=subprocess.PIPE, check=False)
-        yield from clippy_messages(result.stdout, manifest, rules)
-        result.check_returncode()
+        passes = [(rules, ["--all-targets"]), (production, [])]
+        # --all-features also enables test-support and hides production branches.
+        if manifest == "Cargo.toml":
+            package = tomllib.loads((root / manifest).read_text(encoding="utf-8"))
+            if "keyring" in package.get("features", {}):
+                passes.append((production, ["--features", "keyring"]))
+        for selected, targets in passes:
+            command = [
+                "cargo",
+                "clippy",
+                "--locked",
+                *targets,
+                "--manifest-path",
+                manifest,
+                "--message-format=json",
+                "--target-dir",
+                root / Path(manifest).parent / "target",
+                "--",
+                *(flag for rule in selected for flag in ("-W", rule)),
+            ]
+            result = subprocess.run(command, cwd=root, text=True, stdout=subprocess.PIPE, check=False)
+            yield from clippy_messages(result.stdout, manifest, selected, targets)
+            result.check_returncode()
 
 
-def clippy_messages(report: str, manifest: str, rules: list[str]) -> Iterator[Diagnostic]:
+def clippy_messages(
+    report: str, manifest: str, rules: list[str], targets: list[str]
+) -> Iterator[Diagnostic]:
+    suffix = " keyring" if "keyring" in targets else ""
     for row in report.splitlines():
         record = json.loads(row)
         if record["reason"] != "compiler-message":
@@ -244,10 +264,13 @@ def clippy_messages(report: str, manifest: str, rules: list[str]) -> Iterator[Di
         if message["level"] == "error":
             raise SystemExit(message["rendered"])
         rule = (message["code"] or {}).get("code")
-        if rule in rules:
-            span = next(span for span in message["spans"] if span["is_primary"])
-            path = str(Path(manifest).parent / span["file_name"])
-            yield path, span["line_start"], rule, message["message"]
+        if rule not in rules:
+            continue
+        span = next(span for span in message["spans"] if span["is_primary"])
+        path = str(Path(manifest).parent / span["file_name"])
+        if "--all-targets" not in targets and path == "src/bin/git-ai-test-git-shim.rs":
+            continue
+        yield path, span["line_start"], rule + suffix, message["message"]
 
 
 def adapters(root: Path, paths: set[str]) -> Iterator[Diagnostic]:

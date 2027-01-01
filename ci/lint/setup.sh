@@ -5,6 +5,12 @@ python3 ci/lint/pins.py
 
 # Install only in this checkout. Each row pins the archive and its binary member.
 platform=$(uname -s)-$(uname -m)
+# The optional keyring build links D-Bus on Linux. Only provision hosted runners.
+if [[ "$platform" == Linux-* && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] &&
+    ! pkg-config --exists dbus-1; then
+  sudo apt-get update -qq
+  sudo apt-get install -y --no-install-recommends pkg-config libdbus-1-dev
+fi
 dest=ci/lint/.tools
 mkdir -p "$dest/bin"
 archive=$(mktemp)

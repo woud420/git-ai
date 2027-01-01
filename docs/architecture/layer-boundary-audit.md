@@ -53,10 +53,9 @@ outside the built-in source guard's proof.
 
 The top-level directory graph is not a DAG: `git/notes_store.rs` queues notes
 then wakes daemon upload through `telemetry_handle::submit_notes`;
-`git/trace2_validation.rs` runs a daemon self-check workflow; persistence
-initialization can log through observability. These are mixed workflows,
-not hidden pure-domain operations. Changing their boundaries is unnecessary
-for this correction; removing a notification could delay uploads.
+persistence initialization can log through observability. These are mixed
+workflows, not hidden pure-domain operations. Changing their boundaries is
+unnecessary for this correction; removing a notification could delay uploads.
 
 ### Purity is narrower than the model directory
 

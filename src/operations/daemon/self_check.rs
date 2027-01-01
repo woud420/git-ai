@@ -2,10 +2,10 @@
 //! self-checks, plus the daemon-readiness self-check itself.
 //!
 //! The attribution self-check lives in `attribution_self_check`, trace2
-//! validation lives in `crate::operations::git::trace2_validation`, and blame
-//! result classification lives in `crate::operations::commands::blame`. All of
-//! them build on the [`DiagnosticCheckResult`] / [`CommandRecord`] /
-//! [`GitDiagnosticTarget`] types and command-running helpers defined here.
+//! validation lives in `trace2_validation`, and blame result classification
+//! lives in `crate::operations::commands::blame`. All of them build on the
+//! [`DiagnosticCheckResult`] / [`CommandRecord`] / [`GitDiagnosticTarget`] types
+//! and command-running helpers defined here.
 
 use crate::operations::daemon::control_api::POLL_INTERVAL;
 use crate::process_spawn::format_posix_shell_command as format_command;

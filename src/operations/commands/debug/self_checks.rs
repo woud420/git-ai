@@ -5,7 +5,7 @@ use crate::operations::daemon::attribution_self_check::run_attribution_self_chec
 use crate::operations::daemon::self_check::{
     DiagnosticCheckResult, DiagnosticStatus, GitDiagnosticTarget,
 };
-use crate::operations::git::trace2_validation::{
+use crate::operations::daemon::trace2_validation::{
     check_trace2_global_config, run_trace2_file_self_check,
 };
 use std::fmt::Write as _;

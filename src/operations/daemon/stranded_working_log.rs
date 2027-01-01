@@ -1,4 +1,3 @@
-use super::git_op_side_effects::is_ancestor_commit;
 use super::ref_cursor::branch_tips_unseen_by_head;
 use crate::error::GitAiError;
 use crate::model::domain::NormalizedCommand;
@@ -45,7 +44,7 @@ pub(super) fn recover(
     // Comparing only the two ends would accept a rewrite that was merged later.
     let fast_forwards_only = tips[..=moves]
         .windows(2)
-        .all(|pair| is_ancestor_commit(repo, &pair[1], &pair[0]));
+        .all(|pair| repo.is_ancestor(&pair[1], &pair[0]).unwrap_or(false));
     if fast_forwards_only {
         repo.storage.rename_working_log(&tips[moves], base)?;
     }

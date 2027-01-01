@@ -9,7 +9,7 @@ use crate::operations::git::refs::{
     AI_AUTHORSHIP_FORK_TRACKING_REF, copy_missing_notes_for_commits_from_ref, ref_exists,
 };
 use crate::operations::git::repository::{CommitRange, Repository};
-use crate::operations::git::sync_authorship::fetch_authorship_notes;
+use crate::operations::git::sync_authorship::{fetch_authorship_notes, push_authorship_notes};
 use std::fs;
 use std::path::PathBuf;
 
@@ -531,7 +531,7 @@ impl CiContext {
             println!("Skipping authorship push (--skip-push). Done.");
         } else {
             println!("Pushing authorship...");
-            self.repo.push_authorship("origin")?;
+            push_authorship_notes(&self.repo, "origin")?;
             println!("Pushed authorship. Done.");
         }
         Ok(())

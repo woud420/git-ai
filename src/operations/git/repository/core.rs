@@ -14,7 +14,6 @@ use crate::clients::git_cli::{exec_git, exec_git_allow_nonzero};
 use crate::config;
 use crate::error::GitAiError;
 use crate::operations::git::repo_storage::RepoStorage;
-use crate::operations::git::sync_authorship::push_authorship_notes;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -395,10 +394,6 @@ impl Repository {
             .position(|(name, _)| name == "origin")
             .unwrap_or(0);
         Ok((idx < remotes.len()).then(|| remotes.swap_remove(idx)))
-    }
-
-    pub fn push_authorship(&self, remote_name: &str) -> Result<(), GitAiError> {
-        push_authorship_notes(self, remote_name)
     }
 
     pub fn upstream_remote(&self) -> Result<Option<String>, GitAiError> {

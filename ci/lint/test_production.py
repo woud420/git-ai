@@ -26,6 +26,9 @@ class ProductionPolicy(unittest.TestCase):
             chdir(directory),
             patch.dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull),
         ):
+            # A Git hook may pass its own work tree or index to this test.
+            for name in git("rev-parse", "--local-env-vars").splitlines():
+                os.environ.pop(name, None)
             git("init", "-q")
             git("config", "core.hooksPath", os.devnull)
             config = Path("ci/lint/arch-lint.toml")
